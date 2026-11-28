@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 924969,
-      "sha256": "03661fc2f3ca1bfbdb0aa13cb9e476722a160cb915fd2d33b4406a9599415935"
+      "bytes": 925407,
+      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 924969,
-      "sha256": "03661fc2f3ca1bfbdb0aa13cb9e476722a160cb915fd2d33b4406a9599415935"
+      "bytes": 925407,
+      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 924969,
-      "sha256": "03661fc2f3ca1bfbdb0aa13cb9e476722a160cb915fd2d33b4406a9599415935"
+      "bytes": 925407,
+      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 924969,
-      "sha256": "03661fc2f3ca1bfbdb0aa13cb9e476722a160cb915fd2d33b4406a9599415935"
+      "bytes": 925407,
+      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
     },
     {
       "path": "CLAUDE.md",
@@ -938,7 +938,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "f4efc7a636f443ffb39ee19ff8f7a903245687c5ca69c68c0ff10293d31a252e"
+      "sha256": "e6636a00e7d2c90d56745794cc983f1e05fc86eb3b95d9aa8be9cf9b1e5d1b9d"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -1003,7 +1003,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "d7f90e421f0b405be52d9ccc197ce1a7402b93b61b8009b618dc27952a45316d"
+      "sha256": "676dcede90e2dac4a6a1cd6fb61c71121e01feecc5a2c88a516ce1ea8dd2c945"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -2972,8 +2972,8 @@
     },
     {
       "path": "src/storyboard-core.js",
-      "bytes": 12827,
-      "sha256": "7dd3011bbfb1ba704717461d3ca2d9787a8ca83fb73fe7d51f8ebe490c067bfd"
+      "bytes": 13265,
+      "sha256": "e412625d7be8231510e99a45076cf0a1a6d0bb98effb330fc7b5cf5070fd4fb9"
     },
     {
       "path": "src/storyboard-ui.js",
@@ -3369,6 +3369,11 @@
       "path": "tests/sheet_browser.py",
       "bytes": 5993,
       "sha256": "213e2813e4b9aad638e5c460cea16d2240c6cf5c703fd72af26363871b33d138"
+    },
+    {
+      "path": "tests/storyboard-pin-window.test.js",
+      "bytes": 2364,
+      "sha256": "0eb0c71345e538484f846c3c5512b56a2ff07aa38dacca2f89148d180e7d6e9c"
     },
     {
       "path": "tests/storyboard.test.js",
