@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "CLAUDE.md",
@@ -687,8 +687,8 @@
     },
     {
       "path": "assets/geo/world-110m.json",
-      "bytes": 110856,
-      "sha256": "e733925dbcf6f9735148d2ff135bf18b5f05c588a519c92d035d5f90b65dd843"
+      "bytes": 110957,
+      "sha256": "3e3df2aef7d23f733c6f1734ed549876e53dd1b70b6a8f8bce4419c78de797e8"
     },
     {
       "path": "atlas_voice/__init__.py",
@@ -938,7 +938,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "e6636a00e7d2c90d56745794cc983f1e05fc86eb3b95d9aa8be9cf9b1e5d1b9d"
+      "sha256": "f6d5ef14f599a9011058be48a4db7f87c5810e87d7e059ef1c5e71cee77d42b1"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -1003,7 +1003,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "676dcede90e2dac4a6a1cd6fb61c71121e01feecc5a2c88a516ce1ea8dd2c945"
+      "sha256": "56e6865916c3f9a97bd21b28f906fbfae4eafb43ac351d9900df20860ccdd58d"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -2732,8 +2732,8 @@
     },
     {
       "path": "scripts/build_world_map.py",
-      "bytes": 19574,
-      "sha256": "672e101911646a50e6d1a150b9f784fde640b63bea9ddd8d8cebcc5c543dff04"
+      "bytes": 19689,
+      "sha256": "785bf58816f414515a3e2d85f596443867f36cd72d7f94d7127a404bda54eefd"
     },
     {
       "path": "scripts/capture_pr10_evidence.py",
@@ -3184,6 +3184,11 @@
       "path": "tests/geo-ne-check.js",
       "bytes": 1125,
       "sha256": "d96bf96fe85f0fe45e6617d91f3d43d86fb6c5842b25df32c81d6ebb9df49e9e"
+    },
+    {
+      "path": "tests/geo-official-the.test.js",
+      "bytes": 1685,
+      "sha256": "ff2e039ed9661f8cf4a87897adb7c1d36dc3e638edba4b46d5fec2fe6fec0820"
     },
     {
       "path": "tests/geo.test.js",
