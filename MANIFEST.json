@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 925407,
-      "sha256": "18478e8e8ceefaa539513fbea4ae25732e1c013945fc1b4830b3fc3bdbcb076c"
+      "bytes": 925508,
+      "sha256": "da50d1651d1d8c18b9e5b9aa974c73ba31c9d31380844bc26b256a946f789ca9"
     },
     {
       "path": "CLAUDE.md",
@@ -938,7 +938,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "e6636a00e7d2c90d56745794cc983f1e05fc86eb3b95d9aa8be9cf9b1e5d1b9d"
+      "sha256": "f6d5ef14f599a9011058be48a4db7f87c5810e87d7e059ef1c5e71cee77d42b1"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -1003,7 +1003,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "676dcede90e2dac4a6a1cd6fb61c71121e01feecc5a2c88a516ce1ea8dd2c945"
+      "sha256": "56e6865916c3f9a97bd21b28f906fbfae4eafb43ac351d9900df20860ccdd58d"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
