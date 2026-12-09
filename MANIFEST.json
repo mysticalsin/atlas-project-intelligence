@@ -877,8 +877,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/build_edge.py",
-      "bytes": 3648,
-      "sha256": "2add01f4dd9bb9e51fc891d7eaa7459e3a0cc29f4f15698f641ba5bfcfa1cb57"
+      "bytes": 5656,
+      "sha256": "b6083130ffa2812b1e32c6243ae67c4556eb8b566b0efc2652dc5400b1bfa664"
     },
     {
       "path": "deploy/cloudflare-edge/deploy.sh",
@@ -1046,6 +1046,11 @@
       "sha256": "5b74cde68a73a6666a59e4a8ce8a41b4d45a11a674eb236abcdf1a01afd2005f"
     },
     {
+      "path": "deploy/cloudflare-edge/src/interaction.js",
+      "bytes": 20923,
+      "sha256": "d2cfedf7af60e7b1f40ca4af94a1ebfeceb2bfaac68d1d00b2bebb620cb2c4ab"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/invitation.js",
       "bytes": 1596,
       "sha256": "772e0446db07f5a806f49b47cb2e4a568af18cb51f39916418007c2c8d410798"
@@ -1077,8 +1082,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 11609,
-      "sha256": "e86e109ef039ed1944ea6de74f63a16a57154a47c59e488218561f54935319af"
+      "bytes": 11980,
+      "sha256": "ecd2d8367d06396b5d86c566b4cce80a61c4be8b4880575be11c90445e03703b"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1087,8 +1092,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 104811,
-      "sha256": "7eed1d503d8bdf2eaa3c32f3c0246f62df08fbc82c35a61e9f02a8fe275e25bc"
+      "bytes": 105990,
+      "sha256": "9a117eddd77f35cc9a605b8ee29cceefeaf553dbd91297d2e3ba90c25b5051c3"
     },
     {
       "path": "deploy/cloudflare-edge/src/memory-routes.js",
@@ -1107,8 +1112,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/operate.js",
-      "bytes": 21435,
-      "sha256": "735059c9682137ae5f024df3ec2f06afdf0f0e6b47d59808bc12fe205f19e93f"
+      "bytes": 21564,
+      "sha256": "c4e319886678d5bf5dd4081881d04f6134f5442383910ae834d65fd0692b248c"
     },
     {
       "path": "deploy/cloudflare-edge/src/outreach.js",
@@ -1122,8 +1127,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/policy.generated.js",
-      "bytes": 33270,
-      "sha256": "5af2918ad51ce4de687bc687feca64ade770f345bfb2a2823f3ac74cd4a02c3e"
+      "bytes": 41855,
+      "sha256": "74e9fc4c81004e6b62e33207f938b0fe49521d4bafca76dbdf2821153303d16c"
     },
     {
       "path": "deploy/cloudflare-edge/src/primordials.js",
@@ -1229,6 +1234,11 @@
       "path": "deploy/cloudflare-edge/src/sql-text.js",
       "bytes": 34205,
       "sha256": "d3f460a85259ceaca4f89d06169d06a4b6b0a00ba9649045e9545002778604d3"
+    },
+    {
+      "path": "deploy/cloudflare-edge/src/studio.js",
+      "bytes": 17489,
+      "sha256": "afb9a96d912e98467b4c448d6731b7548b64178a136ac806872d60d042639cdf"
     },
     {
       "path": "deploy/cloudflare-edge/src/subject-rights.js",
@@ -1444,6 +1454,11 @@
       "path": "deploy/cloudflare-edge/test/hold.js",
       "bytes": 532,
       "sha256": "215875b52702ab9cb98a0a30eb157c9504bca0f73a41a701795756a96734e456"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/interaction.test.js",
+      "bytes": 19309,
+      "sha256": "2747c9eff6c40194d923f6e73f9fb565b8695cc9ba09009018d2af2f1feb085e"
     },
     {
       "path": "deploy/cloudflare-edge/test/invitation-closed-code.test.js",
@@ -1764,6 +1779,11 @@
       "path": "deploy/cloudflare-edge/test/sqlite.js",
       "bytes": 3391,
       "sha256": "e1bd38b2b9a3d9f2c72bfcf9d5ca74e1af9696cf6fb54bb58556483c4ac8f0b5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/studio.test.js",
+      "bytes": 24455,
+      "sha256": "a13257baf080fb3fc894928ef9a30a8abb43badebda126bf9fce53be55b38f21"
     },
     {
       "path": "deploy/cloudflare-edge/test/sweep01-a-logic.test.js",
@@ -2357,8 +2377,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 356924,
-      "sha256": "0a047ead79174afeb328f81bb8369bfb92655068dac4aa29e843def6107138be"
+      "bytes": 360527,
+      "sha256": "33fd200730ea629c55fff23c264b23daa238f529f0e3dd5d5d3aa33b6ef0008d"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3492,8 +3512,8 @@
     },
     {
       "path": "tests/test_edge.py",
-      "bytes": 3039,
-      "sha256": "ba934a8dfbaced8ee7bd51fc77ef258817cba2c63ca46f7ba6ddef1fc5fe6d2d"
+      "bytes": 4627,
+      "sha256": "bfd51fea019fd2a657a1a3a948d5e1a3e509e5d6da3328de308151c1ddc0ffa5"
     },
     {
       "path": "tests/test_editor_routes.py",
