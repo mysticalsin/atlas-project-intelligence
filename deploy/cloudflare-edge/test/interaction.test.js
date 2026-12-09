@@ -42,7 +42,7 @@ test('version 0 defaults come from the code that runs today', () => {
   assert.deepEqual(DEFAULT_V0.acknowledgements, { enabled: true, words: FILLERS });
   assert.deepEqual(Object.keys(DEFAULT_V0.greetings), ['en', 'fr', 'es', 'pt', 'de', 'it', 'nl']);
   assert.deepEqual(DEFAULT_V0.voice, { en: 'harmonia', es: 'celeste' });
-  assert.deepEqual(DEFAULT_V0.talker, { model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', temperature: 0.7, maxTokens: 300 });
+  assert.deepEqual(DEFAULT_V0.talker, { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', temperature: 0.7, maxTokens: 300 });
   assert.deepEqual([DEFAULT_V0.language.mode, DEFAULT_V0.turnEngine, DEFAULT_V0.schema], ['follow', 'classic', 1]);
   assert.equal(assemble(DEFAULT_V0).voice.en, 'harmonia');
 });

@@ -80,7 +80,7 @@ export const DEFAULT_V0 = deepFreeze({
   // The timing numbers mirror the constants at the top of session.js (a test pins them); the limits come from the generated policy.
   pacing: { interviewMinutes: INTERVIEW_LIMIT_S / 60, speakingMinutes: SPEAKING_LIMIT_S / 60, earlyPause: 0.7, turnProbability: 0.85, endSilence: 1.2, thinkingPause: 2.5, fillerWords: 12 },
   voice: { en: 'harmonia', es: 'celeste' },
-  talker: { model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', temperature: 0.7, maxTokens: 300 }, // wrangler TALKER_MODEL and the app.js talker call today
+  talker: { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', temperature: 0.7, maxTokens: 300 }, // wrangler TALKER_MODEL and the app.js talker call today (ATL-72: DeepSeek; Llama is the env rollback)
   language: { mode: 'follow' },
   turnEngine: 'classic',
 });

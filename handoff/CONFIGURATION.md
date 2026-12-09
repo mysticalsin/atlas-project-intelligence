@@ -153,3 +153,10 @@ JEV's four required brief fields are `problem`, `buyer`, `constraints`, `desired
 | Hindsight changes not visible | Distinct authenticated subject, stable bank secret, actual SDK/fork compatibility and explicit save/recall consent. |
 | JEV returns no match | May be correct: no eligible record, no shortlist overlap, poor fit or unresolved evidence/date/confidence. |
 | Vault lost after redeploy | Configure a private persistent path and joint backup/restore; ephemeral container storage is not durability. |
+
+## Talker model and rollback (ATL-72)
+The live talker is `TALKER_MODEL` in `deploy/cloudflare-edge/wrangler.jsonc`. Since 2026-12-09 (Tony) it is `@cf/deepseek-ai/deepseek-v4.1-flash-1017`, called with `reasoning_effort: "none"`; the adapter also drops any reasoning delta or `<think>` span, so only answer text is spoken.
+
+- **Rollback is one variable:** set `TALKER_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast` (wrangler `vars`, or the deployed environment) and redeploy. The adapter then sends no `reasoning_effort` and no filter runs. Llama stays on the talker allowlist.
+- The Studio's config `talker.model` (DEFAULT_V0 and drafts) is separate from the env var and drives only Studio simulate and eval. After a rollback, set the draft's talker to Llama if the eval should match the live call.
+- Rate limit: Cloudflare may cap paid models near 20 requests a minute per account (UNVERIFIED for this model). A 429 surfaces as `reply_error` with `code 429, name rate_limited` and no provider text; the single retry waits out `TALKER_RATE_BACKOFF_MS` (default 1500).
