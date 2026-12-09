@@ -20,6 +20,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
+import { VOICE_ALLOWLIST } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
@@ -465,6 +466,24 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const limited = await spend('classify', limitOf(env, 'CLASSIFY_HOUR')); if (limited) return limited;
       try { return json(env, await classify(env, project)); }
       catch (e) { return e.status ? json(env, { error: e.message }, e.status) : json(env, { error: 'Scoring is unavailable right now. Try again shortly.' }, 502); }
+    }
+    if (url.pathname === '/api/studio/audition' && request.method === 'GET') {
+      // Interaction Studio (ATL-70): one synthetic sentence in an allowlisted voice, so an admin hears it before choosing it. Admin only,
+      // off with AI, charged to the studio hourly budget after the input is checked. A Spanish voice goes through TTS_VOICE_ES, which is what the adapter reads.
+      if (role !== 'admin') return json(env, { error: 'Only a verified admin can audition a voice.' }, 403);
+      if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+      const voice = url.searchParams.get('voice') || '', text = (url.searchParams.get('text') || '').trim();
+      const lang = VOICE_ALLOWLIST.en.includes(voice) ? 'en' : VOICE_ALLOWLIST.es.includes(voice) ? 'es' : null;
+      if (!lang) return json(env, { error: 'That voice is not on the allowlist.' }, 400);
+      if (!text || Array.from(text).length > 200) return json(env, { error: 'text is 1 to 200 characters.' }, 400);
+      const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
+      try {
+        const pcm = await workersAI(lang === 'es' ? { ...env, TTS_VOICE_ES: voice } : env).synthesize(text, voice, lang);
+        return new Response(pcm, { headers: headers(env, { 'Content-Type': 'audio/L16;rate=24000' }) });
+      } catch (e) {
+        if (e?.code === 'AI_OFF') return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+        return json(env, { error: 'The sample could not be made. Try again shortly.' }, 502);
+      }
     }
     if (url.pathname === '/api/test-voice' && env.TEST_VOICE === '1' && request.method === 'GET') {
       // Test-only (off unless TEST_VOICE=1, and still behind Access): synthesizes a scripted consultant line

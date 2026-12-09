@@ -7,7 +7,7 @@
 const {initialStudio,studioTransition,canPublish,gateChecklist,audioPathChanged,diffSummary}=window.AtlasStudioMachine;
 const LANGS=['en','fr','es','pt','de','it','nl'];
 const TEST_DRAFT='atlas.studio.testDraft',TEST_CONSULT='atlas.studio.testConsultant';
-const NEED=3,SAMPLE='Tell me about a project you led, and what you personally owned.';
+const NEED=3,SAMPLES={en:'Tell me about a project you led, and what you personally owned.',es:'Cuénteme sobre un proyecto que dirigió y qué hizo usted personalmente.'}; // synthetic text, 200 characters at most
 const WHY={identity:'Who Atlas is, and that she has no tools.',story:'The evidence contract: what a good story needs.',reference:'Never ask for names, contact details or price.',situations:'How to handle sensitive moments.',memory:'How private memory is treated.',ending:'How the interview ends.',about:'What Atlas says about itself.',rule:'The Opp ID opening rule.',tail:'Closing server rules.',server_rules:'Server rules restated last on purpose.'};
 const PACING=[['pacing.interviewMinutes','Interview minutes',8,15,1,true],['pacing.speakingMinutes','Speaking minutes',5,10,1,true],['pacing.earlyPause','Early pause (s)',0.5,1.2,0.05],['pacing.turnProbability','Turn probability',0.7,0.95,0.01],['pacing.endSilence','End silence (s)',0.8,2,0.1],['pacing.thinkingPause','Thinking pause (s)',1.5,4,0.1],['pacing.fillerWords','Filler words',6,30,1,true],['phases.depthFraction','Depth fraction of the time',0.4,0.7,0.01],['phases.closingLeftS','Closing starts with (s) left',120,300,1,true]];
 const store={get(k){try{return sessionStorage.getItem(k);}catch{return null;}},set(k,v){try{sessionStorage.setItem(k,v);}catch{}},del(k){try{sessionStorage.removeItem(k);}catch{}}};
@@ -117,7 +117,7 @@ function createStudio(){
  function audition(lang,btn,status){
   return async()=>{const voice=getp(draft.data,'voice.'+lang);btn.disabled=true;btn.textContent='Loading…';status.textContent='';
    try{
-    const r=await window.AtlasAuth.fetch('/api/studio/audition?voice='+encodeURIComponent(voice)+'&text='+encodeURIComponent(SAMPLE));
+    const r=await window.AtlasAuth.fetch('/api/studio/audition?voice='+encodeURIComponent(voice)+'&text='+encodeURIComponent(SAMPLES[lang]));
     if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'The sample could not be made.');}
     const buf=await r.arrayBuffer(),n=buf.byteLength>>1;if(n<2)throw Error('The sample was empty.');
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('This browser cannot play the sample.');

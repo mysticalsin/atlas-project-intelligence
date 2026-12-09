@@ -214,6 +214,8 @@ with sync_playwright() as pw:
     a.locator('#audition-en').click(); a.wait_for_function("() => document.querySelector('#audition-en-status').textContent.length > 0")
     check('Audition asks the server for the selected voice and a synthetic sample, labelled as such', len(AUDITIONS) == 1 and 'voice=harmonia' in AUDITIONS[0] and 'text=' in AUDITIONS[0]
           and 'Sample, synthetic text' in a.locator('#studioVoices').inner_text())
+    a.locator('#audition-es').click(); a.wait_for_function("() => document.querySelector('#audition-es-status').textContent.length > 0")
+    check('a Spanish voice is auditioned with the Spanish sample', len(AUDITIONS) == 2 and 'voice=celeste' in AUDITIONS[1] and AUDITIONS[1].split('text=')[1] != AUDITIONS[0].split('text=')[1])
     # 9. disabled states
     off = new_page(b, aiOff=True); off.goto(ORIGIN + '/#admin/studio'); off.locator('#studioBanner').wait_for()
     check('AI off: the Studio is disabled with a banner and offers no mutation', 'AI is paused' in off.locator('#admin').inner_text() and off.locator('#studioNew').is_disabled())
