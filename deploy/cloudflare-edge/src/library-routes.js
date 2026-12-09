@@ -8,6 +8,7 @@ import * as profile from './profile.js';
 import { adminRoutes, journeyRoutes, privacyRoutes, deny } from './operate.js';
 import { studioRoutes } from './studio.js';
 import { insertRun } from './voice-runs.js';
+import { libraryScale } from './scale-telemetry.js';
 import { internalRoutes as privacyInternal } from './privacy-routes.js';
 import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
@@ -142,6 +143,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
     if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
+    if (id === 'admin' && action === 'scale' && method === 'GET' && parts.length === 2) { deny(user); return json(libraryScale(lib, { storage, env })); } // ATL-113: bounded scale signals (voice_runs window, store probes, request ring)
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }

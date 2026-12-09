@@ -279,13 +279,14 @@ test('metric line: bad numbers become 0, unknown methods drop, the class has at 
   assert.equal(m.class.split('/').length, 7);
 });
 
-test('the SQL meter counts statements and rows read, passes every other property through, and never changes a result', () => {
-  const raw = memorySql(), meter = st.newMeter(), sql = st.meterSql(raw, meter);
-  sql.exec('CREATE TABLE t (a INTEGER)'); sql.exec('INSERT INTO t VALUES (1), (2), (3)');
-  const rows = sql.exec('SELECT a FROM t').toArray();
-  assert.deepEqual(rows.map(r => r.a), [1, 2, 3]);
-  assert.equal(meter.statements, 3); assert.equal(meter.rows, 3);
-  assert.equal(typeof sql.transactionSync, 'function'); assert.equal(typeof sql.statementTail, 'function');
+test('the library meter counts statements and rows read, keeps every door check, and never changes a result', () => {
+  const lib = fresh(), meter = st.newMeter();
+  const before = lib.rows('SELECT name FROM sqlite_master ORDER BY name').map(r => r.name);
+  lib.observe(meter);
+  const rows = lib.rows('SELECT name FROM sqlite_master ORDER BY name');
+  assert.deepEqual(rows.map(r => r.name), before);
+  assert.equal(meter.statements, 1); assert.equal(meter.rows, rows.length);
+  assert.throws(() => lib.exec('CREATE TABLE door_probe (id INTEGER)'), err => err.code === 'SQL_DOOR', 'the write door still refuses an unguarded write');
 });
 
 test('request classes: the per-class ring is bounded, reports p95 duration and rows, and needs a minimum of samples', () => {
@@ -309,7 +310,7 @@ test('request-path signal: the worst class p95 against the 20 ms trigger, and an
 // ---- wiring and documents ---------------------------------------------------------------------------------------------------
 test('wiring: the LibraryStore wraps its SQL in the meter and logs sampled metric lines; the Worker serves /api/admin/scale; the page has the Scale tab', () => {
   const w = readFileSync(new URL('../src/worker.js', import.meta.url), 'utf8');
-  assert.match(w, /meterSql/); assert.match(w, /metricLine/); assert.match(w, /sampled\(/);
+  assert.match(w, /observe\(this\.meter\)/); assert.match(w, /metricLine/); assert.match(w, /sampled\(/);
   const app = readFileSync(new URL('../src/app.js', import.meta.url), 'utf8');
   assert.match(app, /\/api\/admin\/scale/);
   const ui = readFileSync(new URL('../../../src/journey-ui.js', import.meta.url), 'utf8');
@@ -320,4 +321,17 @@ test('the decision doc lists every alert with its query and a runbook line, and 
   const doc = readFileSync(new URL('../../../handoff/decisions/ATL-113-scale-telemetry.md', import.meta.url), 'utf8');
   for (const id of Object.keys(st.THRESHOLDS)) assert.ok(doc.includes('`' + id + '`'), 'doc names ' + id);
   assert.match(doc, /Runbook/i); assert.match(doc, /VOICE_GATE_CAP/); assert.match(doc, /TALKER_CALLS_PER_SESSION/); assert.match(doc, /TELEMETRY_SAMPLE/);
+});
+
+test('gate line: written when a person is queued or an admission takes the leases to 70% of the cap; numbers only; never for a quiet admission', async () => {
+  const { gateLine } = await import('../src/voice-gate-core.js');
+  const c = clock(), core = new VoiceGateCore(new FakeStorage(), { now: c.now }), cap = 10;
+  const lines = [];
+  for (let i = 0; i < 12; i++) { const r = await core.acquire({ id: 'person' + i + '@x.test', tenant: T }, cap); const l = gateLine(r, cap, new Date(NOW)); if (l) lines.push(l); }
+  assert.equal(lines.filter(l => l.event === 'busy').length, 4, 'leases 7, 8, 9, 10 are at or above 70%');
+  const queued = lines.filter(l => l.event === 'queued');
+  assert.equal(queued.length, 2); assert.deepEqual(queued[0], { atlas_gate: 1, v: 1, ts: iso(NOW), event: 'queued', leases: 10, cap: 10, pct: 100, position: 1, queue: 1 });
+  assert.ok(!JSON.stringify(lines).includes('@') && !JSON.stringify(lines).includes(T));
+  assert.equal(gateLine({ admitted: true, token: 'x', leases: 3 }, 10), null);
+  assert.equal(gateLine(null, 10), null);
 });
