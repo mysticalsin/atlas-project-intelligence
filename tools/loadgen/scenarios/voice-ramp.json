@@ -1,0 +1,16 @@
+{
+  "name": "voice-ramp",
+  "target": "http://127.0.0.1:8801",
+  "users": 100000,
+  "mix": { "voice": 1 },
+  "phases": [
+    { "name": "v05", "duration": "30s", "rate": 5 },
+    { "name": "v10", "duration": "30s", "rate": 10 },
+    { "name": "v20", "duration": "30s", "rate": 20 },
+    { "name": "v40", "duration": "30s", "rate": 40 },
+    { "name": "v80", "duration": "30s", "rate": 80 }
+  ],
+  "voice": { "duration": "20s", "barge_in_prob": 0.25, "max_concurrent": 4000, "speak_min": "3s", "speak_max": "6s", "stall_after": "750ms", "no_reply_after": "20s" },
+  "max_inflight": 6000,
+  "drain": "45s"
+}

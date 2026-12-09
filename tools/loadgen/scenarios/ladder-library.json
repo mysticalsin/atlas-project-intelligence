@@ -1,0 +1,18 @@
+{
+  "name": "ladder-library",
+  "target": "http://127.0.0.1:8801",
+  "users": 100000,
+  "seed_stories": 500,
+  "mix": { "reader": 62, "author": 25, "admin": 3 },
+  "phases": [
+    { "name": "r02", "duration": "30s", "rate": 2 },
+    { "name": "r04", "duration": "30s", "rate": 4 },
+    { "name": "r08", "duration": "30s", "rate": 8 },
+    { "name": "r12", "duration": "30s", "rate": 12 },
+    { "name": "r16", "duration": "30s", "rate": 16 },
+    { "name": "r24", "duration": "30s", "rate": 24 }
+  ],
+  "think_min": "300ms",
+  "think_max": "2s",
+  "drain": "30s"
+}
