@@ -21,6 +21,28 @@ export const TALKER_ALLOWLIST = Object.freeze([
   Object.freeze({ id: '@cf/google/gemma-4-26b-a4b-it', status: 'candidate' }),
   Object.freeze({ id: '@cf/daily-co/phonellm-mini-alpha-2', status: 'sandbox_only' }),
 ]);
+// ATL-74 (Tony, 2026-12-09): provider voices and hearing models are ADMIN STUDIO SANDBOX ONLY. OpenAI and Google are new data
+// processors without sign-off, so none of these can be published to consultants. A provider voice id is "<provider>:<voice>".
+// The model ids and voice names come from the providers' own docs of 2026-12-09 (see handoff/decisions/ATL-74-openai-google-voices.md).
+const OPENAI_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
+const GEMINI_VOICES = ['Puck', 'Kore', 'Zephyr', 'Charon', 'Aoede', 'Fenrir', 'Leda', 'Orus'];
+const pv = (provider, model, processor, voice, extra = {}) => Object.freeze({ id: `${provider}:${voice}`, provider, model, voice, processor, sandbox_only: true, ...extra });
+export const PROVIDER_VOICES = Object.freeze([
+  ...OPENAI_VOICES.map(v => pv('openai', 'gpt-4o-mini-tts', 'openai', v, { expires: '2027-01-06' })), // OpenAI shuts gpt-4o-mini-tts down on 2027-01-06
+  ...GEMINI_VOICES.map(v => pv('workers-ai-google', 'google/gemini-3.8-flash-tts', 'cloudflare-google', v)),
+  ...GEMINI_VOICES.map(v => pv('google', 'gemini-3.8-flash-tts', 'google', v)),
+]);
+// The models each provider voice list can run on (the first is the default). A model is chosen separately from the voice.
+export const PROVIDER_TTS_MODELS = Object.freeze({
+  openai: Object.freeze(['gpt-4o-mini-tts']),
+  'workers-ai-google': Object.freeze(['google/gemini-3.8-flash-tts', 'google/gemini-3.8-flash-lite-tts']),
+  google: Object.freeze(['gemini-3.8-flash-tts']),
+});
+export const HEARING_ALLOWLIST = Object.freeze([
+  Object.freeze({ id: 'openai:gpt-transcribe', provider: 'openai', model: 'gpt-transcribe', processor: 'openai', sandbox_only: true }),
+  Object.freeze({ id: 'google:gemini-3.5-transcribe', provider: 'google', model: 'gemini-3.5-transcribe', processor: 'google', sandbox_only: true }),
+]);
+const providerVoice = id => PROVIDER_VOICES.find(v => v.id === id);
 export const TURN_ENGINES = Object.freeze(['classic', 'flux-en']);
 export const LANGUAGE_MODES = Object.freeze(['follow', 'stay']);
 
@@ -233,7 +255,13 @@ export function validate(config, { forPublish = false } = {}) {
   }
   if (Object.hasOwn(c, 'voice')) {
     const v = plain(r, c.voice, 'voice', ['en', 'es']);
-    if (v) for (const l of ['en', 'es']) if (Object.hasOwn(v, l)) oneOf(r, v[l], 'voice.' + l, VOICE_ALLOWLIST[l]);
+    if (v) for (const l of ['en', 'es']) {
+      if (!Object.hasOwn(v, l)) continue;
+      const pvoice = typeof v[l] === 'string' && providerVoice(v[l]);
+      if (!pvoice) { oneOf(r, v[l], 'voice.' + l, VOICE_ALLOWLIST[l]); continue; }
+      if (forPublish) r.errors.push({ path: 'voice.' + l, msg: 'This voice is sandbox only (' + pvoice.processor + ' is not an approved processor) and cannot be published.' });
+      else r.warnings.push({ path: 'voice.' + l, msg: 'This voice is sandbox only (' + pvoice.processor + ' is not an approved processor): it can be tried in the admin studio but not published.' });
+    }
   }
   if (Object.hasOwn(c, 'talker')) {
     const t = plain(r, c.talker, 'talker', ['model', 'temperature', 'maxTokens']);
