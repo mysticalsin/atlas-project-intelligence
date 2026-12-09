@@ -62,6 +62,9 @@ for (let c = 0; c < N_P; c += CH) raw.transactionSync(() => {
       `owner${i}@mantu.com`, SINGLE ? T1 : TENANTS[i % TENANTS.length], `alias${i}@mantu.com`, '{}', '{}', '{}', '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z');
 });
 raw.transactionSync(() => { for (let i = 0; i < 20; i++) raw.exec("INSERT INTO manager_trust (owner, email, source, tenant, at) VALUES (?, 'manager@mantu.com', 'directory', ?, ?)", `owner${i}@mantu.com`, T1, '2026-01-01T00:00:00Z'); });
+const tIndex = performance.now();
+if (typeof lib.reindexAll === 'function') lib.reindexAll(); // ATL-103: rows above were written with raw SQL; build the search terms and tag counts
+const indexMs = performance.now() - tIndex;
 const seedRefsMs = performance.now() - t0;
 const head = raw.exec('SELECT seq, hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
 let prev = head.hash, seq = Number(head.seq);
@@ -80,7 +83,7 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
   }
 });
 const seedAuditMs = performance.now() - t1;
-const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), seedAuditMs: Math.round(seedAuditMs), results: {} };
+const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), seedAuditMs: Math.round(seedAuditMs), results: {} };
 const log = () => console.log(JSON.stringify(out));
 async function m(name, fn) {
   const before = statements, ts = performance.now();
@@ -91,8 +94,8 @@ async function m(name, fn) {
 if (OPS.includes('verify')) await m('verifyChain', () => { const r = chain.verifyChain(raw, KEY, ''); return { n: r.checked }; });
 if (OPS.includes('upsert')) await m('upsert', () => lib.upsert(user('owner1@mantu.com'), { localId: 'bench-1', reference: REF('Bench 1') }).then(() => ({})));
 if (OPS.includes('get')) await m('get', () => { const r = lib.get(MANAGER, 'story0'); return { n: r.audit.length }; });
-if (OPS.includes('list')) await m('listManager', () => { const r = lib.list(MANAGER); return { n: r.total }; });
-if (OPS.includes('listAdmin')) await m('listAdmin', () => { const r = lib.list(ADMIN); return { n: r.total }; });
+if (OPS.includes('list')) await m('listManager', () => { const r = lib.list(MANAGER); return { n: r.total ?? r.items.length }; });
+if (OPS.includes('listAdmin')) await m('listAdmin', () => { const r = lib.list(ADMIN); return { n: r.total ?? r.items.length }; });
 if (OPS.includes('analytics')) await m('analytics', () => { const r = lib.analytics(ADMIN); return { n: r.totals.visible }; });
 if (OPS.includes('recommend')) await m('recommend', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
 if (OPS.includes('index')) await m('indexDedupe', () => lib.index('story1').then(() => ({})));

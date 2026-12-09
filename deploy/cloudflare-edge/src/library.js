@@ -11,7 +11,7 @@ import { recordView, pseudonymise, forAuthor, nameMatcher } from './scrub.js';
 import { winSignals } from './winloop.js';
 // Story rating by TypeSafe JEV (docs/JEV_RATING.md): used only when a rater with a key exists and the owner consented.
 import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQuality, noStoryQuality, sha256Hex, BUDGETS, RUBRIC_VERSION, METRIC_CODES, MODEL } from './rating.js';
-import { profileFold, profileIndex, profileSelection, storedConsent } from './profile.js';
+import { profileFold, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
 import { appendAudit, checkpointHead, ensureChain, extendVerified, verifyChain, anchoredVerdict, rewriteRows, verifyDaily, isTombstoneActor } from './audit-chain.js';
@@ -21,6 +21,7 @@ import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATI
 import { bareSemicolon, explainThenMore, hasCreateAsSelect, hiddenWrite, isMutatingStatement, leadingWords, namedVariable, pragmaClass, pragmaSetter, pragmaSetterName, provenRead, remainderIsNoise, splitStatements, sqlShape, unclosedLexeme, unparsedTail, writableAssignment } from './sql-text.js';
 import { sqliteRemainder } from './sql-tail.js';
 import { clockIso, find, includes, isoFrom, parseDate, some, trim } from './primordials.js';
+import { pageSize, encodeCursor, decodeCursor, mergeStreams, storyTags, storyTerms, words, prefixRange, isAscii, FACET_TTL_MS } from './library-index.js';
 import { RETENTION } from './policy.generated.js';
 function receiptInsert(sql) {
   const words = leadingWords(sql);
@@ -90,7 +91,19 @@ const HOUSEKEEPING = freezeMap({
   'teams-seen': [
     'DELETE FROM teams_seen WHERE at < ?',
   ],
+  // ATL-103: the search terms and tag counts of one story, rewritten on every write and by the backfill.
+  'ref-index': [
+    'DELETE FROM ref_terms WHERE (term, id) IN (SELECT value, ? FROM json_each(?))',
+    'DELETE FROM ref_tags WHERE id = ?',
+    'INSERT OR REPLACE INTO ref_terms (term, id) SELECT value, ? FROM json_each(?)',
+    "INSERT OR REPLACE INTO ref_tags (tenant, kind, pub, value, id, n) SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[3]'), json_extract(value, '$[1]'), ?, json_extract(value, '$[2]') FROM json_each(?)",
+    'INSERT OR REPLACE INTO ref_index (id, terms) VALUES (?, ?)',
+    'DELETE FROM ref_index WHERE id = ?',
+    'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
+  ],
 });
+const IDX = Object.freeze({ delTerms: HOUSEKEEPING['ref-index'][0], delTags: HOUSEKEEPING['ref-index'][1], addTerms: HOUSEKEEPING['ref-index'][2], addTags: HOUSEKEEPING['ref-index'][3],
+  put: HOUSEKEEPING['ref-index'][4], del: HOUSEKEEPING['ref-index'][5], mark: HOUSEKEEPING['ref-index'][6] });
 const HOUSE_KEYS = Object.freeze(Object.keys(HOUSEKEEPING));
 // The only triggers the library will install or run as a multi-statement text. Each is a named entry in MIGRATIONS.
 const NAMED_TRIGGERS = Object.freeze(['consent-no-update', 'consent-no-delete', 'consent-no-replace',
@@ -304,6 +317,8 @@ const KNOWN_TABLES = Object.freeze([
   'gap_requests', 'telemetry', 'claims', 'confirmation_requests', 'bids', 'bid_references',
   'profiles', 'profiles_v2', 'profile_collapsed', 'directory', 'directory_v2', 'directory_imports', 'directory_imports_v2',
   'interaction_drafts', 'interaction_versions', 'interaction_active', 'voice_runs',
+  // ATL-103: derived search terms and tag counts (rebuilt from refs, never a source of truth)
+  'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -321,6 +336,15 @@ const KNOWN_INDEXES = Object.freeze([
   'outreach_tenant_created',
   'staffing_tenant_updated',
   'staffing_consultant_lc',
+  // ATL-103: indexed, paged library reads
+  'refs_t_upd_id',
+  'refs_t_status_upd',
+  'refs_t_owner_upd',
+  'refs_t_pub_quality',
+  'ref_tags_id',
+  'manager_trust_email_lc',
+  'profiles_email_lc',
+  'profiles_subject_lc',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -559,11 +583,35 @@ function defaultNow() {
   if (typeof out !== 'string') throw Object.assign(fail(500, 'The clock is not a finite time.'), { code: 'SQL_DOOR' });
   return out;
 }
+// ATL-103: facet and analytics counts. One shape for the cached SQL counts and for the rows added by hand.
+function newAgg() {
+  const m = {};
+  for (const k of ['status', 'country', 'industry', 'practice', 'service', 'tech', 'consultant', 'client']) m[k] = new Map();
+  return { visible: 0, published: 0, m, cov: new Map() };
+}
+function cloneAgg(a) {
+  const m = {};
+  for (const k of Object.keys(a.m)) m[k] = new Map(a.m[k]);
+  return { visible: a.visible, published: a.published, m, cov: new Map(a.cov) };
+}
+function tally(agg, r) {
+  agg.visible++;
+  if (r.status === 'published') agg.published++;
+  for (const [kind, value, n] of storyTags(r)) {
+    if (kind === 'cov') agg.cov.set(value, (agg.cov.get(value) || 0) + n);
+    else if (agg.m[kind]) agg.m[kind].set(value, (agg.m[kind].get(value) || 0) + n);
+  }
+}
+function facetsOf(agg) {
+  const obj = m => Object.fromEntries([...m].sort((a, b) => (a[0] < b[0] ? -1 : 1)));
+  return { status: obj(agg.m.status), practice: obj(agg.m.practice), country: obj(agg.m.country), industry: obj(agg.m.industry), serviceLines: obj(agg.m.service), technologies: obj(agg.m.tech) };
+}
+
 export class Library {
   // Door flags are private. A callback cannot read or replace them.
   // open, receiptOnly, and appended are copied into locals at the check, so a getter cannot flip the decision.
   // The driver is a private field. It is not stored in a WeakMap.
-  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, snap: null };
+  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, snap: null, indexed: false, profiles: false };
   #sql;
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
@@ -624,6 +672,7 @@ export class Library {
     };
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
+    this.aggCache = new Map(); // ATL-103: facet and analytics counts per tenant and scope, 5 minutes, cleared by every story write
     this.inflight = new Map(); // `${id}:${revision}` -> { gen, engine, first, all }: one rating per revision at a time
     let trustCopy = null;
     let storyCopy = null;
@@ -646,7 +695,20 @@ export class Library {
     this.schema(() => {
       this.exec("CREATE INDEX IF NOT EXISTS refs_live_tenant ON refs(lower(COALESCE(tenant, '')), updated_at DESC) WHERE merged_into IS NULL");
       this.exec('CREATE INDEX IF NOT EXISTS manager_trust_owner_lc ON manager_trust(lower(owner), lower(email))');
+      // ATL-103: every list branch is newest first on one of these, so a page reads a page, never the tenant.
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_id ON refs(lower(COALESCE(tenant, '')), updated_at DESC, id DESC) WHERE merged_into IS NULL");
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_status_upd ON refs(lower(COALESCE(tenant, '')), status, updated_at DESC, id DESC) WHERE merged_into IS NULL");
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_owner_upd ON refs(lower(COALESCE(tenant, '')), lower(owner), updated_at DESC, id DESC) WHERE merged_into IS NULL");
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_pub_quality ON refs(lower(COALESCE(tenant, '')), status, COALESCE(quality_score, 0) DESC, updated_at DESC, id DESC) WHERE merged_into IS NULL");
+      this.exec("CREATE INDEX IF NOT EXISTS manager_trust_email_lc ON manager_trust(lower(email), lower(COALESCE(tenant, '')), lower(owner))");
+      this.exec('CREATE TABLE IF NOT EXISTS ref_tags (tenant TEXT NOT NULL, kind TEXT NOT NULL, pub INTEGER NOT NULL, value TEXT NOT NULL, id TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (tenant, kind, pub, value, id)) WITHOUT ROWID');
+      this.exec('CREATE INDEX IF NOT EXISTS ref_tags_id ON ref_tags(id)');
+      this.exec('CREATE TABLE IF NOT EXISTS ref_terms (term TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (term, id)) WITHOUT ROWID');
+      this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
+      this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
     });
+    // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
+    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => this.exec(IDX.mark, 'complete', '1'));
   }
 
   // A mutating statement needs one of the three doors. Reads do not. The one raw exec is below.
@@ -863,8 +925,8 @@ export class Library {
       if (snap) snap.hasProfiles = hasProfiles;
     }
     if (hasProfiles) {
-      if (snap && !snap.profiles) snap.profiles = profileIndex(this);
-      for (const found of profileSelection(this, owner, tenant, snap ? snap.profiles : null).matched) {
+      // ATL-103: one indexed lookup by subject, never the whole profile table.
+      for (const found of this.#profileMatches(owner, tenant)) {
         const mail = profileFold(found.email);
         if (mail) keys.add(mail);
       }
@@ -872,6 +934,52 @@ export class Library {
     const out = [...keys];
     if (snap) snap.owners.set(memo, out);
     return [...out];
+  }
+  #profileMatches(owner, tenant, rows = null) {
+    if (!owner) return [];
+    this.#profilesReady();
+    const found = rows || this.rows('SELECT rowid AS id, subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at FROM profiles WHERE lower(trim(subject)) = ?', owner);
+    return profileSelection(this, owner, tenant, { bySubject: new Map([[owner, found]]), collapsedBySubject: new Map(), hasCollapsed: false }).matched;
+  }
+  // ATL-103: before the per-row access() of one batch of stories, read the profile aliases and the manager grants of
+  // all their owners in a few statements and put them in the scan snapshot under the keys access() reads.
+  #prefetch(batch, user) {
+    const snap = this.#state.snap;
+    if (!snap || !batch.length || ['admin', 'reviewer', 'presales'].includes(user.role)) return;
+    const aliases = this.identityAliases(user);
+    if (!aliases.length) return;
+    const want = String(user.tenant || '').toLowerCase();
+    const rows = batch.filter(r => r.tenant);
+    if (snap.hasProfiles === null) snap.hasProfiles = !!this.rows("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'profiles'")[0];
+    const need = [...new Set(rows.map(r => profileFold(r.owner)).filter(Boolean))];
+    const bySubject = new Map();
+    if (snap.hasProfiles && need.length) {
+      this.#profilesReady();
+      for (const o of need) bySubject.set(o, []);
+      for (const found of readChunks(this, need, { fixed: 0, sql: c => `SELECT rowid AS id, subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at FROM profiles WHERE lower(trim(subject)) IN (${placeholders(c.length)})`, params: c => c })) bySubject.get(profileFold(found.subject))?.push(found);
+    }
+    const perRow = [];
+    for (const r of rows) {
+      const owner = profileFold(r.owner), tenant = profileFold(r.tenant);
+      const memo = owner + '\n' + tenant;
+      if (!snap.owners.has(memo)) {
+        const keys = new Set(owner ? [owner] : []);
+        if (snap.hasProfiles) for (const found of this.#profileMatches(owner, tenant, bySubject.get(owner) || [])) { const mail = profileFold(found.email); if (mail) keys.add(mail); }
+        snap.owners.set(memo, [...keys]);
+      }
+      perRow.push(snap.owners.get(memo));
+    }
+    const owners = [...new Set(perRow.flat())];
+    if (!owners.length) return;
+    const grants = readChunks(this, owners, {
+      fixed: aliases.length + 1,
+      sql: chunk => `SELECT lower(owner) AS o, source FROM manager_trust WHERE lower(owner) IN (${placeholders(chunk.length)}) AND lower(email) IN (${placeholders(aliases.length)}) AND lower(COALESCE(tenant, '')) = ?`,
+      params: chunk => [...chunk, ...aliases, want],
+    });
+    for (const keys of perRow) {
+      const grantKey = keys.join('\u0001') + '\u0002' + aliases.join('\u0001') + '\u0002' + want;
+      if (!snap.grants.has(grantKey)) snap.grants.set(grantKey, grants.filter(g => keys.includes(g.o)).map(g => ({ source: g.source })));
+    }
   }
   reachableOwnerAddress(row) {
     const owner = String(row?.owner || '').trim().toLowerCase();
@@ -998,6 +1106,7 @@ export class Library {
         id, plan.user.email, plan.localId, data.title, status, revision, plan.hash, data.jev?.primary?.key || '', data.sector, data.details.country, data.validation.manager.email, members, plan.at, plan.at, plan.user.email, next, JSON.stringify(data), JSON.stringify(state), keptTenant, id);
       this.exec('INSERT INTO revisions (id, revision, data, author, at) VALUES (?, ?, ?, ?, ?)', id, revision, JSON.stringify(data), plan.user.email, plan.at);
       this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
+      this.reindex(id);
       return { id, unchanged: false };
     });
   }
@@ -1090,17 +1199,257 @@ export class Library {
     });
   }
 
-  list(user, f = {}) {
-    this.demandTenant(user);
-    const q = str(f.q, 200).toLowerCase(), has = (arr, v) => !v || (arr || []).some(x => x.toLowerCase() === String(v).toLowerCase());
-    const rows = this.visibleRows(user).filter(([r, level]) => (!f.status || r.status === f.status) && (!f.practice || r.practice === f.practice)
+  // ---- ATL-103: derived index (search terms, tag counts) ----
+  // Written inside the story's own write (recorded) or, for the backfill, inside the 'ref-index' housekeeping door.
+  reindex(id) {
+    const run = () => {
+      const prior = this.rows('SELECT terms FROM ref_index WHERE id = ?', id)[0];
+      if (prior) this.exec(IDX.delTerms, id, prior.terms);
+      this.exec(IDX.delTags, id);
+      const row = this.row(id);
+      if (!row || row.merged_into) { if (prior) this.exec(IDX.del, id); }
+      else {
+        const terms = JSON.stringify(storyTerms(row.data, withConsultant(forModel(row.data), row.data)));
+        if (terms !== '[]') this.exec(IDX.addTerms, id, terms);
+        this.exec(IDX.put, id, terms);
+        this.exec(IDX.addTags, String(row.tenant || '').toLowerCase(), id, JSON.stringify(storyTags(row)));
+      }
+      this.aggCache.clear();
+    };
+    return this.#state.open ? run() : this.housekeeping('ref-index', run);
+  }
+  // Rebuilds the whole index from refs. Tests and the bench call it after seeding rows with raw SQL.
+  reindexAll() {
+    this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '0'); this.exec(IDX.mark, 'cursor', ''); });
+    this.#state.indexed = false;
+    while (!this.backfillIndex(500).complete);
+    return true;
+  }
+  // One resumable chunk of the backfill. 'cursor' is the last story id done; 'complete' switches reads to the index.
+  backfillIndex(limit = 200) {
+    const state = this.#state;
+    const flags = Object.fromEntries(this.rows("SELECT name, value FROM ref_index_state WHERE name IN ('complete', 'cursor')").map(r => [r.name, r.value]));
+    if (flags.complete === '1') { state.indexed = true; return { done: 0, complete: true }; }
+    const ids = this.rows('SELECT id FROM refs WHERE id > ? ORDER BY id LIMIT ?', flags.cursor || '', limit).map(r => r.id);
+    const work = () => { for (const id of ids) this.reindex(id); };
+    if (typeof this._atomic === 'function' && !state.auditTx) this._atomic(() => this.housekeeping('ref-index', work)); else this.housekeeping('ref-index', work);
+    const complete = ids.length < limit;
+    this.housekeeping('ref-index', () => {
+      this.exec(IDX.mark, 'cursor', complete ? '' : ids[ids.length - 1]);
+      if (complete) this.exec(IDX.mark, 'complete', '1');
+    });
+    if (complete) state.indexed = true;
+    return { done: ids.length, complete };
+  }
+  #indexReady() {
+    const state = this.#state;
+    if (state.indexed) return true;
+    const done = this.rows("SELECT value FROM ref_index_state WHERE name = 'complete'")[0]?.value === '1';
+    if (done) { state.indexed = true; return true; }
+    this.backfillIndex(200); // a pilot database finishes here; a large one finishes over a few reads, read the old way meanwhile
+    return state.indexed === true;
+  }
+  // The tenant a paged read may use: only a verified tenant on an indexed database. Everything else reads the old way.
+  #fastTenant(user) {
+    const tenant = String(user?.tenant || '').toLowerCase();
+    return user?.tenantEnforced === true && TENANT_ID.test(tenant) && this.#indexReady() ? tenant : null;
+  }
+
+  // ---- ATL-103: paged reads ----
+  // Each branch is a superset of what the person may see; access() below still decides every row it returns.
+  #branches(user, tenant, base, { extras = false } = {}) {
+    // The extras read stories the cached counts lack: published ones are in the counts already, so they are not read.
+    const push = extras ? { cond: base.cond + " AND r.status != 'published'", params: base.params } : base;
+    const priv = ['admin', 'reviewer', 'presales'].includes(user.role);
+    const T = "lower(COALESCE(r.tenant, '')) = ?";
+    const mine = (index, where, params) => ({ from: `refs r INDEXED BY ${index}`, where: `${T} AND ${where}${push.cond}`, params: [tenant, ...params, ...push.params] });
+    const specs = [];
+    const all = () => specs.push(mine('refs_t_upd_id', '1 = 1', []));
+    if (priv) { if (!extras) all(); }
+    else {
+      if (!extras) specs.push(mine('refs_t_status_upd', "r.status = 'published'", []));
+      if (user.email) specs.push(mine('refs_t_owner_upd', 'lower(r.owner) = lower(?)', [user.email]));
+      const aliases = this.identityAliases(user);
+      if (aliases.length) {
+        const al = placeholders(aliases.length);
+        const grants = `SELECT lower(owner) FROM manager_trust WHERE lower(email) IN (${al}) AND lower(COALESCE(tenant, '')) = ?`;
+        // SQL lower() folds ASCII only and access() folds all of Unicode, so a non-ASCII name on either side of a grant
+        // (the trust owner, or the subject of a profile that names the manager's alias) is read the safe way:
+        // the whole tenant, with access() deciding every row.
+        const profiles = this.#profilesReady();
+        const odd = !aliases.every(isAscii)
+          || this.rows(`SELECT 1 AS x FROM manager_trust WHERE lower(email) IN (${al}) AND lower(COALESCE(tenant, '')) = ? AND owner GLOB '*[^ -~]*' LIMIT 1`, ...aliases, tenant)[0]
+          || (profiles && this.rows(`SELECT 1 AS x FROM profiles WHERE lower(trim(email)) IN (${grants}) AND lower(trim(tenant)) = ? AND subject GLOB '*[^ -~]*' LIMIT 1`, ...aliases, tenant, tenant)[0]);
+        if (odd) specs.push(mine('refs_t_upd_id', '1 = 1', [])); // a non-ASCII identity: read the tenant and let access() decide
+        else {
+          const owners = profiles ? `${grants} UNION SELECT lower(trim(subject)) FROM profiles WHERE lower(trim(email)) IN (${grants}) AND lower(trim(tenant)) = ?` : grants;
+          const params = profiles ? [...aliases, tenant, ...aliases, tenant, tenant] : [...aliases, tenant];
+          specs.push(mine('refs_t_owner_upd', `lower(r.owner) IN (${owners})`, params));
+        }
+      }
+      if (user.email) specs.push({ from: 'ref_tags t CROSS JOIN refs r ON r.id = t.id', where: `t.tenant = ? AND t.kind = 'shared' AND t.pub = 0 AND t.value = ? AND ${T}${push.cond}`, params: [tenant, user.email, tenant, ...push.params] });
+    }
+    specs.push({ from: 'ref_tags t CROSS JOIN refs r ON r.id = t.id', where: "t.tenant IN (?, '') AND t.kind = 'legacy' AND t.pub = 0 AND t.value = '1'", params: [tenant] });
+    specs.push({ from: 'refs r INDEXED BY refs_t_upd_id', where: "lower(COALESCE(r.tenant, '')) = ''", params: [] });
+    return specs;
+  }
+  // The profile table can appear after the library opens. Its email index is created once, on first use.
+  #profilesReady() {
+    const state = this.#state;
+    if (state.profiles) return true;
+    if (!this.rows("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'profiles'")[0]) return false;
+    this.schema(() => {
+      this.exec('CREATE INDEX IF NOT EXISTS profiles_email_lc ON profiles(lower(trim(email)))');
+      this.exec('CREATE INDEX IF NOT EXISTS profiles_subject_lc ON profiles(lower(trim(subject)))');
+    });
+    state.profiles = true;
+    return true;
+  }
+  // Pushdown: only conditions that cannot drop a row the old filters would keep (status and practice are columns the
+  // write path keeps equal to the decoded values, the rest are ASCII-safe or skipped). The old predicates still run.
+  #push(f, user, tokens) {
+    const conds = [], params = [];
+    if (f.status) { conds.push('r.status = ?'); params.push(String(f.status)); }
+    if (f.practice) { conds.push('r.practice = ?'); params.push(String(f.practice)); }
+    for (const [key, col] of [['country', 'country'], ['industry', 'industry']]) {
+      if (f[key] && isAscii(f[key])) { conds.push(`lower(r.${col}) = ?`); params.push(String(f[key]).toLowerCase()); }
+    }
+    if (f.mine) { conds.push('r.owner = ?'); params.push(user.email ?? null); }
+    for (const token of tokens.slice(0, 5)) {
+      const [low, high] = prefixRange(token);
+      conds.push('r.id IN (SELECT id FROM ref_terms WHERE term >= ? AND term < ?)');
+      params.push(low, high);
+    }
+    return { cond: conds.length ? ' AND ' + conds.join(' AND ') : '', params };
+  }
+  // The old per-row filter, unchanged.
+  #matches(r, level, f, user, q) {
+    const has = (arr, v) => !v || (arr || []).some(x => x.toLowerCase() === String(v).toLowerCase());
+    return (!f.status || r.status === f.status) && (!f.practice || r.practice === f.practice)
       && (!f.country || (r.country || '').toLowerCase() === String(f.country).toLowerCase()) && (!f.industry || (r.industry || '').toLowerCase() === String(f.industry).toLowerCase())
       && has(r.data.details.serviceLines, f.service) && has(r.data.details.technologies, f.tech) && (!f.mine || r.owner === user.email)
-      && (!q || JSON.stringify(withConsultant(forModel(r.data), r.data)).toLowerCase().includes(q) || (level === 'full' && Object.values(r.data.client).join(' ').toLowerCase().includes(q))));
-    const facet = key => { const out = {}; for (const [r] of rows) for (const v of [].concat(key(r)).filter(Boolean)) out[v] = (out[v] || 0) + 1; return out; };
-    return { items: rows.slice(0, 200).map(([r, l]) => this.summary(r, l, user)), total: rows.length,
-      facets: { status: facet(r => r.status), practice: facet(r => r.data.jev?.primary?.label), country: facet(r => r.data.details.country), industry: facet(r => r.data.sector),
-        serviceLines: facet(r => r.data.details.serviceLines), technologies: facet(r => r.data.details.technologies) } };
+      && (!q || JSON.stringify(withConsultant(forModel(r.data), r.data)).toLowerCase().includes(q) || (level === 'full' && Object.values(r.data.client).join(' ').toLowerCase().includes(q)));
+  }
+
+  // One page, newest first, by keyset cursor. total is exact only when everything fit in this first page.
+  list(user, f = {}) {
+    this.demandTenant(user);
+    const limit = pageSize(f.limit), cursor = decodeCursor(f.cursor);
+    const q = str(f.q, 200).toLowerCase();
+    const tenant = this.#fastTenant(user);
+    return this.scan(() => {
+      let source;
+      if (tenant) {
+        const push = this.#push(f, user, q ? words(q) : []);
+        source = (function* (lib) {
+          const read = (text, params) => { const batch = lib.rows(text, ...params); lib.#prefetch(batch, user); return batch; };
+          for (const raw of mergeStreams(read, lib.#branches(user, tenant, push), cursor, limit + 1)) {
+            const r = readStoredStory(raw);
+            if (r) yield [r, lib.access(r, user)];
+          }
+        })(this);
+      } else {
+        const key = r => r.updated_at + '\u0000' + r.id;
+        const sorted = this.visibleRows(user).sort((a, b) => (key(a[0]) < key(b[0]) ? 1 : -1));
+        source = sorted.filter(([r]) => !cursor || r.updated_at < cursor.u || (r.updated_at === cursor.u && r.id < cursor.id))[Symbol.iterator]();
+      }
+      const out = [];
+      let more = false;
+      for (const [r, level] of source) {
+        if (!level || !this.#matches(r, level, f, user, q)) continue;
+        if (out.length === limit) { more = true; break; }
+        out.push([r, level]);
+      }
+      const last = out[out.length - 1];
+      const result = { items: out.map(([r, l]) => this.summary(r, l, user)), total: !cursor && !more ? out.length : null, nextCursor: more && last ? encodeCursor(last[0].updated_at, last[0].id) : null };
+      if (!cursor) result.facets = facetsOf(tenant ? this.#base(user, tenant, false).agg : this.#scanAgg(user).agg);
+      return result;
+    });
+  }
+
+  // Counts for facets and analytics: the tag table for the tenant (all stories for a reviewer, published for everyone
+  // else), cached 5 minutes, cleared by every story write. A person's own other stories are added by #extras.
+  #base(user, tenant, full) {
+    const priv = ['admin', 'reviewer', 'presales'].includes(user.role);
+    const scope = priv ? 'a' : 'p', key = tenant + '|' + scope + '|' + (full ? 1 : 0);
+    const now = Date.parse(this.now());
+    const hit = this.aggCache.get(key);
+    if (hit && now - hit.at < FACET_TTL_MS && now >= hit.at) return hit;
+    const kinds = full ? ['status', 'country', 'industry', 'practice', 'service', 'tech', 'consultant', 'client', 'cov'] : ['status', 'country', 'industry', 'practice', 'service', 'tech'];
+    const agg = newAgg();
+    for (const r of this.rows(`SELECT kind, value, SUM(n) AS n FROM ref_tags WHERE tenant = ? AND kind IN (${placeholders(kinds.length)})${priv ? '' : ' AND pub = 1'} GROUP BY kind, value`, tenant, ...kinds)) {
+      const n = Number(r.n);
+      if (r.kind === 'cov') agg.cov.set(r.value, n); else agg.m[r.kind].set(r.value, n);
+      if (r.kind === 'status') { agg.visible += n; if (r.value === 'published') agg.published += n; }
+    }
+    const entry = { at: now, agg, strong: [], needs: [] };
+    if (full) {
+      const live = "r.merged_into IS NULL AND lower(COALESCE(r.tenant, '')) = ?";
+      entry.strong = this.rows(`SELECT r.id, COALESCE(r.quality_score, 0) AS q, r.updated_at FROM refs r INDEXED BY refs_t_pub_quality WHERE ${live} AND r.status = 'published' ORDER BY COALESCE(r.quality_score, 0) DESC, r.updated_at DESC, r.id DESC LIMIT 5`, tenant);
+      const stamp = this.now();
+      const stale = "r.next_review IS NOT NULL AND r.next_review != '' AND r.next_review < ?";
+      const lists = priv
+        ? [...['needs_work', 'changes_requested', 'in_review'].map(s => this.rows(`SELECT r.id, r.updated_at FROM refs r INDEXED BY refs_t_status_upd WHERE ${live} AND r.status = ? ORDER BY r.updated_at DESC, r.id DESC LIMIT 20`, tenant, s)),
+          this.rows(`SELECT r.id, r.updated_at FROM refs r INDEXED BY refs_t_upd_id WHERE ${live} AND ${stale} ORDER BY r.updated_at DESC, r.id DESC LIMIT 20`, tenant, stamp)]
+        : [this.rows(`SELECT r.id, r.updated_at FROM refs r INDEXED BY refs_t_status_upd WHERE ${live} AND r.status = 'published' AND ${stale} ORDER BY r.updated_at DESC, r.id DESC LIMIT 20`, tenant, stamp)];
+      entry.needs = lists.flat();
+    }
+    this.aggCache.set(key, entry);
+    return entry;
+  }
+  // Stories a person sees that the cached counts do not hold: their own and shared and managed drafts, and stories
+  // whose tenant column is still blank. Capped; a reviewer has only the blank ones.
+  #extras(user, tenant) {
+    const priv = ['admin', 'reviewer', 'presales'].includes(user.role);
+    const rows = [];
+    for (const raw of mergeStreams((text, params) => this.rows(text, ...params), this.#branches(user, tenant, { cond: '', params: [] }, { extras: true }), null, 100)) {
+      if (rows.length >= 2000) break;
+      const r = readStoredStory(raw);
+      if (!r || !this.access(r, user)) continue;
+      if (String(r.tenant || '').toLowerCase() === tenant && (priv || r.status === 'published')) continue; // already in the cached counts
+      rows.push(r);
+    }
+    return rows;
+  }
+  #scanAgg(user) {
+    const agg = newAgg();
+    for (const [r] of this.visibleRows(user)) tally(agg, r);
+    return { agg };
+  }
+
+  analytics(user) {
+    this.demandTenant(user);
+    const tenant = this.#fastTenant(user);
+    if (!tenant) return this.analyticsScan(user);
+    return this.scan(() => {
+      const base = this.#base(user, tenant, true), now = this.now();
+      const agg = cloneAgg(base.agg), extra = this.#extras(user, tenant);
+      for (const r of extra) tally(agg, r);
+      const named = m => [...m].map(([name, n]) => ({ name, n })).sort((a, b) => b.n - a.n || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      const admin = ['admin', 'reviewer'].includes(user.role);
+      const countries = [...agg.m.country.keys()];
+      const coverage = Object.values(PRACTICES).map(p => ({ practice: p, countries: Object.fromEntries(countries.map(c => [c, agg.cov.get(p + '\u001f' + c) || 0])) }));
+      const gaps = []; for (const row of coverage) for (const [c, n] of Object.entries(row.countries)) if (!n) gaps.push(`${row.practice} in ${c}`);
+      const show = id => { const r = this.row(id), level = r && this.access(r, user); return level ? [r, level] : null; };
+      const strong = new Map(base.strong.map(s => [s.id, { id: s.id, q: s.q, u: s.updated_at }]));
+      for (const r of extra) if (r.status === 'published') strong.set(r.id, { id: r.id, q: r.quality_score || 0, u: r.updated_at, row: r });
+      const strongest = [...strong.values()].sort((a, b) => b.q - a.q || (a.u < b.u ? 1 : a.u > b.u ? -1 : 0) || (a.id < b.id ? 1 : -1)).slice(0, 5).map(s => s.row ? [s.row, this.access(s.row, user)] : show(s.id)).filter(Boolean);
+      const need = new Map(base.needs.map(s => [s.id, { id: s.id, u: s.updated_at }]));
+      for (const r of extra) if (['needs_work', 'changes_requested', 'in_review'].includes(r.status) || (r.next_review && r.next_review < now)) need.set(r.id, { id: r.id, u: r.updated_at, row: r });
+      const needsEnrichment = [...need.values()].sort((a, b) => (a.u < b.u ? 1 : a.u > b.u ? -1 : 0) || (a.id < b.id ? 1 : -1)).slice(0, 20).map(s => s.row ? [s.row, this.access(s.row, user)] : show(s.id)).filter(Boolean);
+      const inviteTenant = String(user.tenant || '').toLowerCase();
+      const openInvites = this.rows("SELECT project_id, title, email, reason FROM invitations WHERE status IN ('open','scheduled') AND (reference_id IS NULL OR reference_id = '') AND lower(COALESCE(tenant, '')) = ?", inviteTenant)
+        .filter(i => ['admin', 'reviewer'].includes(user.role) || i.email === user.email);
+      return {
+        totals: { visible: agg.visible, published: agg.published, byStatus: named(agg.m.status) },
+        byCountry: named(agg.m.country), byServiceLine: named(agg.m.service), byPractice: named(agg.m.practice),
+        byIndustry: named(agg.m.industry), byTechnology: named(agg.m.tech), byConsultant: named(agg.m.consultant),
+        byClient: admin ? named(agg.m.client) : [],
+        coverage, coverageGaps: gaps.slice(0, 40), strongest: strongest.map(([r, l]) => this.summary(r, l, user)),
+        needsEnrichment: needsEnrichment.map(([r, l]) => ({ ...this.summary(r, l, user), stale: !!(r.next_review && r.next_review < now) })),
+        activityWithoutReference: openInvites.slice(0, 20).map(i => ({ projectId: i.project_id, title: i.title, reason: i.reason })),
+      };
+    });
   }
 
   canValidate(row, user) { return this.canManagerApprove(row, user) || this.canPresalesApprove(row, user); }
@@ -1139,6 +1488,7 @@ export class Library {
     this.recorded(() => {
       this.writeStatus('UPDATE refs SET state = ?, status = ?, quality_score = ? WHERE id = ? AND revision = ? AND status = ?',
         JSON.stringify(state), status, state.quality?.score ?? null, row.id, row.revision, row.storedStatus);
+      this.reindex(row.id);
       this.log(row.id, actor, action, detail);
     });
     return status;
@@ -1391,6 +1741,8 @@ export class Library {
       const sharedWith = [...new Set([...(keep.state.sharedWith || []), gone.owner].filter(Boolean))];
       const keptState = this.columnState(keep.id) || {};
       this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keep.members || ',') + sharedWith.join(',') + ',', keep.id);
+      this.reindex(gone.id);
+      this.reindex(keep.id);
       this.log(gone.id, user.email, 'merged into', keep.id);
       if (!plan.unchanged) this.commitRevision(plan);
       this.log(keep.id, user.email, 'consolidated', `merged ${gone.data.title} (${gone.id})`);
@@ -1416,7 +1768,7 @@ export class Library {
       client: obj(body).includeClient && level === 'full' ? row.data.client.name : '', warning: row.status === 'published' ? '' : 'Draft reference: not validated for client use.' };
   }
 
-  analytics(user) {
+  analyticsScan(user) {
     this.demandTenant(user);
     const rows = this.visibleRows(user).map(([r, l]) => [r, l]), now = this.now();
     const count = (key, pick) => { const out = {}; for (const [r] of rows) for (const v of [].concat(pick(r)).filter(Boolean)) out[v] = (out[v] || 0) + 1; return Object.entries(out).sort((a, b) => b[1] - a[1]).map(([name, n]) => ({ name, n })); };

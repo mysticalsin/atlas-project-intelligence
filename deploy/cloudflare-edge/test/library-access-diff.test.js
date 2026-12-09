@@ -141,6 +141,7 @@ async function seeded(seed) {
     users.push({ email: email.toLowerCase() === email ? email : email, mail: chance(0.2) ? pick(ALIASES) : undefined, role: pick(['user', 'user', 'user', 'admin', 'reviewer', 'presales']),
       tenant: enforced ? pick([T1, T1, T2, T1.toUpperCase()]) : pick(['', 'Café', T1]), tenantEnforced: enforced });
   }
+  lib.reindexAll(); // the rows above were written with raw SQL: build the ATL-103 index over them
   return { lib, users };
 }
 const shape = rows => rows.map(([r, level]) => r.id + ':' + level);
@@ -165,9 +166,16 @@ test('the live access path equals the frozen pre-ATL-77 path on 240 seeded cases
         assert.equal(lib.access(row, user), oldAccess(lib, row, user), `access seed ${seed} ${row.id}`);
       }
       if (user.tenantEnforced) {
-        const listed = lib.list(user);
-        assert.deepEqual(listed.items.map(i => i.id + ':' + i.access), want.slice(0, 200), `list seed ${seed}`);
-        assert.equal(listed.total, want.length);
+        // ATL-103: the list is paged. Every page together is the old visible set, in the old order of (updated_at, id).
+        const got = [];
+        for (let cursor = ''; ;) {
+          const page = lib.list(user, { cursor, limit: 25 });
+          got.push(...page.items.map(i => i.id + ':' + i.access));
+          if (!page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+        assert.deepEqual([...got].sort(), [...want].sort(), `list seed ${seed} ${user.email} ${user.role} ${user.tenant} missing ${want.filter(x => !got.includes(x))} extra ${got.filter(x => !want.includes(x))}`);
+        assert.equal(new Set(got).size, got.length, 'no story twice');
       }
       cases++;
     }

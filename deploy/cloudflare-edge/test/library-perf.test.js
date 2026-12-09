@@ -70,7 +70,9 @@ const INDEXES = [
   ['bid_references_ref', 'SELECT 1 AS x FROM bid_references WHERE ref_id = ? LIMIT 1', ['r']],
   ['staffing_tenant_updated', "SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = ? ORDER BY updated_at DESC, project_id ASC, consultant_email ASC LIMIT 501", [T]],
   ['staffing_consultant_lc', "SELECT project_id FROM staffing WHERE lower(consultant_email) IN (?, ?) AND lower(COALESCE(tenant, '')) = ?", ['a', 'b', T]],
-  ['manager_trust_owner_lc', "SELECT source FROM manager_trust WHERE lower(owner) IN (?, ?) AND lower(email) IN (?) AND lower(COALESCE(tenant, '')) = ?", ['a', 'b', 'm', T]],
+  // ATL-103 added manager_trust_email_lc (email, tenant, owner); for this exact lookup SQLite now prefers it, and it is the better plan.
+  ['manager_trust_email_lc', "SELECT source FROM manager_trust WHERE lower(owner) IN (?, ?) AND lower(email) IN (?) AND lower(COALESCE(tenant, '')) = ?", ['a', 'b', 'm', T]],
+  ['manager_trust_owner_lc', "SELECT source FROM manager_trust WHERE lower(owner) IN (?, ?) AND lower(email) IN (?)", ['a', 'b', 'm']],
 ];
 async function everything() {
   const made = open();
@@ -93,7 +95,8 @@ test('a manager list reads the profile tables once for the whole scan, not once 
   assert.equal(listed.total, 0, 'unpublished stories of other people are not visible');
   const reads = calls.filter(q => /FROM profiles\b/.test(q) || /FROM profile_collapsed/.test(q)).length;
   assert.ok(reads <= 2, 'profile table reads in one list: ' + reads);
-  assert.equal(calls.filter(q => /FROM refs WHERE merged_into IS NULL AND lower\(COALESCE\(tenant, ''\)\) IN/.test(q)).length, 1, 'the tenant cut reads only that tenant');
+  assert.equal(calls.filter(q => /FROM refs r INDEXED BY \w+ WHERE r\.merged_into IS NULL AND lower\(COALESCE\(r\.tenant, ''\)\) = \?/.test(q)).length >= 1, true, 'the tenant cut reads only that tenant, by index');
+  assert.equal(calls.filter(q => /FROM refs WHERE merged_into IS NULL/.test(q)).length, 0, 'no whole-tenant read');
 });
 
 test('ensure is idempotent: opening the same database again keeps one copy of each index', async () => {

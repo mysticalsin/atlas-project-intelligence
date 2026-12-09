@@ -144,6 +144,7 @@ export function eraseRefContent(lib, id, token, at) {
       quality_score = NULL, updated_by = ?, data = ?, state = ?, embedding = NULL, merged_into = 'erased', updated_at = ? WHERE id = ?`,
     token, token, JSON.stringify(tombstoneRef(at)), JSON.stringify({ erased: true, erasedAt: at, withdrawn: true, quality: null, validation: { status: 'pending' } }), at, id);
     lib.exec('DELETE FROM revisions WHERE id = ?', id);
+    lib.reindex(id);
     if (tableExists(lib, 'duplicate_pairs')) lib.exec('DELETE FROM duplicate_pairs WHERE a = ? OR b = ?', id, id);
     if (tableExists(lib, 'claims')) lib.exec('DELETE FROM claims WHERE ref_id = ?', id);
     if (tableExists(lib, 'confirmation_requests')) lib.exec('DELETE FROM confirmation_requests WHERE ref_id = ?', id);
@@ -239,6 +240,7 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
     if (reason) {
       lib.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...s, withdrawn: true, erasure_pending_review: { reason, at: now } }), r.id);
       lib.exec("UPDATE refs SET status = 'withdrawn' WHERE id = ?", r.id);
+      lib.reindex(r.id);
       hold('reference', r.id, reason); bump('referencesPendingReview'); touched.push(r.id);
     } else { eraseRefContent(lib, r.id, token, now); bump('referencesErased'); touched.push(r.id); }
   }
@@ -258,6 +260,7 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
     lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrub(r.data), JSON.stringify(st), rest ? ',' + rest + ',' : ',',
       r.manager_email === email ? '' : r.manager_email, r.updated_by === email ? token : r.updated_by, r.id);
     for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', scrub(v.data), r.id, v.revision);
+    lib.reindex(r.id);
     touched.push(r.id);
     bump(listed ? 'listingsRemoved' : 'otherRecordsScrubbed');
   }

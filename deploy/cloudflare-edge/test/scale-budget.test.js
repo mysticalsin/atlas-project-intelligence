@@ -73,11 +73,14 @@ async function measure(size, op) {
   await op(lib);
   return { statements: meter.statements, rows: meter.rows, auditRows: meter.auditRows, otherRows: meter.rows - meter.auditRows };
 }
-// The count at LARGE must not exceed the count at SMALL, and must stay under an absolute ceiling.
+// The count at LARGE must not exceed the count at SMALL plus a small slack, and must stay under an absolute ceiling.
+// The slack covers a page that is not yet full at SMALL (a branch that has fewer than a page of rows); ten times the
+// data may add at most three pages of rows or five statements. The old code added 1,620 rows and 2,000 statements.
+const SLACK = { statements: 5, rows: 150, otherRows: 150, auditRows: 0 };
 async function budget(op, fields, ceiling) {
   const small = await measure(SMALL, op), large = await measure(LARGE, op);
   for (const f of fields) {
-    assert.ok(large[f] <= small[f], `${f} grew from ${small[f]} (${SMALL.stories} stories, ${SMALL.audit} audit) to ${large[f]} (${LARGE.stories}, ${LARGE.audit})`);
+    assert.ok(large[f] <= small[f] + SLACK[f], `${f} grew from ${small[f]} (${SMALL.stories} stories, ${SMALL.audit} audit) to ${large[f]} (${LARGE.stories}, ${LARGE.audit})`);
     assert.ok(large[f] <= ceiling[f], `${f} ${large[f]} is over the ceiling ${ceiling[f]}`);
   }
 }
