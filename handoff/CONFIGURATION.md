@@ -183,3 +183,18 @@ JEV's four required brief fields are `problem`, `buyer`, `constraints`, `desired
 - **What the client gets above the cap:** over the WebSocket one frame `{"type":"queued","position":N,"etaMinutes":M}` then close 1013 reason `queued`; as plain HTTP, a 429 JSON with `code: "queued"`. The estimate is position x 15 minutes / cap, rounded up. The browser shows "All interview lines are busy. You are number N, expected wait about M minutes. Nothing is lost." with Retry. If the gate itself is down: 503 `GATE_UNAVAILABLE`, no interview started.
 - **Workers AI 429 mid-session:** one backoff retry (the talker cooldown and the session's single retry), then the existing honest voice-failed path; counted as `rate_limited` in the `voice_runs` counters.
 - State lives in the object's storage and survives an eviction. No gate binding (local dev, tests) means no gate.
+
+## Story vectors in Cloudflare Vectorize (ATL-104)
+Full design, limits and deploy steps: `handoff/decisions/ATL-104-vectorize.md`. Tony approved Vectorize on 2026-12-09.
+
+| Name | Where | Contract |
+|---|---|---|
+| `VECTORS` | `wrangler.jsonc` `vectorize: [{ binding: "VECTORS", index_name: "atlas-stories" }]` (shipped **commented out**: a deploy fails if the index does not exist) | The Vectorize index binding, inside the LibraryStore Durable Object. Absent = every read uses the SQLite scan, as before ATL-104. |
+| Index `atlas-stories` | created by Tony: `npx wrangler vectorize create atlas-stories --dimensions=1024 --metric=cosine` | 1024 dimensions = `@cf/baai/bge-m3` (`EMBED_MODEL`). Cosine. Two metadata indexes, created before any vector is written: `published` (boolean), `status` (string). |
+| `EMBED_DIMENSIONS` (optional var) | `wrangler.jsonc` vars | Only if `EMBED_MODEL` changes to a model with other dimensions; default 1024. A vector of another length is dead-lettered, never sent. |
+| Namespace | code | One per tenant: `t` + 40 hex of a SHA-256 of the tenant id. The raw tenant id never reaches Vectorize. |
+| Per-vector metadata | code | `{ status, published }` only. No title, client name, text or email. |
+| Read switch | per tenant, automatic | A tenant reads through Vectorize only after its backfill is queued **and** pushed (`GET /api/library/admin/vectors`, admin: `ready: true`, `pending: 0`, `dead: 0`). Until then, or if Vectorize fails, the SQLite scan answers. |
+| Backfill and drain | cron (daily) and after each committed write | Bounded: 500 stories per slice, 10 slices per run, backoff 30 s doubling to 1 h, dead-letter after 8 failures. ATL-105's alarm should call `lib.vectorRun()`. |
+| Rollback | comment the `vectorize` line out and deploy | Reads return to the scan; `vector_*` tables stay inert. |
+

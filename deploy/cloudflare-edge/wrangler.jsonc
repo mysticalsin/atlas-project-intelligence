@@ -11,6 +11,10 @@
   "workers_dev": true,
   "preview_urls": false,
   "ai": { "binding": "AI" },
+  // ATL-104 (Tony approved Vectorize 2026-12-09): story embeddings. NOT enabled in this file on purpose: a deploy fails if the index does not exist.
+  // After `wrangler vectorize create atlas-stories --dimensions=1024 --metric=cosine` and the two metadata indexes (handoff/decisions/ATL-104-vectorize.md),
+  // add this line here and deploy. Without the binding every read uses the SQLite scan, exactly as before.
+  //   "vectorize": [{ "binding": "VECTORS", "index_name": "atlas-stories" }],
   "durable_objects": { "bindings": [{ "name": "INTERVIEW", "class_name": "Interview" }, { "name": "LIBRARY", "class_name": "LibraryStore" }, { "name": "VOICE_GATE", "class_name": "VoiceGate" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Interview"] }, { "tag": "v2", "new_sqlite_classes": ["LibraryStore"] }, { "tag": "v3", "new_sqlite_classes": ["VoiceGate"] }],
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],

@@ -14,6 +14,7 @@ import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQual
 import { profileFold, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
+import * as vx from './vectors.js';
 import { appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
@@ -91,6 +92,8 @@ const HOUSEKEEPING = freezeMap({
   'teams-seen': [
     'DELETE FROM teams_seen WHERE at < ?',
   ],
+  // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
+  'vector-outbox': vx.HOUSEKEEPING,
   // ATL-103: the search terms and tag counts of one story, rewritten on every write and by the backfill.
   'ref-index': [
     'DELETE FROM ref_terms WHERE (term, id) IN (SELECT value, ? FROM json_each(?))',
@@ -319,6 +322,8 @@ const KNOWN_TABLES = Object.freeze([
   'interaction_drafts', 'interaction_versions', 'interaction_active', 'voice_runs',
   // ATL-103: derived search terms and tag counts (rebuilt from refs, never a source of truth)
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
+  // ATL-104: Vectorize outbox, id map, backfill cursor (derived from refs; never a source of truth)
+  ...vx.TABLES,
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -343,6 +348,8 @@ const KNOWN_INDEXES = Object.freeze([
   'refs_t_pub_quality',
   'ref_tags_id',
   'manager_trust_email_lc',
+  // ATL-104
+  ...vx.INDEXES,
   'profiles_email_lc',
   'profiles_subject_lc',
 ]);
@@ -617,7 +624,7 @@ export class Library {
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
   constructor(sql, { now = defaultNow, newId = () => crypto.randomUUID().replace(/-/g, ''), complete = null, embed = null, readyScore = READY_SCORE, model = '', services = {},
-    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '' } = {}) {
+    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null } = {}) {
     if (auditKey == null) throw Object.assign(fail(503, 'LOG_SALT is not set.'), { code: 'LOG_SALT' });
     this.#sql = sql;
     const atomic = typeof transactionSync === 'function' ? transactionSync : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
@@ -677,6 +684,8 @@ export class Library {
       try { return this._atomic(run); }
       finally { state.auditTx = 0; state.chain = null; state.bad = null; }
     };
+    // ATL-104: vectors is the Vectorize binding (env.VECTORS) or null; dimensions are those of EMBED_MODEL (bge-m3: 1024).
+    Object.assign(this, { vectors: vectors || null, vectorDimensions: Number(vectorDimensions) || 1024, vectorWake: typeof vectorWake === 'function' ? vectorWake : null });
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
     this.aggCache = new Map(); // ATL-103: facet and analytics counts per tenant and scope, 5 minutes, cleared by every story write
@@ -713,6 +722,7 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_terms (term TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (term, id)) WITHOUT ROWID');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
+      for (const q of vx.DDL) this.exec(q); // ATL-104
     });
     // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
     if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => this.exec(IDX.mark, 'complete', '1'));
@@ -1144,6 +1154,7 @@ export class Library {
       this.exec('INSERT INTO revisions (id, revision, data, author, at) VALUES (?, ?, ?, ?, ?)', id, revision, JSON.stringify(data), plan.user.email, plan.at);
       this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
       this.reindex(id);
+      this.touchVector(id);
       return { id, unchanged: false };
     });
   }
@@ -1224,6 +1235,79 @@ export class Library {
     const r = this.rows('SELECT revision, data, author, at FROM revisions WHERE id = ? AND revision = ?', row.id, Number(n))[0];
     if (!r) throw fail(404, 'Revision not found.');
     return { ...r, data: JSON.parse(r.data) };
+  }
+
+  // ---- ATL-104: Vectorize candidates (src/vectors.js, handoff/decisions/ATL-104-vectorize.md) ----
+  // Vectorize proposes story ids. Every id is read again from SQLite, must be in the reader's tenant, and must pass access().
+  touchVector(id, op = 'upsert') { return vx.touch(this, id, op); }
+  vectorDrain(options = {}) { return vx.drain(this, options); }
+  vectorBackfill(limit) { return vx.backfillSlice(this, limit); }
+  vectorSlice(options = {}) { return vx.slice(this, options); }
+  vectorStatus() { return vx.status(this); }
+  vectorRun(options = {}) { return vx.run(this, options); }
+  // After a committed write: one drain at a time, handed to the host (ctx.waitUntil in the Durable Object) so the response never waits for Vectorize.
+  wakeVectors() {
+    if (!this.vectors || typeof this.vectorWake !== 'function' || this.#draining) return;
+    this.#draining = true;
+    try { this.vectorWake(vx.run(this).catch(() => {}).finally(() => { this.#draining = false; })); }
+    catch { this.#draining = false; }
+  }
+  #draining = false;
+  // The one cheap guard for every read that may use Vectorize: a verified tenant, a finished backfill, and no story whose tenant column is
+  // still blank (access() judges those on the tenant in the story state, which only a scan reads).
+  #vectorTenant(tenantText, enforced = true) {
+    const tenant = String(tenantText || '').toLowerCase();
+    if (!this.vectors || enforced !== true || !TENANT_ID.test(tenant) || !vx.tenantReady(this, tenant)) return null;
+    if (this.#blankTenantRows()) return null;
+    return tenant;
+  }
+  #blankTenantRows() {
+    return !!this.rows("SELECT 1 AS x FROM refs INDEXED BY refs_t_upd_id WHERE lower(COALESCE(tenant, '')) = '' AND merged_into IS NULL LIMIT 1")[0];
+  }
+  // Ids of the stories this tenant wrote in the last two minutes: Vectorize may not return them yet.
+  #recentIds(tenant) {
+    const cutoff = new Date(Date.parse(this.now()) - vx.RECENT_MS).toISOString();
+    return this.rows("SELECT id FROM refs INDEXED BY refs_t_upd_id WHERE lower(COALESCE(tenant, '')) = ? AND merged_into IS NULL AND updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?", tenant, cutoff, vx.RECENT_CAP).map(r => r.id);
+  }
+  // [[row, level]] for the reader, as visibleRows returns them, from candidate ids. null: use the scan.
+  async vectorPool(user, qv, { publishedOnly = false, topK = vx.TOP_K } = {}) {
+    const tenant = Array.isArray(qv) && qv.length === this.vectorDimensions ? this.#vectorTenant(user?.tenant, user?.tenantEnforced) : null;
+    if (!tenant) return null;
+    const found = await vx.candidateIds(this, tenant, qv, { topK, publishedOnly });
+    if (!found) return null;
+    const ids = [...new Set([...found.ids, ...this.#recentIds(tenant)])];
+    const rows = this.scan(() => {
+      const stored = this.rows("SELECT * FROM refs WHERE merged_into IS NULL AND lower(COALESCE(tenant, '')) = ? AND id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, id DESC", tenant, JSON.stringify(ids));
+      return stored.map(readStoredStory).filter(Boolean).map(r => [r, this.access(r, user)]).filter(([, level]) => level);
+    });
+    return { rows, candidates: found.count, full: found.full };
+  }
+  // The newest `n` published stories the reader may see (insights). Paged by the (updated_at, id) index, so it reads about n rows
+  // however large the library is. `scan: true` is the old whole-library read and the test oracle.
+  recentPublished(user, n, { scan = false } = {}) {
+    const tenant = scan ? null : this.#pagedTenant(user);
+    if (!tenant) return this.visibleRows(user).filter(([r]) => r.status === 'published').slice(0, n);
+    return this.scan(() => {
+      const out = [];
+      let after = null;
+      for (let guard = 0; out.length < n && guard < 50; guard++) {
+        const page = after
+          ? this.rows("SELECT * FROM refs INDEXED BY refs_t_status_upd WHERE lower(COALESCE(tenant, '')) = ? AND status = 'published' AND merged_into IS NULL AND (updated_at, id) < (?, ?) ORDER BY updated_at DESC, id DESC LIMIT 100", tenant, after[0], after[1])
+          : this.rows("SELECT * FROM refs INDEXED BY refs_t_status_upd WHERE lower(COALESCE(tenant, '')) = ? AND status = 'published' AND merged_into IS NULL ORDER BY updated_at DESC, id DESC LIMIT 100", tenant);
+        for (const r of page.map(readStoredStory).filter(Boolean)) {
+          const level = this.access(r, user);
+          if (level && r.status === 'published') out.push([r, level]);
+        }
+        if (page.length < 100) break;
+        after = [page[page.length - 1].updated_at, page[page.length - 1].id];
+      }
+      return out.slice(0, n);
+    });
+  }
+  // A verified tenant and no blank-tenant story: the paged read is then exactly the scan's set. (No Vectorize needed.)
+  #pagedTenant(user) {
+    const tenant = String(user?.tenant || '').toLowerCase();
+    return user?.tenantEnforced === true && TENANT_ID.test(tenant) && !this.#blankTenantRows() ? tenant : null;
   }
 
   visibleRows(user) {
@@ -1532,6 +1616,7 @@ export class Library {
       this.writeStatus('UPDATE refs SET state = ?, status = ?, quality_score = ? WHERE id = ? AND revision = ? AND status = ?',
         JSON.stringify(state), status, state.quality?.score ?? null, row.id, row.revision, row.storedStatus);
       this.reindex(row.id);
+      this.touchVector(row.id);
       this.log(row.id, actor, action, detail);
     });
     return status;
@@ -1683,9 +1768,16 @@ export class Library {
   async index(id) {
     const row = this.row(id); if (!row) return;
     const vec = this.embed ? await this.embed(searchText(recordView(this, row.data))) : null;
-    return this.recorded(() => {
     const storyTenant = String(row.tenant || row.state?.tenant || '').toLowerCase();
-    const others = this.rows("SELECT id, title, data, state, embedding, tenant FROM refs WHERE merged_into IS NULL AND id != ? AND lower(COALESCE(tenant, '')) = ?", id, storyTenant);
+    // ATL-104: with a finished Vectorize backfill the duplicate check reads the 20 nearest stories, the stories written in the last
+    // two minutes and the stories with the same project id (by index), never the whole tenant. Otherwise it scans, as before.
+    const near = vec && this.#vectorTenant(storyTenant) ? await vx.candidateIds(this, storyTenant, vec, { topK: vx.NEIGHBOURS }) : null;
+    const done = this.recorded(() => {
+    const pidKey =String(row.data?.details?.projectId || '').toLowerCase();
+    const others = near
+      ? this.rows("SELECT id, title, data, state, embedding, tenant FROM refs WHERE merged_into IS NULL AND id != ? AND lower(COALESCE(tenant, '')) = ? AND id IN (SELECT value FROM json_each(?))", id, storyTenant,
+        JSON.stringify([...new Set([...near.ids, ...this.#recentIds(storyTenant), ...(pidKey ? this.rows("SELECT id FROM refs INDEXED BY refs_t_project WHERE lower(COALESCE(tenant, '')) = ? AND lower(json_extract(data, '$.details.projectId')) = ? AND merged_into IS NULL AND json_extract(data, '$.details.projectId') != ''", storyTenant, pidKey).map(r => r.id) : [])])]))
+      : this.rows("SELECT id, title, data, state, embedding, tenant FROM refs WHERE merged_into IS NULL AND id != ? AND lower(COALESCE(tenant, '')) = ?", id, storyTenant);
     // Same guard as visibleRows: one bad row is logged and skipped, and nothing is written until every row has been parsed.
     const parsed = [];
     for (const o of others) {
@@ -1715,13 +1807,15 @@ export class Library {
         writes.push({ id: o.id, state: { ...o.state, duplicates: list.slice(0, 10) } });
       }
     }
-    if (vec) this.exec('UPDATE refs SET embedding = ? WHERE id = ?', JSON.stringify(vec), id);
+    if (vec) { this.exec('UPDATE refs SET embedding = ? WHERE id = ?', JSON.stringify(vec), id); this.touchVector(id); }
     for (const write of writes) this.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify(write.state), write.id);
     mine.sort((a, b) => (b.sameProjectId - a.sameProjectId) || (b.similarity - a.similarity)); // strongest signal first
     const fresh = this.columnState(id) || {};
     this.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...fresh, duplicates: mine.slice(0, 10) }), id);
     if (mine.length) this.log(id, 'atlas', 'possible duplicate', String(mine.length));
     });
+    this.wakeVectors(); // committed: push this story's vector
+    return done;
   }
 
   // Natural-language recommendation: understand the context, retrieve by meaning, then rerank with reasons.
@@ -1733,10 +1827,14 @@ export class Library {
     // un-masked with its map, so they read their own words (no trace of which names ATLAS knows).
     const q = pseudonymise(this, query), mine = forAuthor(this, q.map, { authorText: q.text });
     const target = parseTarget(await this.complete([{ role: 'system', content: TARGET_POLICY }, { role: 'user', content: q.text }]).catch(() => ''), q.text);
-    const pool = this.visibleRows(user).filter(([r, level]) => r.status === 'published' || level === 'full');
-    if (!pool.length) return { target: mine(target), results: [], method: 'none', note: 'No references are available to you yet.' };
     const want = [target.searchText, target.industry, target.likelyChallenges.join('. '), target.capabilities.join(', ')].join('\n');
-    const qv = this.embed ? await this.embed(want).catch(() => null) : null;
+    // ATL-104: with a finished Vectorize backfill the candidates are the 100 nearest stories plus the ones written in the last two
+    // minutes, each re-read from SQLite and passed through access(). Without it (or if Vectorize fails) every visible row is scanned.
+    let qv = this.vectors && this.embed ? await this.embed(want).catch(() => null) : null;
+    const near = qv ? await this.vectorPool(user, qv) : null;
+    const pool = (near ? near.rows : this.visibleRows(user)).filter(([r, level]) => r.status === 'published' || level === 'full');
+    if (!pool.length) return { target: mine(target), results: [], method: 'none', note: 'No references are available to you yet.' };
+    if (!near) qv = qv ?? (this.embed ? await this.embed(want).catch(() => null) : null);
     const wins = winSignals(this, user); // bounded win-history boost (F7): order only, never model relevance, this tenant only
     const scored = pool.map(([r, level]) => {
       const m = forModel(r.data), sem = qv && r.embedding ? cosine(qv, JSON.parse(r.embedding)) : null, lex = lexical(want, searchText(m));
@@ -1752,7 +1850,9 @@ export class Library {
     const results = (ranked?.length ? ranked : scored.slice(0, limit).map(s => ({ id: s.r.id, relevance: null, why: '', transferable: [], caveat })))
       .slice(0, limit).map(x => { const s = byId.get(x.id); return { ...this.summary(s.r, s.level, user), ...x, why: mine(x.why), transferable: mine(x.transferable), caveat: mine(x.caveat), similarity: Math.round(s.similarity * 100) / 100 }; });
     this.log('library', user.email, 'recommendation', `${results.length} results`);
-    return { target: mine(target), results, method: (qv ? 'semantic' : 'lexical') + (ranked?.length ? ' + model ranking' : ''), label: 'Relevance and reasons are interpretation; open each reference for the facts.' };
+    // Honest about a short list: Vectorize proposes at most 100 stories and access() removes what the reader may not see. No padding.
+    const short = near && results.length < limit ? { note: `Only ${results.length} of the ${near.candidates} most similar references are visible to you; no others were added.` } : {};
+    return { target: mine(target), results, method: (qv ? 'semantic' : 'lexical') + (ranked?.length ? ' + model ranking' : ''), label: 'Relevance and reasons are interpretation; open each reference for the facts.', ...short };
   }
 
   // Consolidation: one stronger reference; every consultant keeps access and their own contribution.
@@ -1786,6 +1886,8 @@ export class Library {
       this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keep.members || ',') + sharedWith.join(',') + ',', keep.id);
       this.reindex(gone.id);
       this.reindex(keep.id);
+      this.touchVector(gone.id, 'delete');
+      this.touchVector(keep.id);
       this.log(gone.id, user.email, 'merged into', keep.id);
       if (!plan.unchanged) this.commitRevision(plan);
       this.log(keep.id, user.email, 'consolidated', `merged ${gone.data.title} (${gone.id})`);
@@ -1836,7 +1938,7 @@ export class Library {
   async insights(user) {
     if (!['admin', 'reviewer'].includes(user.role)) throw fail(403, 'Commercial insights are for reviewers.');
     if (!this.complete) throw fail(503, 'Insights are not available.');
-    const pub = this.visibleRows(user).filter(([r]) => r.status === 'published').slice(0, 60);
+    const pub = this.recentPublished(user, 60); // ATL-104: paged by index; the scan is the oracle
     if (pub.length < 3) return { repeatedNeeds: [], emergingExpertise: [], offeringIdeas: [], gaps: [], label: 'interpretation', note: 'At least three published references are needed.' };
     const cards = pub.map(([r]) => candidateCard(r.id, recordView(this, r.data)));
     const out = parseInsights(await this.complete([{ role: 'system', content: INSIGHTS_POLICY }, { role: 'user', content: JSON.stringify({ references: cards }) }], 4000).catch(() => ''), cards.map(c => c.id));

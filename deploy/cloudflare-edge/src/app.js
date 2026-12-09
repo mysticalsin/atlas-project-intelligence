@@ -581,6 +581,7 @@ export async function scheduled(controller, env, ctx) {
     return;
   }
   ctx.waitUntil(post('/api/library/scan-stale'));
+  if (env.VECTORS) ctx.waitUntil(post('/api/library/vector-slice')); // ATL-104: backfill and drain slices (no-op without the binding)
 }
 
 // Workers AI adapters. Tolerant of both OpenAI-shaped and native response shapes.
