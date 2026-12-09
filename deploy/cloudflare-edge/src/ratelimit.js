@@ -10,6 +10,7 @@ export const HOUR = 36e5, DAY = 864e5;
 export const LIMITS = Object.freeze({
   INTERVIEW_HOUR: 6, INTERVIEW_DAY: 20, // fresh interview starts (a reconnect/resume of a saved interview is not a start)
   SHEET_HOUR: 20, CLASSIFY_HOUR: 30, TRANSCRIBE_HOUR: 60, TRANSLATE_HOUR: 120,
+  STUDIO_HOUR: 30, // Interaction Studio simulate and replay run (one replay run is 8 talker calls)
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({

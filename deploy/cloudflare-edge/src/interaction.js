@@ -9,8 +9,8 @@ export const MAX_CONFIG_BYTES = 32 * 1024;
 export const SCHEMA = 1;
 
 // Allowlists live in code. An id is added only through a code change, after its official schema has been checked.
-// Models removed on 2026-11-20 answer HTTP 410 and must never be listed. UNVERIFIED ids: gemma-4 and phonellm namespaces were taken from the
-// ATL-60 decision text and not checked against the Workers AI catalogue (no network in this build).
+// Models removed on 2026-11-20 answer HTTP 410 and must never be listed. The ids below were taken from the
+// ATL-60 decision text. 2026-12-09 (Tony): the ids gemma-4-26b-a4b-it, deepseek-v4.1-flash-1017 and daily-co/phonellm-mini-alpha-2 are the official ones.
 export const VOICE_ALLOWLIST = Object.freeze({
   en: Object.freeze(['harmonia', 'thalia', 'andromeda', 'helena', 'luna', 'asteria', 'athena', 'cora', 'iris', 'theia']),
   es: Object.freeze(['celeste', 'diana', 'carina', 'estrella', 'selena']),
@@ -19,7 +19,7 @@ export const TALKER_ALLOWLIST = Object.freeze([
   Object.freeze({ id: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', status: 'default' }),
   Object.freeze({ id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', status: 'candidate' }), // rollback
   Object.freeze({ id: '@cf/google/gemma-4-26b-a4b-it', status: 'candidate' }),
-  Object.freeze({ id: '@cf/phonellm/phonellm-mini-alpha-2', status: 'sandbox_only' }),
+  Object.freeze({ id: '@cf/daily-co/phonellm-mini-alpha-2', status: 'sandbox_only' }),
 ]);
 export const TURN_ENGINES = Object.freeze(['classic', 'flux-en']);
 export const LANGUAGE_MODES = Object.freeze(['follow', 'stay']);

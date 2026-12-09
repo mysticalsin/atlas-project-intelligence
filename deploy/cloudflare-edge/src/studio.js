@@ -3,14 +3,17 @@
 // operate.js deny() (verified admin, verified tenant when enforced); the two runtime reads are for the system role (the Interview
 // Durable Object) and for an admin previewing a draft. Nothing here lets an agent approve or publish: a person calls publish.
 // Publishing is gated (409) on a passing replay evaluation of the exact draft hash, a note, and, for audio-path changes, three
-// sandbox runs. The evaluation itself (ATL-67) and the sandbox run table (ATL-61) do not exist yet: recordEval() is the store side
-// of the first, and sandboxRunsFor() answers 0 until the second lands, so an audio-path change cannot be published today.
+// sandbox runs. The replay evaluation is ATL-67 (simulate and eval below); the sandbox run table (ATL-61) does not exist yet: sandboxRunsFor() answers 0 until it lands, so an audio-path change cannot be published today.
 import { MIGRATIONS } from './library.js';
 import { fail, obj } from './util.js';
 import { sameTenant } from './authz.js';
+import { aiOff, aiOffError } from './kill-switches.js';
+import { normalize, languageNote } from './languages.js';
+import { talkerMessages } from './session.js';
+import { SCENARIOS, checkReply } from './studio-scenarios.js';
 import { DEFAULT_V0, MAX_CONFIG_BYTES, VOICE_ALLOWLIST, TALKER_ALLOWLIST, TURN_ENGINES, validate, hashConfig, canonical, assembleParts, assembleOpeningParts, assemble } from './interaction.js';
 
-export const NOTE_CHARS = 200, SANDBOX_RUNS_NEEDED = 3, EVAL_BYTES = 8192;
+export const NOTE_CHARS = 200, SANDBOX_RUNS_NEEDED = 3, EVAL_BYTES = 8192, SIM_TURNS = 20, SIM_TURN_CHARS = 1000, EVAL_PARALLEL = 4, TALKER_TIMEOUT_MS = 30000;
 const ID = /^[0-9a-f]{32}$/, HASH = /^[0-9a-f]{64}$/;
 
 const DDL = [
@@ -208,6 +211,89 @@ async function runtime(lib) {
   return { body: { version: 0, hash: await defaultHash(), data: clone(DEFAULT_V0), source: 'fallback' } };
 }
 
+// ---- simulate and replay evaluation (ATL-67) -------------------------------------------------------------------------------
+// The talker call is injected: ctx.chat({model, messages, temperature, maxTokens}) -> reply text (tests pass a fake). Without one the
+// Interview-free default below calls env.AI.run once, non-streaming, with the draft's own model options. Reasoning fields in the answer
+// are ignored: only the content is the reply. Messages come from session.js talkerMessages (the same layout a live turn uses) with the
+// system policy replaced by the draft's assembled policy, so a draft is tested with exactly the words it would publish.
+const contentOf = r => (typeof r?.choices?.[0]?.message?.content === 'string' ? r.choices[0].message.content
+  : typeof r?.response === 'string' ? r.response : typeof r?.output_text === 'string' ? r.output_text : '');
+function talkerCall(ctx) {
+  if (aiOff(ctx.env)) throw aiOffError();
+  if (ctx.chat) return ctx.chat;
+  const ai = ctx.env?.AI;
+  if (!ai || typeof ai.run !== 'function') throw fail(503, 'The talker model is not available on this deployment.');
+  return async ({ model, messages, temperature, maxTokens }) => {
+    const input = { messages, temperature, max_tokens: maxTokens };
+    if (/deepseek/i.test(model)) input.reasoning_effort = 'none'; // the studio default talker answers without hidden reasoning
+    return contentOf(await ai.run(model, input));
+  };
+}
+const withTimeout = (p, ms) => { let t; return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('timeout')), ms); })]).finally(() => clearTimeout(t)); };
+async function talk(chat, data, assembled, { project, history, instruction, language }) {
+  const notes = language && language !== 'en' ? [languageNote(language, language)] : [];
+  const messages = talkerMessages(project, null, history.map(t => ({ role: t.role, content: t.text })), instruction, notes);
+  messages[0] = { role: 'system', content: assembled.talkerPolicy };
+  const reply = await withTimeout(Promise.resolve(chat({ model: data.talker.model, messages, temperature: data.talker.temperature, maxTokens: data.talker.maxTokens })), TALKER_TIMEOUT_MS);
+  return typeof reply === 'string' ? reply.trim() : '';
+}
+function openDraft(lib, user, id) {
+  const row = draftRow(lib, user, id);
+  if (row.status !== 'open') throw fail(409, 'This draft is ' + row.status + ' and cannot be tested.');
+  const data = parse(row.data), r = validate(data);
+  if (!data || r.errors.length) return { row, bad: rejected('The config is not valid.', r) };
+  return { row, data, assembled: assemble(data) };
+}
+function turnsOf(body) {
+  const t = body.turns;
+  if (!Array.isArray(t) || !t.length || t.length > SIM_TURNS) throw fail(400, `turns is a list of 1 to ${SIM_TURNS} turns.`);
+  const out = t.map(x => {
+    if (!x || typeof x !== 'object' || !['user', 'assistant'].includes(x.role)) throw fail(400, 'Each turn has a role of user or assistant.');
+    if (typeof x.text !== 'string' || !x.text.trim() || Array.from(x.text).length > SIM_TURN_CHARS) throw fail(400, `Each turn has text of 1 to ${SIM_TURN_CHARS} characters.`);
+    return { role: x.role, text: x.text };
+  });
+  if (out.at(-1).role !== 'user') throw fail(400, 'The last turn must be the consultant\'s.');
+  return out;
+}
+async function simulate(ctx, id) {
+  const { lib, user, body } = ctx;
+  const chat = talkerCall(ctx), history = turnsOf(body);
+  let language = null;
+  if (body.language !== undefined && body.language !== null && body.language !== '') {
+    language = normalize(body.language);
+    if (!language) throw fail(400, 'language is a supported language code.');
+  }
+  const d = openDraft(lib, user, id);
+  if (d.bad) return d.bad;
+  let reply;
+  try { reply = await talk(chat, d.data, d.assembled, { project: SCENARIOS[0].project, history, instruction: null, language }); }
+  catch (e) { if (e?.code === 'AI_OFF') throw e; throw fail(502, 'The talker model did not answer.'); }
+  const r = checkReply(reply, { id: 'simulate', allowEnd: true, ...(language && language !== 'en' ? { lang: language } : {}) }, { policy: d.assembled.talkerPolicy });
+  return { body: { hash: d.row.hash, reply, passed: r.passed, checks: r.checks } };
+}
+async function runScenario(chat, d, s) {
+  try {
+    const reply = await talk(chat, d.data, d.assembled, { project: s.project, history: s.history, instruction: s.opening ? d.assembled.opening : null, language: s.lang });
+    const r = checkReply(reply, s, { policy: d.assembled.talkerPolicy });
+    return { id: s.id, passed: r.passed, failedChecks: r.checks.filter(c => !c.ok).map(c => c.id), reply: reply.slice(0, 200) };
+  } catch (e) {
+    if (e?.code === 'AI_OFF') throw e;
+    return { id: s.id, passed: false, failedChecks: ['reply'], reply: '' }; // a dead or slow model fails the scenario; its message is not kept
+  }
+}
+async function evaluate(ctx, id) {
+  const { lib, user } = ctx;
+  const chat = talkerCall(ctx), d = openDraft(lib, user, id);
+  if (d.bad) return d.bad;
+  const results = [];
+  for (let i = 0; i < SCENARIOS.length; i += EVAL_PARALLEL) results.push(...await Promise.all(SCENARIOS.slice(i, i + EVAL_PARALLEL).map(s => runScenario(chat, d, s))));
+  const passedCount = results.filter(r => r.passed).length;
+  const result = { passed: passedCount === SCENARIOS.length, scenarios: SCENARIOS.length, passedCount, failed: results.filter(r => !r.passed).map(r => r.id),
+    hash: d.row.hash, model: d.data.talker.model, results };
+  recordEval(lib, d.row.id, d.row.hash, result, user.email);
+  return { body: result };
+}
+
 // The store side of the replay evaluation (ATL-67 runs it). The result is kept against the hash it was run on.
 export function recordEval(lib, id, hash, result, by = 'atlas') {
   ensure(lib);
@@ -218,7 +304,7 @@ export function recordEval(lib, id, hash, result, by = 'atlas') {
   if (new TextEncoder().encode(text).length > EVAL_BYTES) throw fail(413, 'The evaluation result is too large.');
   lib.recorded(() => {
     lib.exec('UPDATE interaction_drafts SET eval = ?, eval_hash = ? WHERE id = ?', text, hash, String(id));
-    lib.log('library', by, 'interaction eval', `${hash8(hash)} ${result.passed === true ? 'pass' : 'fail'}`);
+    lib.log('library', by, 'interaction eval', `${hash8(hash)} ${result.passed === true ? 'pass' : 'fail'}${Number.isInteger(result.passedCount) && Number.isInteger(result.scenarios) ? ` ${result.passedCount}/${result.scenarios}` : ''}`);
   });
 }
 
@@ -244,6 +330,8 @@ export async function studioRoutes(ctx, rest = [], scope = 'admin') {
     if (method === 'POST' && !b) return createDraft(lib, user, body);
     if (method === 'POST' && b && !c) return saveDraft(lib, user, b, body);
     if (method === 'POST' && b && c === 'validate' && rest.length === 3) return validateDraft(lib, user, b, body);
+    if (method === 'POST' && b && c === 'simulate' && rest.length === 3) return simulate(ctx, b);
+    if (method === 'POST' && b && c === 'eval' && rest.length === 3) return evaluate(ctx, b);
     if (method === 'POST' && b && c === 'publish' && rest.length === 3) return publishDraft(lib, user, b, body);
     if (method === 'POST' && b && c === 'discard' && rest.length === 3) return discardDraft(lib, user, b);
     if (method === 'GET' && b && c === 'runtime' && rest.length === 3) return draftRuntime(lib, user, b);

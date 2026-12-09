@@ -45,7 +45,7 @@ export function acceptedSubjectDelete(method, pathname) {
   return parts[0] === 'profile' && parts[1] === 'delete' && parts.length === 2;
 }
 
-export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null } = {}) {
+export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null, chat = null } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
@@ -80,7 +80,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (!String(raw || '').trim()) body = {};
     else { try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
   } else if (method === 'POST') { try { body = await request.json(); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
-  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil };
+  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil, chat };
   try {
     // External confirmers reach feature words only (the registry limits them to `confirmations`); nothing else.
     if (user.role === 'external') { const r = await featureRoutes(ctx); return r ? json(r.body, r.status || 200) : json({ error: 'Not found.' }, 404); }

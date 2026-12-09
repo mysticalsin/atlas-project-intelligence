@@ -408,6 +408,11 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
     if (url.pathname === '/api/library' || url.pathname.startsWith('/api/library/')) {
       if (!env.LIBRARY) return json(env, { error: 'The reference library is not configured on this deployment.' }, 404);
       if (request.method !== 'GET') { const refused = sessionGuard(); if (refused) return refused; }
+      // Interaction Studio (ATL-67): simulate and eval call the talker model. Off with AI; otherwise a per-admin hourly budget, spent before the forward.
+      if (role === 'admin' && request.method === 'POST' && /^\/api\/library\/admin\/studio\/drafts\/[^/]+\/(simulate|eval)\/?$/.test(url.pathname)) {
+        if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+        const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
+      }
       if (Number(request.headers.get('Content-Length') || 0) > 262144) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
       // The declared length can be absent or wrong: read at most 256 KiB of the body actually sent, then forward it.
       const bodyless = request.method === 'GET' || request.method === 'HEAD', bytes = bodyless ? null : await boundedBytes(request, 262144);
