@@ -977,8 +977,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/audit-chain.js",
-      "bytes": 31994,
-      "sha256": "5472e9a49ff70596ca49107632f387dd30c7e9d624f68b8c7e21f84188211e83"
+      "bytes": 29652,
+      "sha256": "de8bfc344c2c4c803c200cf4b0ef99a16306a3bd4e83af996fe3ed3a4e74a84b"
     },
     {
       "path": "deploy/cloudflare-edge/src/authz.js",
@@ -1496,6 +1496,16 @@
       "sha256": "4ddeaa366dafd174677abecb337877b2cefdabaf2c53003566f25400b0ddd8ed"
     },
     {
+      "path": "deploy/cloudflare-edge/test/hash-golden.test.js",
+      "bytes": 3934,
+      "sha256": "fd74e99fbf88b783cdec083c871cfea83263e17f6b96aa6cbefb2b85b6f20254"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/hash-golden.vectors.json",
+      "bytes": 58549,
+      "sha256": "6ea26786135200fe1a29e9dd173b9e96741cd56cbc52e3354878536c41d761a9"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/hold.js",
       "bytes": 532,
       "sha256": "215875b52702ab9cb98a0a30eb157c9504bca0f73a41a701795756a96734e456"
@@ -1864,6 +1874,11 @@
       "path": "deploy/cloudflare-edge/test/session.test.js",
       "bytes": 111518,
       "sha256": "18c16d9f501fa5ff5ddcee67bb43ead1d5454232e7f9f20909f614340e7fb31f"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/sha256-oracle.js",
+      "bytes": 3472,
+      "sha256": "766126f29f1bf753276664ec1a33e3b0fed01d8ff1e0903466f17301c0812617"
     },
     {
       "path": "deploy/cloudflare-edge/test/sheet.test.js",
@@ -2282,8 +2297,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/wrangler.jsonc",
-      "bytes": 3635,
-      "sha256": "db0b3c9117913598c6c1f9cab11f1ce8111924626624fa38ecf1d040ff9fa38d"
+      "bytes": 4128,
+      "sha256": "0322ccc46f81892a33f05f6e41e7d4305e88ae87fe26a634b529bc204fdd599b"
     },
     {
       "path": "deploy/cloudflare/README.md",
@@ -2532,8 +2547,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 397192,
-      "sha256": "00dfaf8750e7c29bdb348073863f99a7487e06146202855eb8debd876b174258"
+      "bytes": 398901,
+      "sha256": "338f0aad46738c693eb191977fdffa6ae9f75ee02336dc1c0e8775c840909cd9"
     },
     {
       "path": "handoff/CHANGELOG.md",

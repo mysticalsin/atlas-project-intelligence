@@ -3,6 +3,11 @@
   "name": "atlas",
   "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
+  // ATL-102: node:crypto (createHash, createHmac) for the audit chain. UNVERIFIED here (no Cloudflare docs tool in this
+  // build): the flag also exposes Node globals (process, Buffer) and, at this date, fills process.env from the vars and
+  // secrets. Nothing in src/ reads process; sql-tail.js probes process.getBuiltinModule('node:sqlite') and falls back to null.
+  // Verify in staging before production. The compatibility_date is unchanged.
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "ai": { "binding": "AI" },
