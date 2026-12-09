@@ -142,6 +142,23 @@ The workflow is draft, validate, simulate and evaluate, try live, publish, roll 
 - Tenant scoping: under `LIBRARY_ROUTING=tenant` each interview reads its own tenant's LibraryStore object, so a tenant's published version never reaches another tenant. Under `global` routing (the default) versions and the active pointer are global (only drafts carry a tenant), so every tenant reads the same published config. That is the existing ATL-65 scoping and is unchanged.
 - `voice_runs.config_source` values: `published`, `last-known-good`, `v0` (plus the older `default`, `draft`).
 
+### ATL-64 build notes (2026-12-09)
+
+What a Session now takes from the config it was handed (`session.js applyConfig`, read once, so it is pinned):
+
+- Prompt: `assemble(config, {version})`. Version 0 is the compiled prompt byte for byte (golden test with pinned SHA-256 digests of `TALKER_POLICY` and `OPENING`, and a whole-run equality test: no config, and the resolver's v0, send identical messages and speech). Version 1 and later also get SERVER RULES last.
+- Opening instruction, greetings and welcome-back lines (per language), fillers (on or off, words per language, `pacing.fillerWords` minimum answer length), interview length and ATLAS speaking time (`ready.maxSeconds` and `speakingSeconds`, so the browser timer follows), depth fraction and closing window (pace notes, `ready.timePlan`), the four turn timings, and `language.mode`. In `stay` mode the language never switches on what the consultant is heard saying.
+- Question bank: after the ledger and JEV have chosen, the text of `next_question` and `planned_question` (the storyboard) and of the guidance the talker gets is replaced only when it equals the field's compiled default `FIELDS[field][1]`. The first probe of a field uses the primary question, later probes the alternates in turn (the ledger has already counted the probe being planned). The ledger's measurement-specific questions and gap mode are untouched.
+- Voice (stored versions only): the configured en and es voice names go to `synthesize`, only if on `VOICE_ALLOWLIST`. Version 0 keeps passing `'atlas'` (the environment voice). The adapter now passes an allowlisted Spanish voice to `aura-2-es` (before, it always used `TTS_VOICE_ES`); any other speaker for Spanish is still the environment voice.
+- Talker (stored versions only): `productionTalker()` in `interaction.js` returns the model, temperature and max tokens only for an allowlisted model whose status is not `sandbox_only`, inside the bounds. The adapter (`chatStream`) re-applies the same check and otherwise keeps `TALKER_MODEL` with temperature 0.7 and 300 tokens. DeepSeek (`sandbox_only`) can therefore never be a production talker: publishing it is refused (409 from validation `forPublish`), the runtime resolver refuses a stored row that names it, and the Session refuses it again.
+
+Deviations and decisions:
+
+- The Session re-validates the config it is handed (`validate(data, {forPublish: true})`; a sandbox session would use `forPublish: false`, but the sandbox is ATL-68 and not enabled). A config that fails is refused: metric `interaction_rejected{version}`, and the compiled v0 runs, recorded as version 0, source `v0`, with the hash of the compiled v0. This is the session-level check for reserved markers and the other locked-guardrail rules.
+- `turnEngine` is stored and validated but not consumed: it belongs to ATL-73 (`flux-en`).
+- A talker with status `candidate` (Gemma) is accepted by the Session if a stored row names it; the publish gate (`assertTalkerCanCarry`) is what keeps it from being published until it has a documented limit.
+- When a config is handed in, its interview length replaces the constructor's `maxSeconds` and `speakingLimit` (gap mode still uses its own limits).
+
 ## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
 
 ```sql
@@ -194,7 +211,7 @@ Worker changes:
 | ATL-62 | Voice stop fixes (from the diagnosis) |
 | ATL-61 | Voice observability: stages, stalls, end reasons, `voice_runs`, Voice health data |
 | ATL-63 | `TALKER_SECTIONS` and `OPENING_PARTS`; `interaction.js` (DEFAULT_V0, validate, assemble, allowlists, SERVER RULES) |
-| ATL-64 | Session consumes the config (policy, opening, greetings, fillers, pacing, language mode, question bank, voice, talker options) |
+| ATL-64 | Session consumes the config (policy, opening, greetings, fillers, pacing, language mode, question bank, voice, talker options) **Built** (see ATL-64 notes below) |
 | ATL-65 | Studio store and admin API (drafts, versions, pointer, triggers, audit) |
 | ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded. **Built** (`src/interaction-runtime.js`, see ATL-66 notes below) |
 | ATL-67 | Simulate, replay evaluation and publish gate |
