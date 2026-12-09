@@ -2,6 +2,7 @@
 no provider, no network. The config and the allowlists come from the real deploy/cloudflare-edge/src/interaction.js through node.
   PLAYWRIGHT_BROWSERS_PATH=... python3 tests/interaction_studio_browser.py
 """
+import re
 import hashlib, json, os, subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -59,8 +60,8 @@ def route_for(role, **bootextra):
         CALLS.append((m, path, r.request.headers.get('x-atlas-csrf')))
         body = json.loads(r.request.post_data or '{}') if m == 'POST' else {}
         if m == 'GET' and path == '': return r.fulfill(json=overview())
-        if m == 'GET' and path in ('/versions/7', '/versions/0'):
-            v = int(path[-1]); return r.fulfill(json={'version': v, 'hash': ACTIVE_HASH, 'data': V0, 'note': 'n', 'author': 'a', 'createdAt': 'x', 'eval': None})
+        if m == 'GET' and re.fullmatch(r'/versions/\d+', path):
+            v = int(path.rsplit('/', 1)[1]); return r.fulfill(json={'version': v, 'hash': ACTIVE_HASH, 'data': V0, 'note': 'n', 'author': 'a', 'createdAt': 'x', 'eval': None})
         if m == 'GET' and path == '/runs':
             if STATE['runs'] == 'missing': return r.fulfill(status=404, json={'error': 'Not found.'})
             return r.fulfill(json={'versions': [{'config_version': 7, 'runs': 12, 'completed_pct': 91.7, 'p50_gap_ms': 850, 'p95_gap_ms': 2100,
@@ -110,16 +111,17 @@ with sync_playwright() as pw:
     p.keyboard.press('End')
     check('End goes to the last tab', tabs.nth(2).get_attribute('aria-selected') == 'true')
     # 2. non-admin keeps the denial
-    n = new_page(b, 'user'); n.goto(ORIGIN + '/#admin/studio'); n.locator('#admin h1').wait_for()
+    p.close(); CALLS.clear(); n = new_page(b, 'user'); n.goto(ORIGIN + '/#admin/studio'); n.locator('#admin h1').wait_for()
     check('a non-admin sees the denial and no tabs, and no studio call is made',
           'This dashboard is only for a verified admin. The API refuses everyone else.' in n.locator('#admin').inner_text()
           and n.locator('#admin [role=tablist]').count() == 0 and n.locator('#studioBanner').count() == 0 and not CALLS)
     # 3. deep link, banner, history, rollback
     s = new_page(b); open_studio(s)
+    check('no element id is used twice once the Studio is open', s.evaluate("() => { const ids=[...document.querySelectorAll('[id]')].map(e => e.id); return ids.length === new Set(ids).size; }"))
     check('#admin/studio deep link opens the Studio tab', s.locator('#admin [role=tab][aria-selected=true]').inner_text() == 'Interaction Studio' and s.locator('#adminTitle').inner_text() == 'Interaction Studio.')
     check('the active version banner names the version, note and author', 'v7' in s.locator('#studioBanner').inner_text() and 'Warmer opening' in s.locator('#studioBanner').inner_text() and 'tony@example.test' in s.locator('#studioBanner').inner_text())
     check('the history lists v7 and v6 with Roll back to this', s.locator('#studioHistory li').count() >= 2 and s.locator('#studioHistory button', has_text='Roll back to this').count() >= 1)
-    check('no draft yet: Save, Validate, Run evaluation and Publish are disabled', all(s.locator(i).is_disabled() for i in ('#studioSave', '#studioValidate', '#studioEval', '#studioPublish')))
+    check('no draft yet: Save, Validate, Run evaluation and Publish are disabled', all(s.locator(i).is_disabled() for i in ('#studioDraftSave', '#studioValidate', '#studioEval', '#studioPublish')))
     # rollback asks for confirmation and a reason
     s.locator('#studioRollback summary').click(); s.locator('#studioRollbackVersion').select_option('6'); s.locator('#studioRollbackGo').click()
     check('rollback without a reason is refused in the page and sends nothing', not calls('POST', '/rollback') and not s.locator('#confirmDialog').evaluate('d => d.open'))
@@ -173,7 +175,7 @@ with sync_playwright() as pw:
     ta.fill(V0['persona']['style'] + ' Keep it short.')
     check('editing marks the draft dirty, clears the evaluation and disables Publish', 'unsaved' in s.locator('#studioStatus').inner_text().lower() and s.locator('#studioPublish').is_disabled()
           and 'Evaluation not run' in s.locator('#studioGate').inner_text() and s.locator('#studioEval').is_disabled())
-    s.locator('#studioSave').click(); s.wait_for_function("() => document.querySelector('#studioStatus').textContent.includes('Saved')")
+    s.locator('#studioDraftSave').click(); s.wait_for_function("() => document.querySelector('#studioStatus').textContent.includes('Saved')")
     check('Validate saved the dirty draft first, and Save sends the draft with CSRF', len(calls('POST', f'/drafts/{DID}')) == 2 and all(c[2] == 'synthetic-csrf' for c in calls('POST', f'/drafts/{DID}')))
     # audio-path change needs sandbox runs: Publish stays disabled with the gate saying so
     s.locator('[data-path="voice.en"]').select_option('thalia')
