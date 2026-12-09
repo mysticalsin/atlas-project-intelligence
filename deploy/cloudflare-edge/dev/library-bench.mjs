@@ -90,6 +90,9 @@ raw.transactionSync(() => {
     prev = hash;
   }
 });
+// ATL-101: the bulk audit rows above bypass the checkpoint, like a database that grew under an older build. Drop the
+// checkpoint row (absent on the old src) so the first measured write rebuilds it with one full walk, as production does once.
+try { raw.exec('DELETE FROM audit_checkpoint'); } catch { /* the old src has no checkpoint table */ }
 const seedMs = performance.now() - seedStarted;
 if (!chain.verifyChain(raw, KEY, '').ok) throw new Error('the seeded chain does not verify');
 
@@ -107,9 +110,12 @@ async function measure(name, fn, repeats = 3) {
   return { op: name, ms: Math.round(times[Math.floor(times.length / 2)] * 10) / 10, sql: count };
 }
 const results = [];
+// the first write after the seed pays the one-time full walk (new src) or its usual full walks (old src); not part of the timings
+await lib.upsert(user('owner1@mantu.com'), { localId: 'bench-warm', reference: REF('Bench warm') });
 results.push(await measure('upsert (audited write)', i => lib.upsert(user('owner1@mantu.com'), { localId: 'bench-' + i, reference: REF('Bench ' + i) })));
 results.push(await measure('list, non-owner manager', () => lib.list(MANAGER)));
 results.push(await measure('get /:id (manager)', () => lib.get(MANAGER, 'story0')));
+if (typeof lib.dailyChain === 'function') results.push(await measure('nightly full verify (dailyChain)', () => lib.dailyChain(), 1));
 results.push(await measure('scanStale', () => lib.scanStale(MANAGER), 1));
 results.push(await measure('retention sweep', () => retention.sweep(lib, { tenant: T1 }), 1));
 const out = { src: SRC, stories: N_STORIES, audit: N_AUDIT, profiles: N_PROFILES, seedMs: Math.round(seedMs), results };

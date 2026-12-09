@@ -78,7 +78,8 @@ try:
         page.goto(BASE + '/?as=' + urllib.parse.quote('ada@example.test') + '#library/' + rid)
         page.wait_for_timeout(800)
         page.locator('#recordBody summary').click()
-        check('a verified history has no marker', page.locator('#recordBody .audit-note').count() == 0)
+        # ATL-101 (amended): lines written since the last nightly verification show "Pending verification"; they are not unverified.
+        check('a fresh history has no Unverified or Legacy marker', page.get_by_role('button', name='Unverified').count() == 0 and page.get_by_role('button', name='Legacy').count() == 0)
         check('verified history has no helper line', 'not a verified' not in page.locator('#recordBody').inner_text().lower())
 
         def show(audit):
@@ -100,6 +101,9 @@ try:
         show([{**LINE, 'unverified': True}])
         marker('Unverified')
         check('an unverified line is not also marked legacy', page.get_by_role('button', name='Legacy').count() == 0)
+        show([{**LINE, 'pending': True}])
+        marker('Pending verification')
+        check('a pending line is not also marked unverified or legacy', page.get_by_role('button', name='Unverified').count() == 0 and page.get_by_role('button', name='Legacy').count() == 0)
         show([{**LINE, 'legacy': True, 'unverified': True}])
         marker('Legacy')
         check('a legacy line is not also marked unverified', page.get_by_role('button', name='Unverified').count() == 0)

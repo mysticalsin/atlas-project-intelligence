@@ -14,7 +14,7 @@ import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQual
 import { profileFold, profileIndex, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
-import { appendAudit, checkpointHead, ensureChain, extendVerified, verifyChain, anchoredVerdict, rewriteRows, verifyDaily, isTombstoneActor } from './audit-chain.js';
+import { appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
 import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
@@ -101,8 +101,8 @@ function consentTrigger(sql) {
   const named = some(NAMED_TRIGGERS, (name) => sqlShape(ownValue(MIGRATIONS, MIGRATION_KEYS, name)) === shape);
   return named === true;
 }
-const GUARDED_TABLES = ['audit', 'audit_anchor', 'consent_receipts', 'privacy_gate'];
-const AUDIT_TABLES = ['audit', 'audit_anchor'];
+const GUARDED_TABLES = ['audit', 'audit_anchor', 'audit_checkpoint', 'consent_receipts', 'privacy_gate'];
+const AUDIT_TABLES = ['audit', 'audit_anchor', 'audit_checkpoint'];
 const CATALOG_TABLES = ['sqlite_master', 'sqlite_schema'];
 const CONFLICT = ['replace', 'ignore', 'fail', 'abort', 'rollback'];
 const CLAUSE = Object.freeze(['where', 'set', 'values', 'select', 'from', 'limit', 'order', 'group', 'having', 'returning', 'on', 'left', 'inner', 'join', 'cross', 'as', 'and', 'or', 'not', 'indexed', 'null', 'default', 'add', 'column', 'rename', 'to', 'cascade', 'restrict', 'when', 'begin', 'end', 'into', 'by', 'asc', 'desc', 'offset', 'union', 'nothing', 'do']);
@@ -335,7 +335,7 @@ function schemaAllowed(statement) {
     let at = 2;
     if (words[at] === 'if' && words[at + 1] === 'not' && words[at + 2] === 'exists') at += 3;
     const name = words[at];
-    return !!name && name !== 'audit_anchor' && listedName(KNOWN_TABLES, name);
+    return !!name && name !== 'audit_anchor' && name !== 'audit_checkpoint' && listedName(KNOWN_TABLES, name);
   }
   let at = 1;
   if (words[at] === 'unique') at++;
@@ -345,7 +345,7 @@ function schemaAllowed(statement) {
   at += 3;
   const index = words[at];
   const table = words[at + 2];
-  if (words[at + 1] !== 'on' || table === 'audit' || table === 'audit_anchor') return false;
+  if (words[at + 1] !== 'on' || table === 'audit' || table === 'audit_anchor' || table === 'audit_checkpoint') return false;
   return listedName(KNOWN_INDEXES, index) && listedName(KNOWN_TABLES, table);
 }
 // Named migrations. None of these target audit or audit_anchor. Triggers are named here, not accepted as free text.
@@ -563,7 +563,7 @@ export class Library {
   // Door flags are private. A callback cannot read or replace them.
   // open, receiptOnly, and appended are copied into locals at the check, so a getter cannot flip the decision.
   // The driver is a private field. It is not stored in a WeakMap.
-  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, snap: null };
+  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, bad: null, snap: null };
   #sql;
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
@@ -587,14 +587,15 @@ export class Library {
       const run = () => {
         const sql = this.#sql;
         const ready = auditReady(sql);
-        // Two full walks per write, down from four: one before the first append and one after the write body.
-        // The appends inside the body continue from the head the first walk verified (the tip), and the end walk
-        // is also the checkpoint, so neither repeats it. The end walk still covers every row, so an edit,
-        // a delete or a bad append made anywhere in the write is caught there. chain stays null when the chain
-        // is not healthy, and every append then walks in full as before.
-        const first = ready ? anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)) : null;
+        // ATL-101: one tail check before the body and one after it. beginAudit verifies the checkpoint row and any row
+        // after it (none, normally) and, for a database with no checkpoint yet, builds it from one full walk. The
+        // appends inside the body continue from that tip. The end check covers the rows the body appended, and the
+        // checkpoint then moves to the new tail in this same transaction. The whole chain is verified nightly
+        // (dailyChain). state.bad holds a failed begin check: log() then refuses with its reason.
+        const first = ready ? beginAudit(sql, this.auditKey, this.dbId) : null;
         const healthy = ready && first.ok;
-        state.chain = healthy && first.checked > 0 ? { base: first, tip: { seq: first.verifiedSeqs[first.checked - 1], hash: first.head } } : null;
+        state.chain = healthy && first.checked > 0 ? { tip: { seq: first.seq, hash: first.head } } : null;
+        state.bad = ready && !healthy ? first : null;
         state.appended = false;
         state.receiptOnly = true;
         const result = this.#enter(fn, 'recorded');
@@ -602,7 +603,10 @@ export class Library {
         const receiptOnly = state.receiptOnly === true;
         let now = null;
         const current = () => {
-          if (now === null) now = anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId));
+          if (now === null) {
+            now = verifyTail(sql, this.auditKey, this.dbId, { strict: false });
+            if (now.noCheckpoint) now = anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)); // no keyed row to checkpoint
+          }
           return now;
         };
         if (ready && receiptOnly !== true) {
@@ -612,15 +616,17 @@ export class Library {
           if (!verdict || verdict.ok !== true) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
         }
         if (ready && !healthy && !receiptOnly) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
-        if (appended && (healthy || !receiptOnly)) {
-          const checkpoint = checkpointHead(sql, this.auditKey, this.dbId, healthy ? current() : null);
-          if (!checkpoint.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: checkpoint.reason });
+        if (appended && healthy) {
+          const verdict = current();
+          if (!verdict.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: verdict.reason });
+          if (verdict.checkpoint) moveCheckpoint(sql, this.auditKey, this.dbId, verdict);
+          else checkpointHead(sql, this.auditKey, this.dbId, verdict);
         }
         return result;
       };
       state.auditTx = 1;
       try { return this._atomic(run); }
-      finally { state.auditTx = 0; state.chain = null; }
+      finally { state.auditTx = 0; state.chain = null; state.bad = null; }
     };
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
@@ -656,9 +662,10 @@ export class Library {
   // dailyChain: library-routes.js is the daily check.
   chainVerdict() {
     const sql = this.#sql, state = this.#state;
-    // Inside a write that already walked the whole chain, only the rows added since then are walked.
-    if (state.auditTx && state.chain) return anchoredVerdict(sql, extendVerified(sql, this.auditKey, state.chain.base, this.dbId));
-    return anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId));
+    // ATL-101: the checkpoint row and the rows after it. Inside a write the appended rows are that tail; outside one
+    // there must be none. A database with no checkpoint yet gets the full walk, as before.
+    const t = verifyTail(sql, this.auditKey, this.dbId, { strict: !state.auditTx });
+    return t.noCheckpoint ? anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)) : t;
   }
   rewriteAudit(pseudonym, seqs) {
     const rows = Array.isArray(seqs) ? seqs : null;
@@ -668,14 +675,28 @@ export class Library {
     }
     const want = new Set(rows);
     return this.recorded(() => {
-      const known = this.#state.chain ? extendVerified(this.#sql, this.auditKey, this.#state.chain.base, this.dbId) : null;
+      const known = this.#state.chain ? verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false }) : null;
       const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known);
       if (result.changed && !result.refused) this.log('audit', 'privacy', 'audit erasure', String(result.changed));
       return result;
     });
   }
-  dailyChain() {
-    return verifyDaily(this.#sql, this.auditKey, this.dbId);
+  // The nightly full verification, in slices of `slice` rows (50,000), each its own transaction with a stored cursor, so a
+  // restart resumes. Up to `maxSlices` run per call (ATL-105 moves this to alarms, one slice each). `witnesses` holds the
+  // {n, head} of every slice that passed: the caller writes them to the security log, outside this database.
+  dailyChain({ slice = 50000, maxSlices = 20 } = {}) {
+    const witnesses = [];
+    let r;
+    for (let i = 0; i < maxSlices; i++) {
+      const run = () => verifyNightly(this.#sql, this.auditKey, this.dbId, { slice });
+      r = typeof this._atomic === 'function' ? this._atomic(run) : run();
+      if (r.ok && r.checked > 0 && r.head) witnesses.push({ n: r.checked, head: r.head });
+      if (r.done !== false) break;
+    }
+    return { ...r, witnesses };
+  }
+  chainStatus() {
+    return checkpointStatus(this.#sql, this.auditKey, this.dbId);
   }
   #enter(fn, kind) {
     if (typeof fn !== 'function') throw fail(500, 'A library write needs a function.');
@@ -763,14 +784,22 @@ export class Library {
     }
     const _sql = this.#sql;
     const consentSweep = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
-    if (consentSweep && !this.chainVerdict().ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
+    if (consentSweep) {
+      const verdict = this.chainVerdict();
+      if (!verdict.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
+      // The sweep's one audit line continues from the verified tip instead of walking the chain again (ATL-101).
+      const tipSeq = verdict.seq ?? verdict.verifiedSeqs?.[verdict.checked - 1];
+      if (!this.#state.chain && tipSeq != null && verdict.checked > 0) this.#state.chain = { tip: { seq: Number(tipSeq), hash: verdict.head } };
+    }
     const bound = consentSweep ? [consentCutoff(this.now())] : params;
     const prior = consentSweep ? Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n) : 0;
     const result = _sql.exec(sql, ...bound);
     if (consentSweep) {
       const left = Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n);
       this.log('privacy', 'atlas', 'consent retention', String(prior - left));
-      const checkpoint = checkpointHead(this.#sql, this.auditKey, this.dbId);
+      let checkpoint = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false });
+      if (checkpoint.ok) moveCheckpoint(this.#sql, this.auditKey, this.dbId, checkpoint);
+      else if (checkpoint.noCheckpoint) checkpoint = checkpointHead(this.#sql, this.auditKey, this.dbId);
       if (!checkpoint.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: checkpoint.reason || 'CHAIN_DAMAGED' });
     }
     return result;
@@ -792,7 +821,7 @@ export class Library {
         if (typeof this._atomic !== 'function') throw fail(503, 'Atomic library writes need storage.transactionSync.');
         state.auditTx = 1;
         try { return this._atomic(() => this.#enter(fn, 'housekeeping')); }
-        finally { state.auditTx = 0; }
+        finally { state.auditTx = 0; state.chain = null; }
       }
       return this.#enter(fn, 'housekeeping');
     } finally { state.reason = prev; }
@@ -812,6 +841,8 @@ export class Library {
     const state = this.#state;
     if (!state.auditTx) return this.recorded(() => this.log(id, actor, action, detail));
     if (this.auditKey == null) throw fail(503, 'LOG_SALT is not set.');
+    // A begin check that failed is not walked again: the same refusal, with the reason it found (ATL-101).
+    if (state.bad) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: state.bad.reason });
     appendAudit(this.#sql, { id, actor, action, at: this.now(), detail: String(detail).slice(0, 300) }, this.auditKey, this.dbId, state.chain?.tip ?? null);
     state.appended = true;
     if (String(action) !== 'consent receipt') state.receiptOnly = false;
@@ -1030,13 +1061,19 @@ export class Library {
       ? 'SELECT seq, actor, action, at, detail, "commit" FROM audit WHERE id = ? ORDER BY seq DESC LIMIT 100'
       : 'SELECT seq, actor, action, at, detail FROM audit WHERE id = ? ORDER BY seq DESC LIMIT 100';
     const verdict = keyed ? this.chainVerdict() : null;
-    const verified = verdict?.ok ? new Set(verdict.verifiedSeqs || []) : null;
+    // ATL-101: no walk. A checkpointed verdict knows verified_through (the last full nightly pass) and the checkpoint row,
+    // which every write just verified. Lines above verified_through and before the checkpoint row are `pending`: signed
+    // when written, not yet covered by a full pass. A verdict from a full walk (no checkpoint yet) lists every seq.
+    const verified = verdict?.ok && verdict.verifiedSeqs ? new Set(verdict.verifiedSeqs) : null;
+    const through = verdict?.ok && verdict.checkpoint ? Number(verdict.checkpoint.verified_through) : -1;
+    const at = verdict?.ok && verdict.checkpoint ? Number(verdict.checkpoint.seq) : Infinity;
     return this.rows(query, id).map(a => {
       const line = { actor: a.actor, action: a.action, at: a.at, detail: a.action === 'possible duplicate' ? '' : a.detail };
       if (!keyed) return { ...line, unverified: true };
       if (start != null && Number(a.seq) < start) return { ...line, legacy: true, unverified: true };
-      if (!verdict?.ok || !a.commit || !verified.has(Number(a.seq))) return { ...line, unverified: true };
-      return line;
+      if (!verdict?.ok || !a.commit) return { ...line, unverified: true };
+      if (verified) return verified.has(Number(a.seq)) ? line : { ...line, unverified: true };
+      return Number(a.seq) <= through || Number(a.seq) >= at ? line : { ...line, pending: true };
     });
   }
 
