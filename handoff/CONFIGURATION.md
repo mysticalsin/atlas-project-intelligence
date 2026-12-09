@@ -195,7 +195,7 @@ Full design, limits and deploy steps: `handoff/decisions/ATL-104-vectorize.md`. 
 | Namespace | code | One per tenant: `t` + 40 hex of a SHA-256 of the tenant id. The raw tenant id never reaches Vectorize. |
 | Per-vector metadata | code | `{ status, published }` only. No title, client name, text or email. |
 | Read switch | per tenant, automatic | A tenant reads through Vectorize only after its backfill is queued **and** pushed (`GET /api/library/admin/vectors`, admin: `ready: true`, `pending: 0`, `dead: 0`). Until then, or if Vectorize fails, the SQLite scan answers. |
-| Backfill and drain | cron (daily) and after each committed write | Bounded: 500 stories per slice, 10 slices per run, backoff 30 s doubling to 1 h, dead-letter after 8 failures. ATL-105's alarm should call `lib.vectorRun()`. |
+| Backfill and drain | cron (daily) and after each committed write | Bounded: 500 stories per slice, 10 slices per run, backoff 30 s doubling to 1 h, dead-letter after 8 failures. Also the `vector-sync` job on the ATL-105 alarm: one slice (at most `ATLAS_MAINT_ROWS`, capped at 500) per alarm while work is pending, then every 15 minutes. |
 | Rollback | comment the `vectorize` line out and deploy | Reads return to the scan; `vector_*` tables stay inert. |
 
 ## Maintenance jobs on the LibraryStore alarm (ATL-105)

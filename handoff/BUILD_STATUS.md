@@ -1,6 +1,12 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — merges of ATL-104, ATL-113, ATL-105/106; Vectorize sync on the maintenance alarm
+- Merged ATL-113 (scale telemetry), ATL-104 (Vectorize candidates) and ATL-105/106 (alarm jobs, sticky chain damage, bounded erasure, paged DSAR) into `day1/atl-00-03-05-foundations`. Conflicts were unions; `worker.js` keeps the telemetry `fetch`, the Vectorize library options and the maintenance `alarm()`.
+- `tests/interaction_studio_browser.py`: expects the fourth admin tab (Scale) added by ATL-113 (commit 3c20b4f).
+- New maintenance job `vector-sync` (`src/maintenance.js`): drains the Vectorize outbox and runs the backfill one slice per alarm, so a tenant reaches `ready` without the daily cron. Fail-first: `test/vector-sync-job.test.js` failed on "vector-sync is in the job order" before the job existed; 2/2 pass after.
+- Gates: see the merge commit messages and the run below.
+
 ## 2026-12-09 — merges of ATL-82, ATL-83, ATL-109/110; stale page rebuilt; voice gate cap on the shared text pool (on `day1/atl-00-03-05-foundations`)
 - `14302f9`: f0764b7 changed `src/studio-machine.js` without rebuilding the four HTML aliases, so a clean build of HEAD differed from the committed page (`verify_page_build.sh` exit 24, two `page-guard.test.js` failures). Aliases rebuilt, `PAGE_SHA256.txt` line 1 and `csp.generated.js` refreshed.
 - Merged `98d4e84` ATL-83 scoring backend, `bb048c4` ATL-82 Rust resampler, `114dedb` ATL-109/110 voice gate and Llama default. Generated files (aliases, CSP hashes, page hash, MANIFEST) regenerated from the merged sources, not hand-picked; the rebuilt page matched the ATL-109 branch byte for byte.

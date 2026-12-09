@@ -1217,8 +1217,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
-      "bytes": 14176,
-      "sha256": "6a201e2d6263d650fe9c9374177cc62027a98e2c37c095f5535d0a47feed03bc"
+      "bytes": 15008,
+      "sha256": "bb4b51fbfc81104b9439f67916052652fa410d5a9734793495eae81d73d5f4e4"
     },
     {
       "path": "deploy/cloudflare-edge/src/memory-routes.js",
@@ -2191,6 +2191,11 @@
       "sha256": "cae7c6de0a57cee362da5d360d62c75280b922269f87e7116ad6b8dc9e9e8ad9"
     },
     {
+      "path": "deploy/cloudflare-edge/test/vector-sync-job.test.js",
+      "bytes": 4096,
+      "sha256": "9773117cbf5f575034fad1e2fd92a5963100df31ffd6bd016c9ff1ce0d1cb54c"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/vectors.test.js",
       "bytes": 26843,
       "sha256": "4badf52fde68bd2241cca405286ffcae8d7e520d3aeea2d9df72afcb288919a6"
@@ -2797,8 +2802,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 423461,
-      "sha256": "828966ecf8725b977e6a4fd0765a61464c4f82a8ff30e55b485c805ca8bf92a7"
+      "bytes": 424351,
+      "sha256": "0497af53229dd0c2238e46ca4a0939ac03830e18c4c730f8af29b522b3035a80"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2817,8 +2822,8 @@
     },
     {
       "path": "handoff/CONFIGURATION.md",
-      "bytes": 26542,
-      "sha256": "9cf0f20ad49503a9a5feea6cec3a0b71f055f0b7fd475f0c95b165e0cd30bd26"
+      "bytes": 26566,
+      "sha256": "a54b5774256a9944074f3f956187d11d6e1e33620d6eb841dacce7269bb95cc9"
     },
     {
       "path": "handoff/CURRENT_STATUS.md",

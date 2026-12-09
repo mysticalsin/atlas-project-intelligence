@@ -65,9 +65,17 @@ export const JOBS = Object.freeze({
     const r = sweepConsent(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', budget: budget.rows, cursor });
     return { done: r.done !== false, rows: r.rows ?? 1, cursor: r.done === false ? r.cursor : {}, out: { consent: r.counts ?? r } };
   } },
+  // ATL-104: one slice of the Vectorize outbox drain and backfill (src/vectors.js). Unfinished: back after the gap; finished, nothing
+  // pending, or no binding: back in 15 minutes. Post-write wakes and the daily cron still run it too; the outbox makes repeats harmless.
+  'vector-sync': { every: 15 * 60000, step: async ({ lib, budget }) => {
+    const r = await lib.vectorRun({ maxSlices: 1, limit: Math.max(1, Math.min(budget.rows, 500)) });
+    const moved = (r.pushed || 0) + (r.deleted || 0) + (r.queued || 0);
+    const done = !!r.skipped || moved === 0 || (r.backfillComplete === true && !r.pending);
+    return { done, rows: Math.max(1, moved), cursor: {}, out: { vectors: { pushed: r.pushed || 0, deleted: r.deleted || 0, queued: r.queued || 0, dead: r.dead || 0, pending: r.pending ?? null } } };
+  } },
 });
 // The order a full pass runs in (the old scan-stale route's order, the chain check last).
-export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'retention', 'consent-retention', 'ref-people', 'chain-verify']);
+export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'retention', 'consent-retention', 'ref-people', 'vector-sync', 'chain-verify']);
 
 const iso = ms => new Date(ms).toISOString();
 const msOf = s => { const t = Date.parse(s); return Number.isFinite(t) ? t : 0; };
