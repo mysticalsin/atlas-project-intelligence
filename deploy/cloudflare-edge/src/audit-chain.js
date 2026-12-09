@@ -38,7 +38,7 @@
 // Whoever can rewrite the keyed rows and recompute every hash and commit is not stopped by
 // an in-table chain. The daily anchor is what notices a missing keyed prefix.
 import { timingSafe } from './timing-safe.js';
-import { charCodeAt, find, lower, slice, some } from './primordials.js';
+import { charCodeAt, lower, slice, some } from './primordials.js';
 export const GENESIS = '0'.repeat(64);
 // erased: and twelve lowercase hex digits. Anything else, including a null from
 // a snapshotted method, is not a tombstone.
@@ -185,7 +185,8 @@ function tamperedResult(sql) {
 function chainStartSeqs(sql) {
   if (!hasColumn(sql, 'commit')) return [];
   try {
-    const rows = sql.exec('SELECT seq FROM audit WHERE action = ? AND "commit" IS NOT NULL ORDER BY seq', CHAIN_START).toArray();
+    // The literal must match the partial index audit_one_chain_start. A bound parameter would not use it.
+    const rows = sql.exec('SELECT seq FROM audit WHERE action = \'chain-start\' AND "commit" IS NOT NULL ORDER BY seq').toArray();
     const seqs = [];
     for (let i = 0; i < rows.length; i++) seqs[i] = Number(rows[i].seq);
     return seqs;
@@ -206,8 +207,13 @@ function anchorRow(sql) {
   try { return sql.exec('SELECT n, head FROM audit_anchor WHERE id = 1').toArray()[0] || null; }
   catch (e) { if (hasText(e, 'no such table')) return null; throw e; }
 }
-function keyedRows(sql) {
-  return sql.exec('SELECT seq, prev_hash, hash, "commit" FROM audit ORDER BY seq').toArray();
+// The start row and any signed row before it, read by key. classify no longer loads the whole table.
+// A signed row is one whose commit is not null, not empty and not zero, the same truthiness the old row scan used.
+function startRow(sql, seq) {
+  return sql.exec('SELECT prev_hash FROM audit WHERE seq = ?', seq).toArray()[0] || null;
+}
+function signedBefore(sql, seq) {
+  return sql.exec('SELECT 1 AS ok FROM audit WHERE seq < ? AND "commit" IS NOT NULL AND "commit" != \'\' AND "commit" != 0 LIMIT 1', seq).toArray().length > 0;
 }
 // migrate: no anchor row and no commit column. One chain-start may be written.
 // open: one signed chain-start whose prev is genesis, and no signed row before it.
@@ -221,11 +227,9 @@ function classifyChain(sql) {
   if (!hasColumn(sql, 'hash') || !hasColumn(sql, 'prev_hash')) return 'tampered';
   const starts = chainStartSeqs(sql);
   if (starts.length !== 1) return 'tampered';
-  const rows = keyedRows(sql);
-  const start = find(rows, (r) => Number(r.seq) === starts[0]);
+  const start = startRow(sql, starts[0]);
   if (start === null) return 'tampered';
-  const signedBefore = some(rows, (r) => Number(r.seq) < starts[0] && r.commit);
-  if (signedBefore !== false) return 'tampered';
+  if (signedBefore(sql, starts[0])) return 'tampered';
   if (start && sameText(start.prev_hash, GENESIS)) return 'open';
   return 'tampered';
 }
@@ -251,6 +255,12 @@ function appendChainStart(sql, key, dbId = '') {
       seq, row.id, row.actor, row.action, at, detail, prev, hash, commit, '');
   } catch (e) { if (!uniqueRow(e)) throw e; }
 }
+// Reads of one story's audit lines and the retention lookups are by id, newest first.
+// schemaAllowed refuses an index on audit, so this module creates it, next to the chain-start index.
+function indexAuditId(sql) {
+  try { sql.exec('CREATE INDEX IF NOT EXISTS audit_id_seq ON audit(id, seq)'); }
+  catch { /* a racer is creating it; reads work without it */ }
+}
 function indexChainStart(sql) {
   const partial = 'CREATE UNIQUE INDEX IF NOT EXISTS audit_one_chain_start ON audit(action) WHERE action = \'chain-start\' AND "commit" IS NOT NULL';
   let current = '';
@@ -275,7 +285,7 @@ export function ensureChain(sql, key = '', transactionSync = null, dbId = '') {
   const atomic = typeof transactionSync === 'function' ? transactionSync
     : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
   const kind = classifyChain(sql);
-  if (kind !== 'migrate') { if (kind === 'open') indexChainStart(sql); sealed.add(sql); return; }
+  if (kind !== 'migrate') { if (kind === 'open') { indexChainStart(sql); indexAuditId(sql); } sealed.add(sql); return; }
   if (key == null) return;
   if (typeof atomic !== 'function') {
     const err = new Error('Audit migration cannot be made atomic on this store, so nothing was migrated.');
@@ -290,6 +300,7 @@ export function ensureChain(sql, key = '', transactionSync = null, dbId = '') {
     addColumn(sql, 'hash', 'ALTER TABLE audit ADD COLUMN hash TEXT');
     addColumn(sql, 'tombstone', 'ALTER TABLE audit ADD COLUMN tombstone TEXT');
     indexChainStart(sql);
+    indexAuditId(sql);
     if (key != null && !chainStartSeqs(sql).length) {
       const rows = sql.exec('SELECT hash, prev_hash, "commit" FROM audit').toArray();
       const marked = some(rows, (r) => r.hash || r.prev_hash || r.commit);
@@ -300,14 +311,21 @@ export function ensureChain(sql, key = '', transactionSync = null, dbId = '') {
 }
 
 // The single write path for audit rows (called from Library.log).
-export function appendAudit(sql, { id, actor, action, at, detail, tenant }, key = '', dbId = '') {
+// `tip` is { seq, hash }: the last keyed row of a chain that was fully verified earlier in this same transaction.
+// When the table still ends at that row, the append does not walk the chain again, and it moves the tip to the
+// row it wrote. The caller checks the appended rows with extendVerified. Any other state walks the chain in full.
+export function appendAudit(sql, { id, actor, action, at, detail, tenant }, key = '', dbId = '', tip = null) {
   if (key == null) { const err = new Error('LOG_SALT is not set.'); err.status = 503; throw err; }
   if (String(action) === CHAIN_START) { const err = new Error('A second chain-start is refused.'); err.status = 409; throw err; }
   ensureChain(sql, key, null, dbId);
-  // Refuse every non-verified result, including a chain that is only shorter than its anchor.
-  const verdict = anchoredVerdict(sql, verifyChain(sql, key, dbId));
-  if (!verdict.ok) { const err = new Error('The audit chain is tampered.'); err.status = 409; err.code = verdict.reason; throw err; }
-  const last = sql.exec('SELECT hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
+  const end = tip ? sql.exec('SELECT seq, hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0] : null;
+  const trusted = !!end && Number(end.seq) === Number(tip.seq) && sameText(end.hash, tip.hash);
+  if (!trusted) {
+    // Refuse every non-verified result, including a chain that is only shorter than its anchor.
+    const verdict = anchoredVerdict(sql, verifyChain(sql, key, dbId));
+    if (!verdict.ok) { const err = new Error('The audit chain is tampered.'); err.status = 409; err.code = verdict.reason; throw err; }
+  }
+  const last = trusted ? end : sql.exec('SELECT hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
   const prev = last?.hash || GENESIS;
   const seq = nextSeq(sql);
   const withTenant = hasColumn(sql, 'tenant');
@@ -317,6 +335,7 @@ export function appendAudit(sql, { id, actor, action, at, detail, tenant }, key 
     seq, id, actor, action, at, detail, tenant ?? '', prev, hash, commit, '');
   else sql.exec('INSERT INTO audit (seq, id, actor, action, at, detail, prev_hash, hash, "commit", tombstone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     seq, id, actor, action, at, detail, prev, hash, commit, '');
+  if (tip) { tip.seq = seq; tip.hash = hash; }
 }
 
 const ROW = 'seq, id, actor, action, at, detail, prev_hash, hash, "commit", tombstone';
@@ -331,22 +350,26 @@ function finish(ok, fields, legacyUnverified) {
 // Walks the keyed rows in order (500 at a time). Legacy rows before chain-start are counted and not checked.
 // { ok, checked, head } or { ok: false, brokenSeq, reason, head }. legacyUnverified is set when it is not zero.
 // reasons: UNSEALED, HASH_MISMATCH, LINK_BROKEN, COMMIT_MISMATCH, TAMPERED, LOG_SALT.
-export function verifyChain(sql, key = '', dbId = '') {
+export function verifyChain(sql, key = '', dbId = '', resume = null) {
   if (key == null) return { ok: false, checked: 0, brokenSeq: null, reason: 'LOG_SALT', head: GENESIS };
-  if (hashesWithoutCommit(sql)) return tamperedResult(sql);
-  ensureChain(sql, key, null, dbId);
-  const kind = classifyChain(sql);
-  if (hashesWithoutCommit(sql) || kind === 'tampered') return tamperedResult(sql);
-  const starts = chainStartSeqs(sql);
-  if (starts.length > 1) return { ok: false, checked: 0, brokenSeq: starts[1], reason: 'TAMPERED', head: GENESIS };
-  const startSeq = starts.length ? starts[0] : null;
-  const legacyUnverified = startSeq == null ? 0 : Number(sql.exec('SELECT COUNT(*) AS n FROM audit WHERE seq < ?', startSeq).toArray()[0].n) || 0;
+  let startSeq = null, legacyUnverified = 0, after = null, prevHash = null, checked = 0, head = GENESIS, verifiedSeqs = [];
+  if (resume) {
+    // Only extendVerified passes this: the prefix up to `after` was verified earlier in the same transaction.
+    ({ startSeq, legacyUnverified, after, prevHash, checked, head, verifiedSeqs } = resume);
+  } else {
+    if (hashesWithoutCommit(sql)) return tamperedResult(sql);
+    ensureChain(sql, key, null, dbId);
+    const kind = classifyChain(sql);
+    if (hashesWithoutCommit(sql) || kind === 'tampered') return tamperedResult(sql);
+    const starts = chainStartSeqs(sql);
+    if (starts.length > 1) return { ok: false, checked: 0, brokenSeq: starts[1], reason: 'TAMPERED', head: GENESIS };
+    startSeq = starts.length ? starts[0] : null;
+    legacyUnverified = startSeq == null ? 0 : Number(sql.exec('SELECT COUNT(*) AS n FROM audit WHERE seq < ?', startSeq).toArray()[0].n) || 0;
+  }
   const withTenant = hasColumn(sql, 'tenant');
   const columns = withTenant ? ROW + ', tenant' : ROW;
   // No floor of 0. A row at seq <= 0 is in this set when there is no chain-start, and
   // keyedAt reads that same set. Rows before a chain-start stay outside it.
-  let after = null, prevHash = null, checked = 0, head = GENESIS;
-  const verifiedSeqs = [];
   for (;;) {
     const rows = after == null
       ? (startSeq == null
@@ -361,6 +384,7 @@ export function verifyChain(sql, key = '', dbId = '') {
         if (String(r.action) !== CHAIN_START) return bad('TAMPERED');
         if (!sameText(r.prev_hash, GENESIS)) return bad('TRUNCATED');
       } else if (!sameText(r.prev_hash, prevHash)) return bad('LINK_BROKEN');
+      else if (resume && String(r.action) === CHAIN_START) return bad('TAMPERED');
       if (!sameText(rowHash(r.prev_hash, r), r.hash)) return bad('HASH_MISMATCH');
       if (!bound(key, r, withTenant, dbId)) return bad('COMMIT_MISMATCH');
       verifiedSeqs[checked] = Number(r.seq);
@@ -368,14 +392,36 @@ export function verifyChain(sql, key = '', dbId = '') {
     }
   }
 }
+// Continue a verifyChain result that was ok earlier in this same transaction. The rows already verified are not
+// walked again: the last verified row must still be there with the same hash, and the rows from the first keyed
+// row to it must still be as many as were verified, so a delete or an edited tail inside the transaction is not
+// missed. Every row after that point, including each row this transaction appended, goes through the same
+// link, hash and commit checks as a full walk. The caller still pays one full verifyChain per write, before its
+// first append. A base that is not ok, or has no keyed row, is walked in full instead.
+export function extendVerified(sql, key, base, dbId = '') {
+  if (key == null) return { ok: false, checked: 0, brokenSeq: null, reason: 'LOG_SALT', head: GENESIS };
+  const seqs = base?.verifiedSeqs;
+  if (!base || base.ok !== true || !Array.isArray(seqs) || !base.checked || seqs.length !== base.checked) return verifyChain(sql, key, dbId);
+  const first = seqs[0], last = seqs[base.checked - 1];
+  const tail = sql.exec('SELECT hash FROM audit WHERE seq = ?', last).toArray()[0];
+  const held = Number(sql.exec('SELECT COUNT(*) AS n FROM audit WHERE seq >= ? AND seq <= ?', first, last).toArray()[0].n);
+  const legacyUnverified = base.legacyUnverified || 0;
+  if (!tail || !sameText(tail.hash, base.head) || held !== base.checked) {
+    return finish(false, { checked: 0, brokenSeq: last, reason: 'TAMPERED', head: base.head, verifiedSeqs: [] }, legacyUnverified);
+  }
+  const copy = [];
+  for (let i = 0; i < seqs.length; i++) copy[i] = seqs[i];
+  return verifyChain(sql, key, dbId, { startSeq: first, legacyUnverified, after: last, prevHash: base.head, checked: base.checked, head: base.head, verifiedSeqs: copy });
+}
 
 // A privacy rewrite. edit(row) returns { actor, detail } or null. The only accepted write is a tombstone.
 // A keyed row keeps prev_hash, hash and commit, and stores the proof, so later rows are not resealed.
 // A legacy row is only overwritten with the tombstone text. It was never signed, so erasure does not sign it
 // and does not refuse because of it. A broken keyed chain still refuses keyed rows.
-export function rewriteRows(sql, edit, key = '', dbId = '') {
+// `known` is a verifyChain-shaped result for the chain as it stands now, computed earlier in the same transaction.
+export function rewriteRows(sql, edit, key = '', dbId = '', known = null) {
   if (key == null) return { refused: true, reason: 'LOG_SALT', brokenSeq: null, changed: 0, head: null, previousHead: null };
-  const before = verifyChain(sql, key, dbId);
+  const before = known || verifyChain(sql, key, dbId);
   const starts = chainStartSeqs(sql);
   const startSeq = starts.length === 1 ? starts[0] : null;
   const withTenant = hasColumn(sql, 'tenant');
@@ -406,12 +452,17 @@ export function anchoredVerdict(sql, result) {
   const prev = anchorRow(sql);
   if (prev && result.checked < Number(prev.n)) return { ...result, ok: false, reason: 'TRUNCATED', previousN: Number(prev.n), previousHead: prev.head };
   if (prev && Number(prev.n) > 0) {
-    const at = keyedAt(sql, Number(prev.n));
+    const at = keyedAt(sql, Number(prev.n), result.verifiedSeqs);
     if (!at || !sameText(at.hash, prev.head)) return { ...result, ok: false, reason: 'ANCHOR_MOVED', previousN: Number(prev.n), previousHead: prev.head };
   }
   return result;
 }
-function keyedAt(sql, n) {
+// The n-th keyed row. A walk that just passed already knows its seq, so that is a primary-key read.
+// Without that list this is the original offset scan.
+function keyedAt(sql, n, verifiedSeqs) {
+  if (Array.isArray(verifiedSeqs) && n >= 1 && n <= verifiedSeqs.length) {
+    return sql.exec('SELECT hash FROM audit WHERE seq = ?', verifiedSeqs[n - 1]).toArray()[0];
+  }
   const starts = chainStartSeqs(sql);
   if (!starts.length) return sql.exec('SELECT hash FROM audit ORDER BY seq LIMIT 1 OFFSET ?', n - 1).toArray()[0];
   return sql.exec('SELECT hash FROM audit WHERE seq >= ? ORDER BY seq LIMIT 1 OFFSET ?', starts[0], n - 1).toArray()[0];
@@ -435,8 +486,10 @@ export function verifyDaily(sql, key = '', dbId = '') {
 
 // The anchor moves in the same transaction as a successful audit append. A tail delete then fails
 // the next verdict. A receipt-only write on an already damaged chain does not call this.
-export function checkpointHead(sql, key, dbId = '') {
-  const result = anchoredVerdict(sql, verifyChain(sql, key, dbId));
+// `verdict` is an anchored result for the chain as it stands now, computed earlier in the same transaction.
+// Without it the chain is walked again.
+export function checkpointHead(sql, key, dbId = '', verdict = null) {
+  const result = verdict && verdict.ok === true ? verdict : anchoredVerdict(sql, verifyChain(sql, key, dbId));
   if (!result.ok) return result;
   sql.exec(ANCHOR);
   sql.exec('INSERT INTO audit_anchor (id, n, head) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET n = excluded.n, head = excluded.head', result.checked, result.head);

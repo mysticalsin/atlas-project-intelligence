@@ -11,10 +11,10 @@ import { recordView, pseudonymise, forAuthor, nameMatcher } from './scrub.js';
 import { winSignals } from './winloop.js';
 // Story rating by TypeSafe JEV (docs/JEV_RATING.md): used only when a rater with a key exists and the owner consented.
 import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQuality, noStoryQuality, sha256Hex, BUDGETS, RUBRIC_VERSION, METRIC_CODES, MODEL } from './rating.js';
-import { profileFold, profileSelection, storedConsent } from './profile.js';
+import { profileFold, profileIndex, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
-import { appendAudit, checkpointHead, ensureChain, verifyChain, anchoredVerdict, rewriteRows, verifyDaily, isTombstoneActor } from './audit-chain.js';
+import { appendAudit, checkpointHead, ensureChain, extendVerified, verifyChain, anchoredVerdict, rewriteRows, verifyDaily, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
 import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
@@ -310,6 +310,17 @@ const KNOWN_INDEXES = Object.freeze([
   'teams_conversations_email', 'journey_tenant_subject', 'consent_receipts_subject',
   'telemetry_at', 'claims_ref', 'claims_sentence', 'confirmation_requests_ref',
   'confirmation_requests_to', 'bids_owner', 'interaction_drafts_tenant', 'voice_runs_at',
+  // ATL-77: one name per line so a merge with another list change stays clean.
+  'refs_live_tenant',
+  'manager_trust_owner_lc',
+  'gap_requests_created_by',
+  'gap_requests_assigned',
+  'gap_requests_bid',
+  'bids_tenant_updated',
+  'bid_references_ref',
+  'outreach_tenant_created',
+  'staffing_tenant_updated',
+  'staffing_consultant_lc',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -552,7 +563,7 @@ export class Library {
   // Door flags are private. A callback cannot read or replace them.
   // open, receiptOnly, and appended are copied into locals at the check, so a getter cannot flip the decision.
   // The driver is a private field. It is not stored in a WeakMap.
-  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '' };
+  #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, snap: null };
   #sql;
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
@@ -576,28 +587,40 @@ export class Library {
       const run = () => {
         const sql = this.#sql;
         const ready = auditReady(sql);
-        const healthy = ready && anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)).ok;
+        // Two full walks per write, down from four: one before the first append and one after the write body.
+        // The appends inside the body continue from the head the first walk verified (the tip), and the end walk
+        // is also the checkpoint, so neither repeats it. The end walk still covers every row, so an edit,
+        // a delete or a bad append made anywhere in the write is caught there. chain stays null when the chain
+        // is not healthy, and every append then walks in full as before.
+        const first = ready ? anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)) : null;
+        const healthy = ready && first.ok;
+        state.chain = healthy && first.checked > 0 ? { base: first, tip: { seq: first.verifiedSeqs[first.checked - 1], hash: first.head } } : null;
         state.appended = false;
         state.receiptOnly = true;
         const result = this.#enter(fn, 'recorded');
         const appended = state.appended === true;
         const receiptOnly = state.receiptOnly === true;
+        let now = null;
+        const current = () => {
+          if (now === null) now = anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId));
+          return now;
+        };
         if (ready && receiptOnly !== true) {
           let verdict;
-          try { verdict = anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId)); }
+          try { verdict = current(); }
           catch { verdict = { ok: false }; }
           if (!verdict || verdict.ok !== true) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
         }
         if (ready && !healthy && !receiptOnly) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
         if (appended && (healthy || !receiptOnly)) {
-          const checkpoint = checkpointHead(sql, this.auditKey, this.dbId);
+          const checkpoint = checkpointHead(sql, this.auditKey, this.dbId, healthy ? current() : null);
           if (!checkpoint.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: checkpoint.reason });
         }
         return result;
       };
       state.auditTx = 1;
       try { return this._atomic(run); }
-      finally { state.auditTx = 0; }
+      finally { state.auditTx = 0; state.chain = null; }
     };
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
@@ -619,6 +642,11 @@ export class Library {
     this.schema(() => { storyCopy = migrateStoryTenant(this); });
     if (typeof trustCopy === 'function') trustCopy();
     if (typeof storyCopy === 'function') storyCopy();
+    // After both table copies: a drop of the old table would take an earlier index with it.
+    this.schema(() => {
+      this.exec("CREATE INDEX IF NOT EXISTS refs_live_tenant ON refs(lower(COALESCE(tenant, '')), updated_at DESC) WHERE merged_into IS NULL");
+      this.exec('CREATE INDEX IF NOT EXISTS manager_trust_owner_lc ON manager_trust(lower(owner), lower(email))');
+    });
   }
 
   // A mutating statement needs one of the three doors. Reads do not. The one raw exec is below.
@@ -627,7 +655,9 @@ export class Library {
   // rewriteAudit: subject-rights.js and retention.js pass a tombstone and the row numbers. A predicate is refused.
   // dailyChain: library-routes.js is the daily check.
   chainVerdict() {
-    const sql = this.#sql;
+    const sql = this.#sql, state = this.#state;
+    // Inside a write that already walked the whole chain, only the rows added since then are walked.
+    if (state.auditTx && state.chain) return anchoredVerdict(sql, extendVerified(sql, this.auditKey, state.chain.base, this.dbId));
     return anchoredVerdict(sql, verifyChain(sql, this.auditKey, this.dbId));
   }
   rewriteAudit(pseudonym, seqs) {
@@ -638,7 +668,8 @@ export class Library {
     }
     const want = new Set(rows);
     return this.recorded(() => {
-      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId);
+      const known = this.#state.chain ? extendVerified(this.#sql, this.auditKey, this.#state.chain.base, this.dbId) : null;
+      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known);
       if (result.changed && !result.refused) this.log('audit', 'privacy', 'audit erasure', String(result.changed));
       return result;
     });
@@ -781,7 +812,7 @@ export class Library {
     const state = this.#state;
     if (!state.auditTx) return this.recorded(() => this.log(id, actor, action, detail));
     if (this.auditKey == null) throw fail(503, 'LOG_SALT is not set.');
-    appendAudit(this.#sql, { id, actor, action, at: this.now(), detail: String(detail).slice(0, 300) }, this.auditKey, this.dbId);
+    appendAudit(this.#sql, { id, actor, action, at: this.now(), detail: String(detail).slice(0, 300) }, this.auditKey, this.dbId, state.chain?.tip ?? null);
     state.appended = true;
     if (String(action) !== 'consent receipt') state.receiptOnly = false;
   }
@@ -810,16 +841,37 @@ export class Library {
     }
     return out;
   }
+  // A read-only scan (list, ask, recommend, the daily stale scan) runs its per-story checks inside one snapshot.
+  // The profile tables, the grant and staffing lookups are read once per distinct answer instead of once per story.
+  // Nothing in a scan writes those tables, a nested scan starts its own snapshot, and the snapshot ends with the scan.
+  scan(fn) {
+    const state = this.#state, prev = state.snap;
+    state.snap = { profiles: null, hasProfiles: null, hasStaffing: null, owners: new Map(), grants: new Map(), hits: new Map() };
+    try { return fn(); }
+    finally { state.snap = prev; }
+  }
   ownerKeys(row) {
     const owner = profileFold(row?.owner);
     const keys = new Set(owner ? [owner] : []);
     const tenant = profileFold(row?.tenant || row?.state?.tenant);
-    if (!this.rows("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'profiles'")[0]) return [...keys];
-    for (const found of profileSelection(this, owner, tenant).matched) {
-      const mail = profileFold(found.email);
-      if (mail) keys.add(mail);
+    const snap = this.#state.snap;
+    const memo = snap ? owner + '\n' + tenant : '';
+    if (snap && snap.owners.has(memo)) return [...snap.owners.get(memo)];
+    let hasProfiles = snap ? snap.hasProfiles : null;
+    if (hasProfiles === null) {
+      hasProfiles = !!this.rows("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'profiles'")[0];
+      if (snap) snap.hasProfiles = hasProfiles;
     }
-    return [...keys];
+    if (hasProfiles) {
+      if (snap && !snap.profiles) snap.profiles = profileIndex(this);
+      for (const found of profileSelection(this, owner, tenant, snap ? snap.profiles : null).matched) {
+        const mail = profileFold(found.email);
+        if (mail) keys.add(mail);
+      }
+    }
+    const out = [...keys];
+    if (snap) snap.owners.set(memo, out);
+    return [...out];
   }
   reachableOwnerAddress(row) {
     const owner = String(row?.owner || '').trim().toLowerCase();
@@ -851,21 +903,37 @@ export class Library {
     const want = String(user.tenant || '').toLowerCase();
     const owners = this.ownerKeys(row);
     if (!owners.length || owners.some(o => aliases.includes(o))) return false;
-    const grants = readChunks(this, owners, {
-      fixed: aliases.length + 1,
-      sql: chunk => `SELECT source FROM manager_trust WHERE lower(owner) IN (${placeholders(chunk.length)}) AND lower(email) IN (${placeholders(aliases.length)}) AND lower(COALESCE(tenant, '')) = ?`,
-      params: chunk => [...chunk, ...aliases, want],
-    });
+    const snap = this.#state.snap;
+    const grantKey = snap ? owners.join('\u0001') + '\u0002' + aliases.join('\u0001') + '\u0002' + want : '';
+    let grants = snap ? snap.grants.get(grantKey) : undefined;
+    if (!grants) {
+      grants = readChunks(this, owners, {
+        fixed: aliases.length + 1,
+        sql: chunk => `SELECT source FROM manager_trust WHERE lower(owner) IN (${placeholders(chunk.length)}) AND lower(email) IN (${placeholders(aliases.length)}) AND lower(COALESCE(tenant, '')) = ?`,
+        params: chunk => [...chunk, ...aliases, want],
+      });
+      if (snap) snap.grants.set(grantKey, grants);
+    }
     if (grants.some(g => g.source === 'directory')) return true;
     if (!grants.some(g => g.source === 'staffing')) return false;
     const project = String(row.data?.details?.projectId || '').trim().toLowerCase();
     if (!project) return false;
-    if (!this.rows("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'staffing'")[0]) return false;
-    const hits = readChunks(this, owners, {
-      fixed: 2,
-      sql: chunk => `SELECT project_id, consultant_email, manager_email FROM staffing WHERE lower(project_id) = ? AND lower(consultant_email) IN (${placeholders(chunk.length)}) AND lower(COALESCE(tenant, '')) = ?`,
-      params: chunk => [project, ...chunk, want],
-    });
+    let hasStaffing = snap ? snap.hasStaffing : null;
+    if (hasStaffing === null) {
+      hasStaffing = !!this.rows("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'staffing'")[0];
+      if (snap) snap.hasStaffing = hasStaffing;
+    }
+    if (!hasStaffing) return false;
+    const hitKey = snap ? project + '\u0002' + owners.join('\u0001') + '\u0002' + want : '';
+    let hits = snap ? snap.hits.get(hitKey) : undefined;
+    if (!hits) {
+      hits = readChunks(this, owners, {
+        fixed: 2,
+        sql: chunk => `SELECT project_id, consultant_email, manager_email FROM staffing WHERE lower(project_id) = ? AND lower(consultant_email) IN (${placeholders(chunk.length)}) AND lower(COALESCE(tenant, '')) = ?`,
+        params: chunk => [project, ...chunk, want],
+      });
+      if (snap) snap.hits.set(hitKey, hits);
+    }
     const physical = new Map();
     for (const hit of hits) {
       const key = String(hit.project_id || '').toLowerCase() + '\n' + String(hit.consultant_email || '').toLowerCase();
@@ -1007,8 +1075,19 @@ export class Library {
   }
 
   visibleRows(user) {
-    const all = this.rows("SELECT * FROM refs WHERE merged_into IS NULL ORDER BY updated_at DESC").map(readStoredStory).filter(Boolean);
-    return all.map(r => [r, this.access(r, user)]).filter(([, level]) => level);
+    return this.scan(() => {
+      // access() refuses every row of another tenant, for every role, before it looks at anything else. A verified
+      // tenant id is ASCII hex, so SQLite lower() and the JavaScript fold agree and the index can do that cut.
+      // A blank column is still read, because access() judges it on the tenant in the story state. Any other
+      // caller (the tenantless sandbox, whose tenant may be any text) reads every row as before.
+      const tenant = String(user?.tenant || '').toLowerCase();
+      const scoped = user?.tenantEnforced === true && TENANT_ID.test(tenant);
+      const stored = scoped
+        ? this.rows("SELECT * FROM refs WHERE merged_into IS NULL AND lower(COALESCE(tenant, '')) IN (?, '') ORDER BY updated_at DESC", tenant)
+        : this.rows("SELECT * FROM refs WHERE merged_into IS NULL ORDER BY updated_at DESC");
+      const all = stored.map(readStoredStory).filter(Boolean);
+      return all.map(r => [r, this.access(r, user)]).filter(([, level]) => level);
+    });
   }
 
   list(user, f = {}) {
@@ -1474,17 +1553,19 @@ export class Library {
       .filter(r => r && r.status !== 'withdrawn' && sameTenant(r.state?.tenant, user.tenant, user.tenantEnforced === true));
     const tenant = user.tenantEnforced === true ? String(user.tenant || '').toLowerCase() : '';
     let invited = 0;
-    for (const r of due) {
-      const recordTenant = String(r.state?.tenant || '');
-      let projectId = '';
-      try { projectId = r.data.details.projectId; }
-      catch { malformedRow(r.id); continue; }
-      const to = this.reachableOwnerAddress({ owner: r.owner, tenant: recordTenant, state: { tenant: recordTenant } });
-      if (!to) continue;
-      this.invite('atlas', { email: to, reason: 'six_month_update', referenceId: r.id, projectId, title: r.title, source: 'six-month scan', tenant });
-      invited++;
-    }
-    return invited;
+    return this.scan(() => {
+      for (const r of due) {
+        const recordTenant = String(r.state?.tenant || '');
+        let projectId = '';
+        try { projectId = r.data.details.projectId; }
+        catch { malformedRow(r.id); continue; }
+        const to = this.reachableOwnerAddress({ owner: r.owner, tenant: recordTenant, state: { tenant: recordTenant } });
+        if (!to) continue;
+        this.invite('atlas', { email: to, reason: 'six_month_update', referenceId: r.id, projectId, title: r.title, source: 'six-month scan', tenant });
+        invited++;
+      }
+      return invited;
+    });
   }
 
   // ---- Corporate export / import. Verified admins only, tenant-scoped, audited. No story text in the audit line. ----
