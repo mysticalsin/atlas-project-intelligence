@@ -14,6 +14,7 @@ import * as outreach from './outreach.js';
 import * as profile from './profile.js';
 import { FIELDS, GAP_MAX } from './policy.generated.js';
 import { sameTenant } from './authz.js';
+import { libraryStub } from './library-stub.js';
 
 export const READY = true;
 
@@ -278,7 +279,7 @@ export async function resolveForInterview(env, identity, gapId) {
   if (!ID.test(id) || !env?.LIBRARY || !identity?.user) return null;
   try {
     const headers = new Headers({ 'x-atlas-user': String(identity.user), 'x-atlas-role': String(identity.role || 'user'), 'x-atlas-email': String(identity.mail || ''), 'x-atlas-tenant': String(identity.tenant || ''), 'x-atlas-tenant-enforced': identity.tenantEnforced ? '1' : '0' });
-    const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request(`https://atlas.internal/api/library/gaps/${id}/interview`, { headers }));
+    const res = await libraryStub(env, identity.tenant).fetch(new Request(`https://atlas.internal/api/library/gaps/${id}/interview`, { headers }));
     if (!res.ok) return null;
     const b = obj(await res.json());
     if (!Array.isArray(b.asks) || !b.asks.length) return null;

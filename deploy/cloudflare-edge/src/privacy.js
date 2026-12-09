@@ -11,6 +11,7 @@ import { Library, MIGRATIONS } from './library.js';
 import { PRIVACY } from './policy.generated.js';
 import { sha256Hex } from './audit-chain.js';
 import { obj, fail } from './util.js';
+import { libraryStub } from './library-stub.js';
 
 export const NOTICE_VERSION = PRIVACY.version;
 export const PURPOSES = Object.freeze([...PRIVACY.purposes]);
@@ -86,7 +87,7 @@ export async function applyState(storage, wanted, { mode = 'voice', channel = 'a
 export async function postReceipts(env, who, changes, channel = 'api') {
   if (!env?.LIBRARY || !changes.length) return { receipted: false };
   const headers = new Headers({ 'Content-Type': 'application/json', 'x-atlas-user': String(who.user || ''), 'x-atlas-role': String(who.role || 'user'), 'x-atlas-email': String(who.mail || ''), 'x-atlas-subj': String(who.subj || '') });
-  const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request('https://atlas.internal/api/privacy/receipts', { method: 'POST', headers, body: JSON.stringify({ items: changes, channel }) }));
+  const res = await libraryStub(env, who.tenant).fetch(new Request('https://atlas.internal/api/privacy/receipts', { method: 'POST', headers, body: JSON.stringify({ items: changes, channel }) }));
   if (!res.ok) throw Object.assign(new Error('The consent receipt could not be recorded.'), { code: 'receipt-failed' });
   return { receipted: true };
 }

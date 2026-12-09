@@ -31,6 +31,7 @@ import { auditKey } from './audit-chain.js';
 import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
 import { scaleReport } from './scale-telemetry.js';
 import { queuedFrame } from './voice-gate-core.js';
+import { libraryStub, libraryRouting, registryStub, globalStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -201,6 +202,18 @@ function systemForwardHeaders(user, scope) {
 }
 
 const noopLog = { log() {}, identify() {}, async flush() {} };
+// ATL-107: every LibraryStore call goes through libraryStub (src/library-stub.js). A routing refusal (unknown LIBRARY_ROUTING, no verified
+// tenant in tenant mode) is answered here as a JSON 503 or 403 and logged as a config line; the library is never opened.
+async function libraryFetch(env, tenant, request, slog = noopLog) {
+  let stub;
+  try { stub = libraryStub(env, tenant); }
+  catch (e) {
+    if (!(e instanceof LibraryRoutingError)) throw e;
+    slog.log('internal_error', 'CONFIG:' + e.code, e.status);
+    return json(env, { error: e.message, code: e.code }, e.status);
+  }
+  return stub.fetch(request);
+}
 // flagsOf: the bootstrap feature flags (tests pass flags with D1 approved to exercise /api/transcribe before it flips).
 export async function handle(request, env, page, opts = {}) {
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
@@ -245,7 +258,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
       const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope) });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
     // DNA push (WOW_ZERO_CONFIG §5.4): the same pattern as /api/triggers, with its own bearer secret (Access bypass on
@@ -263,7 +276,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
       const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope) });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
@@ -371,12 +384,19 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
       const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      const fwd = new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      const forwardOnce = () => new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      const fwd = forwardOnce();
+      const res = await libraryFetch(env, tenant, fwd, slog);
       let payload = {};
       try { payload = await res.json(); } catch { payload = {}; }
       if (!res.ok) return json(env, payload, res.status);
-      if (action === 'erase') return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, notCovered: NOT_COVERED });
+      if (action === 'erase') {
+        // ATL-108: in tenant routing the global object may still hold this person's rows (a migrated copy it keeps, or a fresh start's pilot data). The same
+        // erasure is sent to it, so the subject's right reaches the sealed copy too. A failure is reported, never hidden.
+        let sealedStoreErased = null;
+        if (libraryRouting(env) === 'tenant') { try { const g = await globalStub(env).fetch(forwardOnce()); sealedStoreErased = g.ok; } catch { sealedStoreErased = false; } }
+        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...(sealedStoreErased === null ? {} : { sealedStoreErased }), notCovered: NOT_COVERED });
+      }
       return json(env, { ...payload, complete: false, notCovered: NOT_COVERED });
     }
     if (url.pathname === '/api/voice') {
@@ -449,7 +469,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       if (env.LIBRARY) {
         try {
           const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(signinClaims(request))) } });
-          const r = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwdScale);
+          const r = await libraryFetch(env, tenant, fwdScale, slog);
           if (r.ok) library = await r.json();
         } catch { library = null; }
       }
@@ -475,7 +495,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       // Entra: the stable tid:oid is the library identity (emails can change); Access: the verified email.
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       forward.headers.set('x-atlas-idp', toB64url(JSON.stringify(signinClaims(request)))); // always overwritten ('e30' = {}): never from the browser
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(forward);
+      const res = await libraryFetch(env, tenant, forward, slog);
       if (res.status === 403) slog.log('access_denied', 'FORBIDDEN', 403);
       if (res.status === 429) slog.log('rate_limited', 'RATE_LIMITED', 429);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
@@ -559,7 +579,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
 async function storedSpokenAsk(env, { libraryUser, role, mail, tenant, tenantFlag }) {
   if (!env.LIBRARY) return false;
   try {
-    const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request('https://atlas.internal/api/library/profile/consents',
+    const res = await libraryFetch(env, tenant, new Request('https://atlas.internal/api/library/profile/consents',
       { headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant || '', 'x-atlas-tenant-enforced': tenantFlag || '0', 'x-atlas-idp': 'e30' } }));
     return res.ok && (await res.json())?.spokenAsk?.version === 1;
   } catch { return false; }
@@ -569,11 +589,20 @@ async function storedSpokenAsk(env, { libraryUser, role, mail, tenant, tenantFla
 // update invitation for their owner, plus the feature modules' daily housekeeping. Nothing is ever sent.
 export async function scheduled(controller, env, ctx) {
   if (!env.LIBRARY || productionDemoConflict(env) || rejectUnkeyedAudit(env)) return;
+  let routing;
+  try { routing = libraryRouting(env); } catch (e) { await secEvent(env, 'internal_error', { reason: 'CONFIG:LIBRARY_ROUTING', status: 503 }); return; } // ATL-107: a bad routing value runs nothing
   const enforced = tenantEnforced(env);
   const tenant = String(env.ATLAS_SYSTEM_TENANT || '').trim().toLowerCase();
   if (enforced && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenant)) return;
   const headers = { 'Content-Type': 'application/json', 'x-atlas-user': 'atlas-cron', 'x-atlas-role': 'system', 'x-atlas-tenant': enforced ? tenant : '', 'x-atlas-tenant-enforced': enforced ? '1' : '0' };
-  const post = path => env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request('https://atlas.internal' + path, { method: 'POST', body: '{}', headers }));
+  const post = path => libraryStub(env, tenant).fetch(new Request('https://atlas.internal' + path, { method: 'POST', body: '{}', headers }));
+  if (routing === 'tenant') {
+    // ATL-107: the cron does not touch a store itself. It asks the registry object to walk its tenant list; the registry's alarm posts the
+    // maintenance `ensure` to each tenant object in small slices (src/tenant-registry.js). Read-only mode and the vector slice are decided there.
+    if (readOnly(env)) await secEvent(env, 'kill_switch', { reason: 'READ_ONLY', route: '/api/library/registry/walk', method: 'POST', status: 200 });
+    ctx.waitUntil(registryStub(env).fetch(new Request('https://atlas.internal/api/library/registry/walk', { method: 'POST', body: '{}', headers })));
+    if (enforced) return;                           // the no-Entra sandbox also keeps its one blank-tenant object, below
+  }
   if (readOnly(env)) {
     ctx.waitUntil((async () => {
       await secEvent(env, 'kill_switch', { reason: 'READ_ONLY', route: '/api/library/verify-chain', method: 'POST', status: 200 });

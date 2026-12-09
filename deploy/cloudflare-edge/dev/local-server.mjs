@@ -22,6 +22,7 @@ import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { handle } from '../src/app.js';
 import { Library } from '../src/library.js';
 import { FakeVectorize } from '../test/fake-vectorize.js';
+import { maybeRegister } from '../src/tenant-registry.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from '../test/sqlite.js';
 import { Session } from '../src/session.js';
@@ -92,13 +93,17 @@ const stats = { http: { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }, ws: { op
 
 const pending = new Set();
 const waitUntil = p => { const q = Promise.resolve(p); pending.add(q); q.finally(() => pending.delete(q)).catch(() => {}); };
-const lib = new Library(memorySql(DB), { auditKey: DEV_AUDIT_SALT, services: { teams: null }, vectors: new FakeVectorize({ dimensions: 1024 }) }); // no complete/embed/rater: no model is ever called
+// ATL-107: one Library per object name (LIBRARY_ROUTING=tenant gives each tenant its own; the file-backed DB is the 'global' object). No complete/embed/rater: no model is ever called.
+const libs = new Map(), regMemos = new Map();
+const libFor = name => { if (!libs.has(name)) libs.set(name, new Library(memorySql(name === 'global' ? DB : ':memory:'), { auditKey: DEV_AUDIT_SALT, services: { teams: null }, vectors: new FakeVectorize({ dimensions: 1024 }) })); return libs.get(name); };
+const lib = libFor('global');
 const env = { ORIGIN, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CSRF_SECRET: 'local-only', LOG_SALT: DEV_AUDIT_SALT, TALKER_MODEL: 'local-fake', TTS_VOICE: 'local-fake',
   TRIGGER_SECRET: 'local-trigger-secret', ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: '1',
   ATLAS_ADMIN_ROLES: 'ATLAS.Admin', ATLAS_PRESALES_ROLES: 'ATLAS.Presales,ATLAS.Publish', ATLAS_REVIEWER_ROLES: 'ATLAS.Reviewer,ATLAS.Review',
   AI: { run: async () => { throw new Error('local-server: no AI provider is reachable from the load-test target.'); }, toMarkdown: async () => { throw new Error('no AI'); } },
   INTERVIEW: { idFromName: n => n, get: name => ({ fetch: request => interviewFetch(name, request) }) },
-  LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => libraryRoutes(r, lib, { waitUntil, env, log: () => {} }) }) } };
+  ...(process.env.LIBRARY_ROUTING ? { LIBRARY_ROUTING: process.env.LIBRARY_ROUTING } : {}),
+  LIBRARY: { idFromName: n => n, get: name => ({ fetch: r => { if (!regMemos.has(name)) regMemos.set(name, { day: '' }); maybeRegister(env, r, regMemos.get(name), waitUntil); return libraryRoutes(r, libFor(name), { waitUntil, env, log: () => {} }); } }) } };
 if (!/^127\./.test(HOST)) throw new Error('local-server binds loopback only.');
 
 async function interviewFetch(name, request) {

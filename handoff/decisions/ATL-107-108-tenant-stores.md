@@ -1,0 +1,95 @@
+# ATL-107 and ATL-108: tenant-keyed LibraryStore and the global to tenant migration
+
+Date: 2026-12-09. Plan: `handoff/SCALE_PLAN_100K.md` sections 5.2, 5.3 and 7. Decision by Tony (2026-12-09): build the migration tool, staging first; at deploy Tony chooses between migrating existing data and a fresh start; production migration needs his approval.
+
+**A deploy of this code changes nothing a user sees.** `LIBRARY_ROUTING` defaults to `global` (every call to the object named `global`, as before), the migration routes need an admin and a started migration, and nothing flips the routing or the read-only flag except Tony.
+
+## 1. ATL-107 what was built
+
+| Piece | Where | Note |
+|---|---|---|
+| `libraryStub(env, tenant)` | `src/library-stub.js` | The only module that names a LibraryStore object. A source-scanning test (`test/library-stub.test.js`) fails if `idFromName('global')` or `LIBRARY.idFromName` appears in any other `src/*.js`. |
+| Call sites moved to it | `app.js` (triggers, directory push, `/api/me/*`, scale panel, `/api/library/*`, spoken-ask consent read, the cron `post`), `gaps.js`, `privacy.js` (`postReceipts`), `teams-routes.js`, `voice-runs.js`, `winloop.js` | 12 call sites. In `app.js` one wrapper `libraryFetch` turns a routing refusal into a JSON 503 or 403 and a log line. |
+| Routing switch | `LIBRARY_ROUTING` (wrangler var, unset = `global`) | `global` or `tenant`. Anything else fails closed. |
+| Registry | `src/tenant-registry.js`, `src/registry-routes.js`, table `tenant_registry` | A `registry` object of the same `LibraryStore` class (no new class, so no wrangler migration tag). |
+| Daily cron | `app.js scheduled()` | `global`: exactly as before. `tenant`: asks the registry to walk (below). |
+| Dev servers | `dev/local-edge.mjs`, `dev/local-server.mjs` | One `Library` per object name; `LIBRARY_ROUTING` passes through. |
+
+### Truth table (every row is a test in `test/library-stub.test.js`)
+
+`enforced` = `tenantEnforced(env)` = `ATLAS_TENANT_ISOLATION !== 'local-synthetic'` (the same predicate the Worker uses everywhere). `verified tenant` = the Entra `tid` in the verified `tid:oid` subject (`tenantOf(who)`), or `ATLAS_SYSTEM_TENANT` for the two bearer ingresses, the Teams bot and the cron. A header, query or body tenant is never an input to `libraryStub`.
+
+| LIBRARY_ROUTING | enforced | verified tenant | Result |
+|---|---|---|---|
+| unset, blank, `global` (any case) | any | any | object `global` (today's behaviour) |
+| `tenant` | yes | valid | object `tenant:<tid lower case>` |
+| `tenant` | yes | none or malformed | refused, HTTP 403 `TENANT_REQUIRED`, the library is not opened |
+| `tenant` | no (no-Entra sandbox) | valid | object `tenant:<tid>` |
+| `tenant` | no (no-Entra sandbox) | none or malformed | object `global` (the one blank-tenant sandbox) |
+| anything else | any | any | refused, HTTP 503 `LIBRARY_ROUTING`, log line reason `CONFIG:LIBRARY_ROUTING`; the cron runs nothing |
+
+Spoofing tests: a request carrying `x-atlas-tenant`, `?tenant=` and a body `tenant` of another tenant still reaches only `tenant:<verified>`, and the forwarded `x-atlas-tenant` header is the verified one. A bearer ingress that names another tenant is refused 403 as before.
+
+Not touched: `VoiceGate` (one global object `gate`), the per-person `Interview` objects, `INTERVIEW` limit counters.
+
+### Registry and cron
+
+- `tenant_registry (tenant PRIMARY KEY, first_seen, last_seen)`, day precision, tenant ids only (Entra directory ids, not personal data).
+- Self registration (`maybeRegister`, called from `LibraryStore.fetch`): in `tenant` routing only, for a request whose forwarded `x-atlas-tenant` is a valid tenant id, once per object lifetime per UTC day, after the response (`waitUntil`), best effort. The registry itself and the `registry/*` paths never register. The registry writes only when the tenant is new or `last_seen` is older than today.
+- Cron in `tenant` routing: `scheduled()` makes one call, `POST /api/library/registry/walk`. The registry object queues the job `registry-walk` (not in `ORDER`, so a tenant object never creates it) and sets its alarm. Each alarm runs one slice of at most `ATLAS_REGISTRY_SLICE` tenants (default 10, max 50), posts `scan-stale` (the existing maintenance `ensure`, which enqueues the jobs and arms that object's alarm) to each tenant object, adds `vector-slice` when `VECTORS` is bound, uses `verify-chain` instead in read-only mode, stores a cursor and re-arms. A tenant that fails is counted (`WALK_PARTIAL`) and tried again the next day; it never stops the others. Tested: 7 tenants in slices of 3, 3, 1; resume from the cursor ensures each exactly once.
+- In the no-Entra sandbox with `tenant` routing the cron also posts to `global` as before.
+
+### Cross-tenant platform aggregates
+
+None exist at this commit: `GET /api/admin/scale`, the admin metrics and the voice-run panel all read one object (the caller's own). Nothing cross-tenant was invented. If one is added later it runs from the registry in an alarm (the walk above is the pattern), never on a request path. In `tenant` routing a tenant admin sees only their own tenant's object by construction.
+
+## 2. What is UNVERIFIED without a real account
+
+- Durable Object behaviour of `idFromName('tenant:<uuid>')` (name length, first-use cost) and the registry subrequest cost: written from the documented API, run only against fakes.
+- `ATLAS_REGISTRY_SLICE` of 10 subrequests per alarm is assumed well under the platform limits.
+- The alarm retry behaviour of the registry object (a failing alarm is retried by the platform; the job stores errors instead of throwing).
+
+## 3. ATL-108 the migration tool
+
+Decision (Tony, 2026-12-09): the tool is built and staging goes first. At deploy Tony chooses between moving existing data and a fresh start. Production migration needs his approval. Nothing here changes what a user sees until `LIBRARY_ROUTING=tenant` is set.
+
+### How it works
+
+1. `POST /api/library/admin/migration/start {tenant}` (admin of that tenant, CSRF, only while routing is `global`): appends one `chain-sealed` audit row `{sealedN, sealedHead}` to the global chain, sets the read-only flag, creates a run row, queues the alarm job `tenant-migration`.
+2. The job collects the tenant's people (subjects), then copies 27 tables page by page by internal authenticated fetches to the object `tenant:<tid>` (`migration/import`). A slice stops at `ATLAS_MAINT_ROWS` rows or 8 s and stores its cursor. Import is idempotent (`INSERT OR REPLACE`; append-only tables use plain insert and skip existing ids), so a retried page never duplicates.
+3. The target refuses a row of another tenant, a table outside the plan, a wrong column count, a child row whose parent is missing, and a target that already holds its own stories.
+4. `finish` (target side): rebuilds the derived index, inserts a not-ready `vector_backfill` row, creates its maintenance jobs, writes `chain-provenance {sourceDb, sealedN, sealedHead, tenant}` once, tells the registry.
+5. `verify`: per table, row count and content hash on both sides. Result `verified` or `mismatch` with the names of the differing tables. `GET .../migration/<tenant>` shows the report, including rows deliberately not moved (blank-tenant rows, consent receipts not attributable to a migrated person).
+
+### Tables copied (27)
+migration_subjects, profiles, directory, directory_imports, profile_collapsed, manager_trust, staffing, refs, revisions, claims, vector_ids, confirmation_requests, invitations, bids, bid_references, gap_requests, outreach, teams_conversations, journey, telemetry, voice_runs, erasure_holds, privacy_flags, consent_receipts, interaction_drafts, interaction_versions, interaction_active.
+
+### Not copied (reason in `NOT_COPIED`, enforced by a test that every live table is in one list or the other)
+audit, audit_anchor, audit_checkpoint (per chain), maintenance_jobs, the ref_* derived tables and ref_index_state (rebuilt by reindex), vector_outbox, vector_state, vector_backfill (re-run), privacy_gate, teams_seen, erasure_log, tenant_registry, migration_state, migration_runs.
+
+### Audit
+Seal once at start for the whole move, not once per tenant: one `chain-sealed` row on the global chain. The tenant chain starts fresh and its second row is `chain-provenance` carrying the sealed length and head. Deviation from a per-row copy: old audit rows are not copied, they stay in the sealed global object, so global stays the evidence store. Both chains verify (tested). Erasure: in tenant routing `/api/me/erase` goes to the tenant object and then also to the global object (allowed while frozen); response carries `sealedStoreErased`. Tested: audit rows of the erased person are pseudonymised in the sealed global and its chain still verifies. DSAR export in tenant routing reads the tenant object only and does not include pre-migration audit rows: a known gap, to close before production if Tony chooses migration.
+
+### Vectorize
+Namespaces are already per tenant and keyed by story id, so no vector is copied. The target gets a not-ready backfill row and re-queues every story; an upsert of the same id is idempotent.
+
+### Runbook: staging, existing data (exact steps)
+1. Deploy this commit to staging with `LIBRARY_ROUTING` unset. Check `GET /api/admin/scale` and a story list as before.
+2. As a tenant admin on staging: `POST /api/library/admin/migration/start {"tenant":"<tid>"}` (browser console with the CSRF header, or the admin tool). Staging is now read-only for writes.
+3. Wait for alarm slices. Poll `GET /api/library/admin/migration/<tid>` until `phase` is `verified` and `report.equal` is true. If `mismatch`: read `differing`, fix, `POST .../restart {"tenant":..., "from":"verify"}` (or without `from` to recopy).
+4. Set `LIBRARY_ROUTING=tenant` on staging and redeploy. Check the story list, a save, an erase, the admin scale tab.
+5. Repeat for each staging tenant. Ensure the registry shows them (`GET /api/library/registry`).
+6. Production only with Tony's approval, same steps.
+
+### Rollback
+Set `LIBRARY_ROUTING=global` and redeploy: reads and writes go to the sealed global object again. Then `POST .../admin/migration/unfreeze {"reason":"..."}` lifts read-only and appends `chain-unsealed`. Caveat: writes made in tenant routing are not copied back; they stay in the tenant object. Nothing is deleted.
+
+### Fresh start (no migration)
+Leave global data as is, set `LIBRARY_ROUTING=tenant`. Tenants begin with empty objects. Old data stays in `global`, untouched; erasure still reaches it. If Tony wants it gone, deletion is a separate decision and a manual step; no code deletes anything.
+
+### UNVERIFIED (ATL-108)
+- Behaviour on real Durable Objects: eviction mid-slice, subrequest cost per slice (about 2 fetches per page), 8 s budget against real storage speed.
+- Time and cost on real data volumes; only tens of rows tested.
+- Real Vectorize backfill after the move.
+- Concurrent in-flight writes at the instant of `start` on a live Worker (the flag is checked per request in the object; in-flight ones finish).
+- The DSAR export gap above.

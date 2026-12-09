@@ -12,6 +12,9 @@ import * as outreach from './outreach.js';
 import * as profile from './profile.js';
 import { readOnly } from './kill-switches.js';
 import { ERASE_AUDIT_JOB } from './audit-scrub.js';
+import { walkStep } from './tenant-registry.js';
+import { migrationStep } from './tenant-migration.js';
+import { frozen } from './migration-plan.js';
 
 export const DAY_MS = 86400000;
 export const DEFAULTS = Object.freeze({ rows: 2000, ms: 200, gapMs: 1000, errorBackoffMs: 300000, blockedBackoffMs: 3600000 });
@@ -65,6 +68,10 @@ export const JOBS = Object.freeze({
     const r = sweepConsent(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', budget: budget.rows, cursor });
     return { done: r.done !== false, rows: r.rows ?? 1, cursor: r.done === false ? r.cursor : {}, out: { consent: r.counts ?? r } };
   } },
+  // ATL-107: only the registry object runs this (it is not in ORDER, so a tenant object never creates the row): one slice of the daily walk over the tenant list.
+  'registry-walk': { every: DAY_MS, readOnlyOk: true, step: ctx => walkStep(ctx) },
+  // ATL-108: one slice of the global to tenant copy (only a started migration has work; not in ORDER). Runs while the source is read-only.
+  'tenant-migration': { every: 15 * 60000, readOnlyOk: true, step: ctx => migrationStep(ctx) },
   // ATL-104: one slice of the Vectorize outbox drain and backfill (src/vectors.js). Unfinished: back after the gap; finished, nothing
   // pending, or no binding: back in 15 minutes. Post-write wakes and the daily cron still run it too; the outbox makes repeats harmless.
   'vector-sync': { every: 15 * 60000, step: async ({ lib, budget }) => {
@@ -83,6 +90,13 @@ const jobRows = lib => lib.rows('SELECT name, cursor, next_at, last_ok, last_err
 const known = name => Object.hasOwn(JOBS, name) || /^erase-audit:/.test(name);
 // ATL-106: the pseudonymisation of one erased person in the audit trail continues as 'erase-audit:<token>' (audit-scrub.js).
 const def = name => Object.hasOwn(JOBS, name) ? JOBS[name] : (/^erase-audit:/.test(name) ? ERASE_AUDIT_JOB : null);
+
+// Which jobs may run now. ATLAS_READ_ONLY: only the readOnlyOk jobs. A source object frozen by the ATL-108 migration: the same, plus the audit part of an
+// erasure (the subject's rights reach the sealed copy), which must keep running.
+function jobAllowed(lib, env) {
+  const ro = readOnly(env), fz = frozen(lib);
+  return name => (!ro || def(name)?.readOnlyOk === true) && (!fz || def(name)?.readOnlyOk === true || /^erase-audit:/.test(name));
+}
 
 // ---- the job table ----
 const INSERT = "INSERT OR IGNORE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, '', ?, NULL, '', 0, ?)";
@@ -140,14 +154,14 @@ export async function runJob(lib, row, { env = {}, budget = budgetFrom(env), now
 // Returns { ran, nextAt (epoch ms or null) }.
 export async function runDue(lib, { env = {}, budget = budgetFrom(env), clock = () => Date.now(), now = null } = {}) {
   const t = now ?? clock();
-  const readOnlyMode = readOnly(env);
-  const due = jobRows(lib).filter(j => msOf(j.next_at) <= t && (!readOnlyMode || def(j.name)?.readOnlyOk)).sort((a, b) => msOf(a.next_at) - msOf(b.next_at) || (a.name < b.name ? -1 : 1));
+  const allowed = jobAllowed(lib, env);
+  const due = jobRows(lib).filter(j => msOf(j.next_at) <= t && allowed(j.name)).sort((a, b) => msOf(a.next_at) - msOf(b.next_at) || (a.name < b.name ? -1 : 1));
   const ran = [], started = clock();
   for (const row of due) {
     if (ran.length && clock() - started > budget.ms * 2) break;
     ran.push(await runJob(lib, row, { env, budget, now: iso(t) }));
   }
-  const upcoming = jobRows(lib).filter(j => !readOnlyMode || def(j.name)?.readOnlyOk).map(j => msOf(j.next_at));
+  const upcoming = jobRows(lib).filter(j => allowed(j.name)).map(j => msOf(j.next_at));
   return { ran, nextAt: upcoming.length ? Math.min(...upcoming) : null };
 }
 
@@ -182,7 +196,7 @@ export async function ensureAlarm(storage, { now = Date.now(), delayMs = DEFAULT
 }
 // The earliest next_at of the jobs that may run now (epoch ms), or null.
 export function nextDue(lib, env = {}) {
-  const ro = readOnly(env), t = jobRows(lib).filter(j => !ro || def(j.name)?.readOnlyOk).map(j => msOf(j.next_at));
+  const allowed = jobAllowed(lib, env), t = jobRows(lib).filter(j => allowed(j.name)).map(j => msOf(j.next_at));
   return t.length ? Math.min(...t) : null;
 }
 // The Durable Object's alarm(): one pass over the due jobs, then the alarm for the earliest next_at (never sooner than budget.gapMs away).
