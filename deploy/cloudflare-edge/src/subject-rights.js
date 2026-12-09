@@ -13,7 +13,7 @@ import { str, obj, fail } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { eraseJourneyFor, eraseTelemetryFor, eraseManagerTrustFor, eraseDirectoryFor, eraseSubjectInvitations } from './operate.js';
 import { placeholders, readChunks } from './sql-bound.js';
-import { actorSeqs, windowSeqs } from './audit-scrub.js';
+import { actorSlice, windowSeqs } from './audit-scrub.js';
 import { enqueue } from './maintenance.js';
 
 const randomToken = () => 'erased:' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -180,9 +180,17 @@ export function pseudonymiseAudit(lib, emails, token, { ids = null, tenant = nul
   const list = (Array.isArray(emails) ? emails : [emails]).map(e => String(e || '').toLowerCase()).filter(Boolean);
   if (!list.length) return { changed: 0, head: null };
   const spec = { tenant, ids: ids == null ? null : new Set(ids) };
-  const seqs = tenant != null ? actorSeqs(lib, list, spec, { rows: budget }) : [];
+  // the person's own rows first, at most `inlineRows` of them (ATL-106 follow-up); what is left continues as the job, with a cursor on the index
+  const seqs = [];
   let after = 0, examined = 0, pending = null;
-  for (;;) {
+  if (tenant != null) {
+    const a = actorSlice(lib, list, spec, { rows: inlineRows });
+    seqs.push(...a.seqs);
+    examined = a.examined;
+    if (!a.done) pending = { after: 0, addresses: list, actor: { i: a.i, after: a.after } };
+    else if (examined >= inlineRows) pending = { after: 0, addresses: list };
+  }
+  while (!pending) {
     const w = windowSeqs(lib, list, spec, { after, rows: Math.min(budget, tenant != null ? Math.max(1, inlineRows - examined) : budget) });
     seqs.push(...w.seqs);
     after = w.last; examined += w.examined;
@@ -404,7 +412,7 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
   // ATL-106: bounded. The person's own rows go through the actor index; the text search runs in windows of audit rows, the first here, the rest as a job.
   const audit = pseudonymiseAudit(lib, addresses, token, { ids: touched, tenant, inlineRows: auditInlineRows });
   if (audit.pending) {
-    enqueue(lib, 'erase-audit:' + token, { addresses: audit.pending.addresses, token, tenant, ids: touched, after: audit.pending.after }, { tenant, tenantEnforced: true }, now);
+    enqueue(lib, 'erase-audit:' + token, { addresses: audit.pending.addresses, token, tenant, ids: touched, after: audit.pending.after, ...(audit.pending.actor ? { actor: audit.pending.actor } : {}) }, { tenant, tenantEnforced: true }, now);
   }
   if (audit.refused) hold('audit', 'chain', 'audit_chain_unverified'); // X1 (red M8): a chain that does not verify is not re-sealed; the DPO is told the audit part is pending
   else bump('auditRows', audit.changed);
