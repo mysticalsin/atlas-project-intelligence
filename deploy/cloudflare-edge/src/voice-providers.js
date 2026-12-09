@@ -15,6 +15,15 @@ export class NotConfigured extends ProviderError {
 }
 
 const TIMEOUT_MS = 15000, MAX_AUDIO = 20 * 1024 * 1024, RATE = 24000;
+const MAX_B64 = Math.ceil(MAX_AUDIO / 3) * 4 + 4;  // the longest base64 text that can hold MAX_AUDIO bytes
+const MAX_JSON_AUDIO = MAX_B64 + 4096;               // a JSON reply that carries base64 audio
+const MAX_TEXT = 256 * 1024;                          // a transcript reply
+
+// Every entry point needs {sandbox: true}: OpenAI and Google are not approved processors, so a wiring mistake (the consultant
+// session path calling these) must fail loudly instead of sending a consultant's voice to them.
+export function requireSandbox(opts) {
+  if (opts?.sandbox !== true) throw new ProviderError('sandbox_only', 'this provider runs in the admin sandbox only');
+}
 
 export function errorCodeFor(status) {
   if (status === 401 || status === 403) return 'auth';
@@ -43,8 +52,10 @@ export function wavDecode(bytes) {
   let fmt = null, off = 12;
   while (off + 8 <= bytes.length) {
     const id = tag(off), size = v.getUint32(off + 4, true), body = off + 8;
-    if (id === 'fmt ') fmt = { format: v.getUint16(body, true), channels: v.getUint16(body + 2, true), rate: v.getUint32(body + 4, true), bits: v.getUint16(body + 14, true) };
-    else if (id === 'data') {
+    if (id === 'fmt ') {
+      if (size < 16 || body + 16 > bytes.length) throw bad('truncated fmt chunk');
+      fmt = { format: v.getUint16(body, true), channels: v.getUint16(body + 2, true), rate: v.getUint32(body + 4, true), bits: v.getUint16(body + 14, true) };
+    } else if (id === 'data') {
       if (!fmt || fmt.format !== 1 || fmt.bits !== 16 || !fmt.channels || !fmt.rate) throw bad('only 16-bit PCM');
       const end = Math.min(bytes.length, body + size), frame = 2 * fmt.channels, n = Math.floor((end - body) / frame);
       const out = new Uint8Array(n * 2), ov = new DataView(out.buffer);
@@ -76,12 +87,14 @@ export function resample(pcm, from, to) {
 // Whatever audio a provider returned (WAV or raw 24 kHz PCM) as 24 kHz mono 16-bit PCM with an even length.
 function toPcm24k(bytes) {
   if (!bytes || !bytes.length) throw new ProviderError('empty_audio');
-  const isWav = bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF';
-  let pcm = bytes;
-  if (isWav) { const d = wavDecode(bytes); pcm = resample(d.pcm, d.rate, RATE); }
-  if (pcm.length % 2) pcm = pcm.subarray(0, pcm.length - 1);
-  if (!pcm.length) throw new ProviderError('empty_audio');
-  return pcm;
+  try {
+    const isWav = bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF';
+    let pcm = bytes;
+    if (isWav) { const d = wavDecode(bytes); pcm = resample(d.pcm, d.rate, RATE); }
+    if (pcm.length % 2) pcm = pcm.subarray(0, pcm.length - 1);
+    if (!pcm.length) throw new ProviderError('empty_audio');
+    return pcm;
+  } catch (e) { throw e instanceof ProviderError ? e : new ProviderError('bad_audio'); } // never a RangeError from a malformed file
 }
 
 function keyOf(env, name) {
@@ -119,11 +132,32 @@ async function send(fetcher, url, init, signal) {
   if (!r.ok) { try { r.body?.cancel().catch(() => {}); } catch { /* the body is never read */ } throw new ProviderError(errorCodeFor(r.status)); }
   return r;
 }
-async function bytesOf(r) {
-  const buf = new Uint8Array(await r.arrayBuffer());
-  if (buf.length > MAX_AUDIO) throw new ProviderError('too_large');
-  return buf;
+const dropBody = r => { try { r.body?.cancel().catch(() => {}); } catch { /* nothing to cancel */ } };
+// Read a body without trusting it: refuse on a declared length over the cap before reading, then count bytes as they arrive and
+// cancel the stream at the cap, so an oversized body is never held whole.
+async function bytesOf(r, cap = MAX_AUDIO) {
+  const declared = Number(r.headers?.get?.('content-length'));
+  if (Number.isFinite(declared) && declared > cap) { dropBody(r); throw new ProviderError('too_large'); }
+  if (!r.body || typeof r.body.getReader !== 'function') {
+    const buf = new Uint8Array(await r.arrayBuffer());
+    if (buf.length > cap) throw new ProviderError('too_large');
+    return buf;
+  }
+  const reader = r.body.getReader(), chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > cap) { try { await reader.cancel(); } catch { /* already closed */ } throw new ProviderError('too_large'); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total); let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.length; }
+  return out;
 }
+const textOf = async (r, cap = MAX_TEXT) => new TextDecoder().decode(await bytesOf(r, cap));
+const checkB64 = a => { if (a.length > MAX_B64) throw new ProviderError('too_large'); };
 const langOf = l => (typeof l === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(l) ? l : undefined);
 
 // ---- text to speech ---------------------------------------------------------------------------------------------------------
@@ -137,17 +171,21 @@ async function openaiSpeech(fetcher, key, { model, voice, instructions }, text, 
 async function googleSpeech(fetcher, key, { model, voice }, text, signal) {
   const body = { model, input: text, stream: true, response_modalities: ['audio'], generation_config: { speech_config: { voice_config: { prebuilt_voice_config: { voice_name: voice } } } } };
   const r = await send(fetcher, 'https://generativelanguage.googleapis.com/v1beta/interactions', { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, signal);
-  if (/json/i.test(r.headers.get('content-type') || '')) {
-    let j; try { j = JSON.parse(await r.text()); } catch { throw new ProviderError('bad_response'); }
+  const type = r.headers.get('content-type') || '';
+  if (/json/i.test(type)) {
+    let j; try { j = JSON.parse(await textOf(r, MAX_JSON_AUDIO)); } catch (e) { if (e instanceof ProviderError) throw e; throw new ProviderError('bad_response'); }
     const a = j?.audio ?? j?.data;
     if (typeof a !== 'string') throw new ProviderError('bad_response');
+    checkB64(a);
     try { return toPcm24k(b64decode(a)); } catch (e) { throw e instanceof ProviderError ? e : new ProviderError('bad_audio'); }
   }
+  if (!/^audio\//i.test(type)) { dropBody(r); throw new ProviderError('bad_response'); } // an event stream or text is not PCM
   return toPcm24k(await bytesOf(r)); // audio/l16 at 24 kHz, taken as little-endian samples (UNVERIFIED)
 }
 
 // env.AI.run('google/gemini-3.8-flash-tts', {text, voice}) returns {audio}: docs say base64 WAV in one place and a URL in another.
-async function workersAiSpeech(env, fetcher, { model, voice }, text, signal) {
+// Only the base64 or bytes form is accepted; the URL form is refused (bad_response) until the real host is known.
+async function workersAiSpeech(env, { model, voice }, text, signal) {
   let out;
   try { out = await raceAbort(Promise.resolve(env.AI.run(model, { text, voice })), signal); }
   catch (e) { if (signal?.aborted || e?.name === 'AbortError') throw abortError(); throw new ProviderError('provider_error'); }
@@ -155,11 +193,11 @@ async function workersAiSpeech(env, fetcher, { model, voice }, text, signal) {
   if (a instanceof ArrayBuffer) a = new Uint8Array(a);
   let bytes;
   if (typeof a === 'string') {
-    if (/^https?:/i.test(a)) {
-      if (!a.startsWith('https://')) throw new ProviderError('bad_audio');
-      bytes = await bytesOf(await send(fetcher, a, { method: 'GET', headers: {} }, signal));
-    } else { try { bytes = b64decode(a); } catch { throw new ProviderError('bad_audio'); } }
-  } else if (a instanceof Uint8Array) bytes = a;
+    // A URL result is refused (B4): fetching whatever host the binding names is an SSRF surface until the real host is known.
+    if (/^[a-z][a-z0-9+.-]*:/i.test(a)) throw new ProviderError('bad_response');
+    checkB64(a);
+    try { bytes = b64decode(a); } catch { throw new ProviderError('bad_audio'); }
+  } else if (a instanceof Uint8Array) { if (a.length > MAX_AUDIO) throw new ProviderError('too_large'); bytes = a; }
   else throw new ProviderError('empty_audio');
   return toPcm24k(bytes);
 }
@@ -168,14 +206,16 @@ function notAllowed(what) { return new ProviderError('not_allowed', `${what} is 
 
 // providerTTS(env, {provider, model, voice, instructions?, fetch?}) -> async (text, signal) => Uint8Array PCM16 24 kHz mono.
 // `instructions` is used by OpenAI only (the Google adapters ignore it: a style prompt there would be read aloud).
-export function providerTTS(env, { provider, model, voice, instructions, fetch: fetcher = globalThis.fetch } = {}) {
+export function providerTTS(env, opts = {}) {
+  requireSandbox(opts);
+  const { provider, model, voice, instructions, fetch: fetcher = globalThis.fetch } = opts;
   if (!PROVIDER_VOICES.some(v => v.provider === provider && v.voice === voice)) throw notAllowed('this provider voice');
   if (!PROVIDER_TTS_MODELS[provider]?.includes(model)) throw notAllowed('this model');
-  const opts = { model, voice, instructions };
-  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (text, signal) => openaiSpeech(fetcher, key, opts, text, signal); }
-  if (provider === 'google') { const key = keyOf(env, 'GEMINI_API_KEY'); return (text, signal) => googleSpeech(fetcher, key, opts, text, signal); }
+  const o = { model, voice, instructions };
+  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (text, signal) => openaiSpeech(fetcher, key, o, text, signal); }
+  if (provider === 'google') { const key = keyOf(env, 'GEMINI_API_KEY'); return (text, signal) => googleSpeech(fetcher, key, o, text, signal); }
   if (!env?.AI || typeof env.AI.run !== 'function') throw new NotConfigured('AI'); // workers-ai-google: Cloudflare billing, no key
-  return (text, signal) => workersAiSpeech(env, fetcher, opts, text, signal);
+  return (text, signal) => workersAiSpeech(env, o, text, signal);
 }
 
 // ---- speech to text ---------------------------------------------------------------------------------------------------------
@@ -185,7 +225,7 @@ async function openaiTranscribe(fetcher, key, { model }, pcm, signal, language) 
   fd.append('file', new Blob([wav(pcm, RATE)], { type: 'audio/wav' }), 'audio.wav');
   if (language) fd.append('languages', language);
   const r = await send(fetcher, 'https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: fd }, signal);
-  let j; try { j = JSON.parse(await r.text()); } catch { throw new ProviderError('bad_response'); }
+  let j; try { j = JSON.parse(await textOf(r)); } catch (e) { if (e instanceof ProviderError) throw e; throw new ProviderError('bad_response'); }
   if (typeof j?.text !== 'string') throw new ProviderError('bad_response');
   return { text: j.text.trim() };
 }
@@ -195,17 +235,19 @@ async function googleTranscribe(fetcher, key, { model }, pcm, signal, language) 
   const prompt = 'Transcribe this audio verbatim. Reply with the transcript only, no commentary.' + (language ? ` The language code is ${language}.` : '');
   const body = { contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: 'audio/wav', data: b64encode(wav(resample(pcm, RATE, 16000), 16000)) } }] }] };
   const r = await send(fetcher, `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, signal);
-  let j; try { j = JSON.parse(await r.text()); } catch { throw new ProviderError('bad_response'); }
+  let j; try { j = JSON.parse(await textOf(r)); } catch (e) { if (e instanceof ProviderError) throw e; throw new ProviderError('bad_response'); }
   const parts = j?.candidates?.[0]?.content?.parts;
   if (!Array.isArray(parts)) throw new ProviderError('bad_response');
   return { text: parts.map(p => (typeof p?.text === 'string' ? p.text : '')).join('').trim() };
 }
 
 // providerSTT(env, {provider, model, fetch?}) -> async (pcm24k, signal, language?) => {text}. Neither provider reports a language here.
-export function providerSTT(env, { provider, model, fetch: fetcher = globalThis.fetch } = {}) {
+export function providerSTT(env, opts = {}) {
+  requireSandbox(opts);
+  const { provider, model, fetch: fetcher = globalThis.fetch } = opts;
   if (!HEARING_ALLOWLIST.some(h => h.provider === provider && h.model === model)) throw notAllowed('this hearing model');
-  const opts = { model };
-  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (pcm, signal, language) => openaiTranscribe(fetcher, key, opts, pcm, signal, langOf(language)); }
+  const o = { model };
+  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (pcm, signal, language) => openaiTranscribe(fetcher, key, o, pcm, signal, langOf(language)); }
   const key = keyOf(env, 'GEMINI_API_KEY');
-  return (pcm, signal, language) => googleTranscribe(fetcher, key, opts, pcm, signal, langOf(language));
+  return (pcm, signal, language) => googleTranscribe(fetcher, key, o, pcm, signal, langOf(language));
 }

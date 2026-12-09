@@ -1187,8 +1187,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/s2s-engines.js",
-      "bytes": 13743,
-      "sha256": "d4ad4dcbc968c8c01e80ca5965733f9d8286fb153a373b0d9d6f540e0dd3cac4"
+      "bytes": 16883,
+      "sha256": "87db2fcabbcec1fe5a494c8f0c59cd747b0d2fc953f6c7aecdebb75f55c28350"
     },
     {
       "path": "deploy/cloudflare-edge/src/scrub.js",
@@ -1282,8 +1282,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/voice-providers.js",
-      "bytes": 13616,
-      "sha256": "ef8f4748007ae0aeb07df3c2902a347caa1c4489380399d4356730577da6a168"
+      "bytes": 16290,
+      "sha256": "b3fc6678b0c2a8fe81c4fe161b65ab5745b23bad82910aca5aaaac78fdc1bf3f"
     },
     {
       "path": "deploy/cloudflare-edge/src/winloop.js",
@@ -1737,8 +1737,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/s2s-engines.test.js",
-      "bytes": 19260,
-      "sha256": "76abb3206d10c3b387982b0028fc7dcb3e2175c38ce6d7c73d69df2fe57fda73"
+      "bytes": 29095,
+      "sha256": "89b48efc4e4bb631a5ab813d74a1eea9fa98cf31e79b7004c2c447c0fb971a4e"
     },
     {
       "path": "deploy/cloudflare-edge/test/scrub.test.js",
@@ -1847,8 +1847,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-providers.test.js",
-      "bytes": 15395,
-      "sha256": "5b2a8ca7d94e1c5633b758e29e5abb173c285a3fb184aa3ea3dc7c364f8cdb1b"
+      "bytes": 21991,
+      "sha256": "25dc7865e6d9b335666f541ed43169bc6f88f1b0abc4cf6f93db50b1c3574ad9"
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-stops-review.test.js",
@@ -2407,8 +2407,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 366747,
-      "sha256": "87162efbc35c0ac18dda42777644e12c2663827eca688cd380cd3724f61d99ea"
+      "bytes": 368720,
+      "sha256": "f3e915bae5834882dbc654768903f3cf2ea7eed30c063038c3b22d95b96e4f9a"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2462,8 +2462,8 @@
     },
     {
       "path": "handoff/decisions/ATL-74-openai-google-voices.md",
-      "bytes": 10962,
-      "sha256": "8c4f90942180c600cdf69a6f766d5b9544f3590e8c962769bc74b3d52a0ce1e3"
+      "bytes": 13288,
+      "sha256": "f92f2625e933d13fe1a48858380b8eafd8706284c1ccd14531d72bcfb29cccbd"
     },
     {
       "path": "handoff/decisions/M-1-wiki-export-csp.md",
