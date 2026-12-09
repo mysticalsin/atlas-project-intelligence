@@ -90,6 +90,9 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
   }
 });
 const seedAuditMs = performance.now() - t1;
+// Raw seeding appended audit rows behind the write path (ATL-101): drop the checkpoint and let one warm-up write re-anchor it, as test/scale-budget.test.js does.
+raw.exec('DELETE FROM audit_checkpoint');
+await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') });
 const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), vec: VEC, vectorBackfillMs: Math.round(vectorBackfillMs), vectorSlices, seedAuditMs: Math.round(seedAuditMs), results: {} };
 const log = () => console.log(JSON.stringify(out));
 async function m(name, fn) {
