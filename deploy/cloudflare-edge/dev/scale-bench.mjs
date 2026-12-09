@@ -115,6 +115,13 @@ if (OPS.includes('analytics')) await m('analytics', () => { const r = lib.analyt
 // The query masking (scrub.js) reads every story's client name once per change of the refs table. 'cold' pays it, 'warm' is the steady state.
 if (OPS.includes('recommend')) await m('recommendCold', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
 if (OPS.includes('recommend')) await m('recommendWarm', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
+// ATL-114: a story write, then the first recommend / duplicate check after it (the matcher used to be rebuilt from every story here).
+if (OPS.includes('afterWrite')) {
+  await lib.upsert(user('owner2@mantu.com'), { localId: 'bench-2', reference: REF('Bench 2') });
+  await m('recommendAfterWrite', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
+  await lib.upsert(user('owner2@mantu.com'), { localId: 'bench-3', reference: REF('Bench 3') });
+  await m('indexAfterWrite', () => lib.index('story1').then(() => ({})));
+}
 if (OPS.includes('index')) { scrub.libraryNames(lib); await m('indexDedupeWarm', () => lib.index('story1').then(() => ({}))); }
 if (OPS.includes('insights')) await m('insights', () => lib.insights(ADMIN).then(r => ({ n: r.basedOn ?? 0 })));
 if (OPS.includes('scanStale')) await m('scanStale', () => ({ n: lib.scanStale({ email: 'atlas-cron', role: 'system', tenant: T1, tenantEnforced: true }) }));

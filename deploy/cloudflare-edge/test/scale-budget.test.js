@@ -28,7 +28,7 @@ const ROLES = { owner: user('owner0@mantu.com'), manager: user('manager@mantu.co
 // ATL-104: 4-number embeddings (a stand-in for the 1024-number model output) and a fake Vectorize.
 const DIMS = 4;
 const vecOf = n => { const out = []; let h = n * 2654435761 >>> 0; for (let k = 0; k < DIMS; k++) { h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; out.push((h % 2001) / 1000 - 1 || 0.01); } return out; };
-async function build({ stories, audit }, { vectors = false } = {}) {
+async function build({ stories, audit }, { vectors = false, afterWrite = false } = {}) {
   const raw = memorySql();
   const meter = { statements: 0, rows: 0, auditRows: 0 };
   const sql = { exec: (q, ...p) => {
@@ -82,6 +82,9 @@ async function build({ stories, audit }, { vectors = false } = {}) {
   // rebuilds it from all rows. That cost is outside ATL-104 (reported in handoff/decisions/ATL-104-vectorize.md), so the
   // budget measures the steady state.
   libraryNames(lib);
+  // ATL-114: the first call after ANY story write used to rebuild the matcher from every story. afterWrite puts the measured
+  // operation right behind a write, so the budget below covers that cold path as well as the steady state.
+  if (afterWrite) await lib.upsert(user('owner3@mantu.com'), { localId: 'after-write', reference: REF('After write') });
   return { lib, raw, meter };
 }
 async function measure(size, op, options) {
@@ -142,4 +145,12 @@ test('budget (vectors): the duplicate check (index) reads a bounded number of no
 });
 test('budget: insights reads a bounded number of non-audit rows', async () => {
   await budget(lib => { lib.complete = async () => JSON.stringify({ repeated_needs: [], emerging_expertise: [], offering_ideas: [], gaps: [] }); return lib.insights(ROLES.admin); }, ['otherRows'], { otherRows: 400 });
+});
+
+// ATL-114: the same budgets right after a story write. The old matcher rebuild read every story (one row each) on the first call.
+test('budget (vectors, right after a write): recommend reads a bounded number of non-audit rows', async () => {
+  await budget(RECOMMEND, ['otherRows'], { otherRows: 400 }, { vectors: true, afterWrite: true });
+});
+test('budget (vectors, right after a write): the duplicate check (index) reads a bounded number of non-audit rows', async () => {
+  await budget(lib => lib.index('story1'), ['otherRows'], { otherRows: 400 }, { vectors: true, afterWrite: true });
 });

@@ -886,6 +886,11 @@
       "sha256": "eb5664b7088435c0155ebd90eae83dc9e3db3a2b8caebb422008273338ca6c89"
     },
     {
+      "path": "deploy/cloudflare-edge/dev/exec-bench.mjs",
+      "bytes": 1783,
+      "sha256": "a4994479aa215f0b1504c4ad97446a04e21f454fa819f1a715cd88e90d25dca7"
+    },
+    {
       "path": "deploy/cloudflare-edge/dev/fake-hindsight.mjs",
       "bytes": 2450,
       "sha256": "e0cd3841825c051b9e790ca2acf4a55a43ab8f3a21459c1108f9524522644464"
@@ -972,8 +977,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-bench.mjs",
-      "bytes": 14618,
-      "sha256": "e2193d535941700642edd48d6ce0c9335db9537f831584d83074e1dd4d57b939"
+      "bytes": 15218,
+      "sha256": "551ea066213a3f92f6b0a66349219325302c5e2db5df3239acddb20a41183a85"
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-target-bench.mjs",
@@ -1106,6 +1111,11 @@
       "sha256": "494bc99e969250eecccc7c7355009a43b93a99a0af2fcbfff7304583dba23e35"
     },
     {
+      "path": "deploy/cloudflare-edge/src/client-names.js",
+      "bytes": 5983,
+      "sha256": "569cf91b0d6e83b8bdcfe32e3cbb7fb1a8660a77576435882614d664770481cc"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/confirm-page.js",
       "bytes": 11474,
       "sha256": "72af3fdac540942670fbc0585171deb5380b02d2ce8ee32bbc0f3187d276b033"
@@ -1212,8 +1222,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 156171,
-      "sha256": "fafa4d6d841e8a989a0ed4e72dc5e9f7a158a77e70f77e609aa81b726bc5064f"
+      "bytes": 159211,
+      "sha256": "a12ba10191ec9ce730cfa779790257b4558dab89b3ae2754a90816f9fca5bf6e"
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
@@ -1332,8 +1342,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/scrub.js",
-      "bytes": 12589,
-      "sha256": "b54e0cb6eabe7c9b6df8f69229eba110cecda069e9732c23a2970aa0606d5b62"
+      "bytes": 13608,
+      "sha256": "e6d61dc48f470ba002d846d6ca73701069c6c06bafb52846de4c73951e023d71"
     },
     {
       "path": "deploy/cloudflare-edge/src/security-headers.js",
@@ -1594,6 +1604,11 @@
       "path": "deploy/cloudflare-edge/test/classify.test.js",
       "bytes": 3932,
       "sha256": "47e5f399713354a6cc7f57acf9bafed4a2cdade957e6f2b8b7185a7245af7ed5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/client-names.test.js",
+      "bytes": 8676,
+      "sha256": "658b2ffdc01c3d55c606c663de700aa039fc7b5ab6eeece13dc94ff04d035cd4"
     },
     {
       "path": "deploy/cloudflare-edge/test/confirm-page.test.js",
@@ -2042,8 +2057,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/scale-budget.test.js",
-      "bytes": 11913,
-      "sha256": "2a3953bfc07282bf553d208868d7a949e72dfb61c69bf85c55176c7634b12e78"
+      "bytes": 12885,
+      "sha256": "d133d60ffb737a356d5a226136d1874c9504eb8a2d68e0449bf52940234b34d4"
     },
     {
       "path": "deploy/cloudflare-edge/test/scale-telemetry.test.js",
@@ -2139,6 +2154,11 @@
       "path": "deploy/cloudflare-edge/test/sql-bound.test.js",
       "bytes": 14231,
       "sha256": "2fc6ddb52340bb6da7fb3bd9d94547ca082069bb372b00f783907b13ea271c5b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/sql-guard-cache.test.js",
+      "bytes": 5048,
+      "sha256": "ed5606bf27e97af26f0720386a87fad4152b5430920cec237f576567ee80b9d0"
     },
     {
       "path": "deploy/cloudflare-edge/test/sqlite.js",
@@ -2802,8 +2822,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 424351,
-      "sha256": "0497af53229dd0c2238e46ca4a0939ac03830e18c4c730f8af29b522b3035a80"
+      "bytes": 425974,
+      "sha256": "cc32574811c61d4dad20530c701fc5c5d5202a2e18cc3a6f0e8afbce1e044a10"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2874,6 +2894,11 @@
       "path": "handoff/decisions/ATL-113-scale-telemetry.md",
       "bytes": 13857,
       "sha256": "7e3eb729dfb21cfc569f9a1e56bb7ed42a30d2d64c25969704cd496b940808c3"
+    },
+    {
+      "path": "handoff/decisions/ATL-114-hot-paths.md",
+      "bytes": 6177,
+      "sha256": "c92946431040e51898bd1176b32adbd72838edddce7e1f90bd46e856bc1113a3"
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
