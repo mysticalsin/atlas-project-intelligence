@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { Library } from './hold.js';
 import { memorySql } from './sqlite.js';
 import * as chain from '../src/audit-chain.js';
+import { FakeVectorize } from './fake-vectorize.js';
+import { libraryNames } from '../src/scrub.js';
 
 const KEY = 'budget-key';
 const T1 = '11111111-1111-4111-8111-111111111111', T2 = '22222222-2222-4222-8222-222222222222';
@@ -23,7 +25,10 @@ const REF = (title = 'Claims triage') => ({ title, stage: 'Production', sector: 
 const user = (email, role = 'user') => ({ email, role, tenant: T1, tenantEnforced: true });
 const ROLES = { owner: user('owner0@mantu.com'), manager: user('manager@mantu.com'), admin: user('admin@mantu.com', 'admin') };
 
-async function build({ stories, audit }) {
+// ATL-104: 4-number embeddings (a stand-in for the 1024-number model output) and a fake Vectorize.
+const DIMS = 4;
+const vecOf = n => { const out = []; let h = n * 2654435761 >>> 0; for (let k = 0; k < DIMS; k++) { h = Math.imul(h ^ (h >>> 13), 1274126177) >>> 0; out.push((h % 2001) / 1000 - 1 || 0.01); } return out; };
+async function build({ stories, audit }, { vectors = false } = {}) {
   const raw = memorySql();
   const meter = { statements: 0, rows: 0, auditRows: 0 };
   const sql = { exec: (q, ...p) => {
@@ -33,7 +38,8 @@ async function build({ stories, audit }) {
     return { toArray };
   }, transactionSync: f => raw.transactionSync(f), statementTail: raw.statementTail };
   let clock = 0;
-  const lib = new Library(sql, { now: () => new Date(Date.UTC(2026, 8, 27, 0, 0, clock++)).toISOString(), auditKey: KEY, complete: async () => REVIEW });
+  const fake = vectors ? new FakeVectorize({ dimensions: DIMS }) : null;
+  const lib = new Library(sql, { now: () => new Date(Date.UTC(2026, 8, 27, 0, 0, clock++)).toISOString(), auditKey: KEY, complete: async () => REVIEW, embed: vectors ? async () => vecOf(7) : null, vectors: fake, vectorDimensions: DIMS });
   const template = await lib.upsert(user('owner0@mantu.com'), { localId: 'seed', reference: REF() });
   const base = raw.exec('SELECT * FROM refs WHERE id = ?', template.id).toArray()[0];
   const baseState = JSON.parse(base.state), baseData = JSON.parse(base.data);
@@ -43,13 +49,14 @@ async function build({ stories, audit }) {
       const status = i % 4 === 3 ? 'in_review' : 'published';
       const data = { ...baseData, title: 'Story ' + i, details: { ...baseData.details, projectId: 'PRJ-' + i, country: ['France', 'Brazil', 'Canada', 'Vietnam', 'Colombia'][i % 5] } };
       raw.exec(`INSERT INTO refs (id, owner, local_id, title, status, revision, content_hash, practice, industry, country, manager_email, members, quality_score, created_at, updated_at, updated_by, next_review, merged_into, data, state, embedding, tenant)
-        VALUES (?, ?, ?, ?, ?, 1, ?, '', 'Insurance', ?, '', ',', ?, ?, ?, 'x', '2027-01-01T00:00:00Z', NULL, ?, ?, NULL, ?)`,
+        VALUES (?, ?, ?, ?, ?, 1, ?, '', 'Insurance', ?, '', ',', ?, ?, ?, 'x', '2027-01-01T00:00:00Z', NULL, ?, ?, ?, ?)`,
       'story' + i, `owner${i % 100}@mantu.com`, 'l' + i, 'Story ' + i, status, 'h' + i, data.details.country, 50 + (i % 50), '2026-01-01T00:00:00Z',
-      new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + i * 1000).toISOString(), JSON.stringify(data), JSON.stringify({ ...baseState, tenant }), tenant);
+      new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + i * 1000).toISOString(), JSON.stringify(data), JSON.stringify({ ...baseState, tenant }), vectors ? JSON.stringify(vecOf(i)) : null, tenant);
     }
     for (let i = 1; i <= 20; i++) raw.exec("INSERT INTO manager_trust (owner, email, source, tenant, at) VALUES (?, 'manager@mantu.com', 'directory', ?, 'x')", `owner${i}@mantu.com`, T1);
   });
   if (typeof lib.reindexAll === 'function') lib.reindexAll(); // raw seeding bypasses the write path
+  if (vectors && typeof lib.vectorSlice === 'function') for (let i = 0; i < 100 && !(lib.vectorStatus().tenants.length && lib.vectorStatus().tenants.every(t => t.ready)); i++) await lib.vectorSlice({ limit: 500 });
   const head = raw.exec('SELECT seq, hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
   let prev = head.hash, seq = Number(head.seq);
   const withTenant = raw.exec("SELECT name FROM pragma_table_info('audit')").toArray().some(r => r.name === 'tenant');
@@ -70,10 +77,15 @@ async function build({ stories, audit }) {
   // re-anchors it (ATL-101). The measured operation then sees a database at rest, as a deployed one is.
   raw.exec('DELETE FROM audit_checkpoint');
   await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') });
+  // The query masking (scrub.js libraryNames, used by pseudonymise) reads every story's client name once and caches it per
+  // Library until the refs table changes. A deployed database at rest has it warm; the first call after ANY story write
+  // rebuilds it from all rows. That cost is outside ATL-104 (reported in handoff/decisions/ATL-104-vectorize.md), so the
+  // budget measures the steady state.
+  libraryNames(lib);
   return { lib, raw, meter };
 }
-async function measure(size, op) {
-  const { lib, meter } = await build(size);
+async function measure(size, op, options) {
+  const { lib, meter } = await build(size, options);
   meter.statements = 0; meter.rows = 0; meter.auditRows = 0;
   await op(lib);
   return { statements: meter.statements, rows: meter.rows, auditRows: meter.auditRows, otherRows: meter.rows - meter.auditRows };
@@ -82,8 +94,8 @@ async function measure(size, op) {
 // The slack covers a page that is not yet full at SMALL (a branch that has fewer than a page of rows); ten times the
 // data may add at most three pages of rows or five statements. The old code added 1,620 rows and 2,000 statements.
 const SLACK = { statements: 5, rows: 150, otherRows: 150, auditRows: 0 };
-async function budget(op, fields, ceiling) {
-  const small = await measure(SMALL, op), large = await measure(LARGE, op);
+async function budget(op, fields, ceiling, options) {
+  const small = await measure(SMALL, op, options), large = await measure(LARGE, op, options);
   for (const f of fields) {
     assert.ok(large[f] <= small[f] + SLACK[f], `${f} grew from ${small[f]} (${SMALL.stories} stories, ${SMALL.audit} audit) to ${large[f]} (${LARGE.stories}, ${LARGE.audit})`);
     assert.ok(large[f] <= ceiling[f], `${f} ${large[f]} is over the ceiling ${ceiling[f]}`);
@@ -114,4 +126,20 @@ test('budget: upsert reads O(1) audit rows', async () => {
 });
 test('budget: get /:id reads O(1) audit rows', async () => {
   await budget(lib => lib.get(ROLES.admin, 'story0'), ['auditRows', 'statements'], { auditRows: 20, statements: 80 });
+});
+
+// ATL-104: recommend and the duplicate check read candidates from Vectorize, then only those rows from SQLite. Rows read must not grow
+// with the library. Today both scan every story of the tenant and parse every embedding, so these fail without the binding.
+const RECOMMEND = lib => lib.recommend(ROLES.admin, { query: 'An insurer with slow claims triage across several teams', limit: 5 });
+test('budget (vectors): recommend reads a bounded number of non-audit rows', async () => {
+  await budget(RECOMMEND, ['otherRows'], { otherRows: 400 }, { vectors: true });
+});
+test('budget (vectors): recommend by an ordinary reader reads a bounded number of non-audit rows', async () => {
+  await budget(lib => lib.recommend(ROLES.owner, { query: 'An insurer with slow claims triage across several teams', limit: 5 }), ['otherRows'], { otherRows: 400 }, { vectors: true });
+});
+test('budget (vectors): the duplicate check (index) reads a bounded number of non-audit rows', async () => {
+  await budget(lib => lib.index('story1'), ['otherRows'], { otherRows: 400 }, { vectors: true });
+});
+test('budget: insights reads a bounded number of non-audit rows', async () => {
+  await budget(lib => { lib.complete = async () => JSON.stringify({ repeated_needs: [], emerging_expertise: [], offering_ideas: [], gaps: [] }); return lib.insights(ROLES.admin); }, ['otherRows'], { otherRows: 400 });
 });

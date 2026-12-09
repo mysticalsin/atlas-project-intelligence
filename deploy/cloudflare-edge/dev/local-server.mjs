@@ -21,6 +21,7 @@ import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { handle } from '../src/app.js';
 import { Library } from '../src/library.js';
+import { FakeVectorize } from '../test/fake-vectorize.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from '../test/sqlite.js';
 import { Session } from '../src/session.js';
@@ -91,7 +92,7 @@ const stats = { http: { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }, ws: { op
 
 const pending = new Set();
 const waitUntil = p => { const q = Promise.resolve(p); pending.add(q); q.finally(() => pending.delete(q)).catch(() => {}); };
-const lib = new Library(memorySql(DB), { auditKey: DEV_AUDIT_SALT, services: { teams: null } }); // no complete/embed/rater: no model is ever called
+const lib = new Library(memorySql(DB), { auditKey: DEV_AUDIT_SALT, services: { teams: null }, vectors: new FakeVectorize({ dimensions: 1024 }) }); // no complete/embed/rater: no model is ever called
 const env = { ORIGIN, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CSRF_SECRET: 'local-only', LOG_SALT: DEV_AUDIT_SALT, TALKER_MODEL: 'local-fake', TTS_VOICE: 'local-fake',
   TRIGGER_SECRET: 'local-trigger-secret', ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: '1',
   ATLAS_ADMIN_ROLES: 'ATLAS.Admin', ATLAS_PRESALES_ROLES: 'ATLAS.Presales,ATLAS.Publish', ATLAS_REVIEWER_ROLES: 'ATLAS.Reviewer,ATLAS.Review',

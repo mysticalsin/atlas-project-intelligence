@@ -59,7 +59,13 @@ async function failed(e, request, url, env, log) {
   await secEvent(env, 'internal_error', { route: url.pathname, method: request.method, status: 500, reason: errorReason(e), fp: errorFingerprint(e), ray: request.headers.get('cf-ray') || '' }, log);
   return json({ error: 'The library could not complete that request.' }, 500);
 }
-export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null } = {}) {
+export async function libraryRoutes(request, lib, options = {}) {
+  const response = await routeLibrary(request, lib, options);
+  // ATL-104: a write that succeeded may have queued a vector; push it after the response (one drain at a time, handed to waitUntil).
+  if (request.method !== 'GET' && response.status < 400) lib.wakeVectors?.();
+  return response;
+}
+async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
@@ -117,6 +123,8 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         return json({ verified: r.ok === true && r.done !== false, done: r.done !== false, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16),
           ...(r.ok ? {} : { brokenSeq: r.brokenSeq ?? null }) });
       }
+      // ATL-104: one bounded unit of Vectorize work (queue a backfill slice, push a batch, flip finished tenants to ready). Counts only.
+      if (method === 'POST' && id === 'vector-slice') return json(await lib.vectorRun({}));
       if (method === 'POST' && id === 'scan-stale') {
         // The response is the same object main returns: scanStale, then the two dailies. Retention runs after that
         // count is taken, so an old draft is still counted as invited, and its keys are not added to the body.
@@ -143,6 +151,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (f) return json(f.body, f.status || 200);
     if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
+    if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }

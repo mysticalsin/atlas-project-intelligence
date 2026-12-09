@@ -2,12 +2,16 @@
 // Run from deploy/cloudflare-edge. SQLITE_PATH=/some/file.db keeps the database on disk (test/sqlite.js), which 50k+ stories need.
 // Env: S (stories), A (audit rows), P (profiles), DIM (embedding dims, 0 = none), REVS (revisions per story),
 // SINGLE=1 (all stories in one tenant = Mantu case), OPS (comma list), DUE (stale stories for scanStale)
+// VEC=1 (ATL-104): give the Library the in-memory fake Vectorize (needs DIM > 0), backfill it, then recommend/index use it. The fake is a
+// JavaScript brute-force scan with no network: its time is reported as fakeMs and is NOT Vectorize latency. Read sql, rows and the other ms.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC = path.join(HERE, '..', 'src');
 const imp = async name => import(pathToFileURL(path.join(SRC, name)).href);
 const { memorySql } = await import(pathToFileURL(path.join(HERE, '..', 'test', 'sqlite.js')).href);
+const { FakeVectorize } = await import(pathToFileURL(path.join(HERE, '..', 'test', 'fake-vectorize.js')).href);
+const scrub = await imp('scrub.js');
 const { Library } = await imp('library.js');
 const chain = await imp('audit-chain.js');
 const profile = await imp('profile.js');
@@ -19,14 +23,15 @@ const KEY = 'bench-key';
 const T1 = '11111111-1111-4111-8111-111111111111', T2 = '22222222-2222-4222-8222-222222222222', T3 = '33333333-3333-4333-8333-333333333333';
 const TENANTS = SINGLE ? [T1] : [T1, T1, T2, T3];
 const raw = memorySql();
-let statements = 0;
-const sql = { exec: (...a) => { statements++; return raw.exec(...a); }, transactionSync: fn => raw.transactionSync(fn), statementTail: raw.statementTail };
+let statements = 0, rowsRead = 0;
+const sql = { exec: (...a) => { statements++; const c = raw.exec(...a); return { toArray: () => { const r = c.toArray(); rowsRead += r.length; return r; } }; }, transactionSync: fn => raw.transactionSync(fn), statementTail: raw.statementTail };
 let clock = 0;
 const now = () => new Date(Date.UTC(2026, 8, 27, 0, 0, clock++)).toISOString();
 const REVIEW = JSON.stringify({ score: 90, client_value_clear: true, issues: [], recommendations: [], summary: 'Strong.' });
 let rnd = 7; const rand = () => (rnd = (rnd * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
 const vec = () => { const v = new Array(DIM); for (let i = 0; i < DIM; i++) v[i] = Math.fround(rand() * 0.2 - 0.1); return v; };
-const lib = new Library(sql, { now, auditKey: KEY, complete: async () => REVIEW, embed: DIM ? async () => vec() : null });
+const VEC = process.env.VEC === '1' && DIM > 0, fake = VEC ? new FakeVectorize({ dimensions: DIM }) : null;
+const lib = new Library(sql, { now, auditKey: KEY, complete: async () => REVIEW, embed: DIM ? async () => vec() : null, vectors: fake, vectorDimensions: DIM || 1024 });
 const REF = (title = 'Claims triage') => ({ title, stage: 'Production', sector: 'Insurance', consultant: { name: 'Alex', role: 'Data engineer' },
   client: { name: 'Zebracorp', location: 'Lyon', contact: 'Head of Claims' },
   details: { projectId: 'PRJ-1', country: 'France', start: '2024-03', end: '2024-11', teamSize: 6, teamRoles: ['Data engineer'], technologies: ['Python'], deliverables: ['Routing model'], serviceLines: ['Data & AI'], consultants: [], links: [] },
@@ -65,6 +70,8 @@ raw.transactionSync(() => { for (let i = 0; i < 20; i++) raw.exec("INSERT INTO m
 const tIndex = performance.now();
 if (typeof lib.reindexAll === 'function') lib.reindexAll(); // ATL-103: rows above were written with raw SQL; build the search terms and tag counts
 const indexMs = performance.now() - tIndex;
+let vectorBackfillMs = 0, vectorSlices = 0;
+if (VEC) { const tv = performance.now(); while (!lib.vectorStatus().tenants.every(t => t.ready) && vectorSlices < 2000) { await lib.vectorSlice({ limit: 500 }); vectorSlices++; } vectorBackfillMs = performance.now() - tv; }
 const seedRefsMs = performance.now() - t0;
 const head = raw.exec('SELECT seq, hash FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
 let prev = head.hash, seq = Number(head.seq);
@@ -83,12 +90,12 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
   }
 });
 const seedAuditMs = performance.now() - t1;
-const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), seedAuditMs: Math.round(seedAuditMs), results: {} };
+const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), vec: VEC, vectorBackfillMs: Math.round(vectorBackfillMs), vectorSlices, seedAuditMs: Math.round(seedAuditMs), results: {} };
 const log = () => console.log(JSON.stringify(out));
 async function m(name, fn) {
-  const before = statements, ts = performance.now();
+  const before = statements, rowsBefore = rowsRead, fakeBefore = fake?.queryMs || 0, ts = performance.now();
   let r; try { r = await fn(); } catch (e) { r = 'ERR ' + e.message; }
-  out.results[name] = { ms: Math.round((performance.now() - ts) * 10) / 10, sql: statements - before, ...(typeof r === 'object' && r && 'n' in r ? { n: r.n } : {}), ...(typeof r === 'string' ? { r } : {}) };
+  out.results[name] = { ms: Math.round((performance.now() - ts) * 10) / 10, ...(VEC ? { fakeMs: Math.round(((fake.queryMs || 0) - fakeBefore) * 10) / 10 } : {}), sql: statements - before, rows: rowsRead - rowsBefore, ...(typeof r === 'object' && r && 'n' in r ? { n: r.n } : {}), ...(typeof r === 'string' ? { r } : {}) };
   console.error(name, JSON.stringify(out.results[name]));
 }
 if (OPS.includes('verify')) await m('verifyChain', () => { const r = chain.verifyChain(raw, KEY, ''); return { n: r.checked }; });
@@ -97,8 +104,11 @@ if (OPS.includes('get')) await m('get', () => { const r = lib.get(MANAGER, 'stor
 if (OPS.includes('list')) await m('listManager', () => { const r = lib.list(MANAGER); return { n: r.total ?? r.items.length }; });
 if (OPS.includes('listAdmin')) await m('listAdmin', () => { const r = lib.list(ADMIN); return { n: r.total ?? r.items.length }; });
 if (OPS.includes('analytics')) await m('analytics', () => { const r = lib.analytics(ADMIN); return { n: r.totals.visible }; });
-if (OPS.includes('recommend')) await m('recommend', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
-if (OPS.includes('index')) await m('indexDedupe', () => lib.index('story1').then(() => ({})));
+// The query masking (scrub.js) reads every story's client name once per change of the refs table. 'cold' pays it, 'warm' is the steady state.
+if (OPS.includes('recommend')) await m('recommendCold', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
+if (OPS.includes('recommend')) await m('recommendWarm', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
+if (OPS.includes('index')) { scrub.libraryNames(lib); await m('indexDedupeWarm', () => lib.index('story1').then(() => ({}))); }
+if (OPS.includes('insights')) await m('insights', () => lib.insights(ADMIN).then(r => ({ n: r.basedOn ?? 0 })));
 if (OPS.includes('scanStale')) await m('scanStale', () => ({ n: lib.scanStale({ email: 'atlas-cron', role: 'system', tenant: T1, tenantEnforced: true }) }));
 if (OPS.includes('retention')) await m('retention', () => { retention.sweep(lib, { tenant: T1 }); return {}; });
 if (OPS.includes('size')) {

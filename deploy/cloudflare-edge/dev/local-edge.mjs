@@ -11,6 +11,7 @@ import http from 'node:http';
 import { readCanonicalPage } from './page-guard.mjs';
 import { handle } from '../src/app.js';
 import { Library } from '../src/library.js';
+import { FakeVectorize } from '../test/fake-vectorize.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from '../test/sqlite.js';
 import { fakeModel } from './fake-model.mjs';
@@ -94,7 +95,7 @@ const env = { ORIGIN, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CSRF_SECRET: 'l
   LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => libraryRoutes(r, lib, { waitUntil, env }) }) }, ...passthrough,
   ...(FAKE_TYPESAFE ? { TYPESAFE_API_KEY: 'local-fake-key' } : {}) }; // bootstrap then reports jev: true
 // The Library as worker.js builds it: with a story rater, which is only available when the environment has a key.
-const lib = new Library(memorySql(), { complete: model.complete, embed: model.embed, model: 'local stand-in', services: { teams: null }, rater: storyRater(env, (u, i) => globalThis.fetch(u, i)), auditKey: DEV_AUDIT_SALT });
+const lib = new Library(memorySql(), { complete: model.complete, embed: model.embed, vectors: new FakeVectorize({ dimensions: 64 }), vectorDimensions: 64, model: 'local stand-in', services: { teams: null }, rater: storyRater(env, (u, i) => globalThis.fetch(u, i)), auditKey: DEV_AUDIT_SALT });
 const consultant = { email: 'consultant@example.test', role: 'user', tenant: '' };
 const synthetic = { title: 'Northwind queue pilot', stage: 'Pilot', sector: 'Insurance', consultant: { name: 'Ada Example', role: 'Consultant' },
   client: { name: 'Northwind Mutual', location: 'Example City', contact: 'Operations' },

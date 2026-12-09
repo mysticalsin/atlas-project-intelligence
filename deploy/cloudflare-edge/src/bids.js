@@ -327,8 +327,11 @@ async function match({ lib, user, body, env }, row) {
   const query = [...reqs.map(r => r.text), ...CUSTOMER.map(k => customer[k])].filter(Boolean).join('\n').slice(0, 8000);
   if (!query.trim()) throw fail(400, 'Add at least one requirement before matching.');
   if (!rateLimit(lib, 'bid-match:' + user.email, 60, 36e5)) throw fail(429, 'Too many match runs this hour. Try again later.');
-  const pool = lib.visibleRows(user).filter(([r]) => r.status === 'published'); // drafts are never proof
-  const run = pool.length ? await rankRun(lib, env, { pool, query, reqs, customer, limit, user, jev: b.useJev === true && b.jevConsent === true })
+  // ATL-104: Vectorize candidates (published only, 100 nearest plus the last two minutes), each re-read and passed through access(); else the scan.
+  const qv = lib.vectors && lib.embed ? await lib.embed(query).catch(() => null) : null;
+  const near = qv ? await lib.vectorPool(user, qv, { publishedOnly: true }) : null;
+  const pool = (near ? near.rows : lib.visibleRows(user)).filter(([r]) => r.status === 'published'); // drafts are never proof
+  const run = pool.length ? await rankRun(lib, env, { pool, query, reqs, customer, limit, user, jev: b.useJev === true && b.jevConsent === true, qv })
     : { verdict: 'empty_library', method: 'none', results: [], coverage: cover(reqs, [], [], 'unmet'), note: NOTE.empty_library };
   const stored = { runAt: lib.now(), ...run, label: MATCH_LABEL };
   // The run comes from `row` as read before the model calls, and the Durable Object serves other requests while they
@@ -347,8 +350,8 @@ const industryBoost = (sectorText, row) => { const s = String(row.data?.sector |
 
 // Retrieval (reuse.rankPool: per-method floor, semantic first, boosts reorder only), then JEV when asked and
 // consented, else (or when JEV fails) BID_RANK_POLICY. Stored text is placeholder form with recordText applied.
-async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user }) {
-  const qv = lib.embed ? await lib.embed(query).catch(() => null) : null;
+async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user, qv: given = null }) {
+  const qv = given ?? (lib.embed ? await lib.embed(query).catch(() => null) : null);
   const wins = winSignals(lib, user), sectorText = reqs.filter(r => r.kind === 'sector').map(r => r.text).join(' ').toLowerCase();
   const kept = rankPool(pool, query, qv, { floor: SIM_FLOOR, boost: r => industryBoost(sectorText, r) + (wins.get(r.id)?.boost || 0) }).slice(0, 12);
   const retrieval = retrievalOf(kept) || (qv ? 'semantic' : 'lexical');
