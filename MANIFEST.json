@@ -2571,6 +2571,11 @@
       "sha256": "037110bdf44d6ae46848937e074d5ec6c256caa40361ce7caf2c7d2d6096eb4d"
     },
     {
+      "path": "handoff/SCALE_PLAN_100K.md",
+      "bytes": 39724,
+      "sha256": "5127f5f5b891521fbef3e744887cb176831620f52e7beab91ab509cb5386275c"
+    },
+    {
       "path": "handoff/SECURITY_RUNBOOK.md",
       "bytes": 30329,
       "sha256": "f20687975a3b0fc96cc9d6f2db07bc33915b3b69d66e2bf9057831ff96c51a2c"
