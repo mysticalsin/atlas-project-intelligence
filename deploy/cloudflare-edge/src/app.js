@@ -368,9 +368,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
         try { confirmed = JSON.parse(eraseBody).confirmed === true; } catch { confirmed = false; }
         if (!confirmed) return json(env, { error: 'Erasure needs the confirmation the Worker checks.' }, 400);
       }
-      const limited = await spend(action === 'erase' ? 'me-erase' : 'me-export', action === 'erase' ? 3 : 5);
+      const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
+      const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      const fwd = new Request('https://atlas.internal/api/privacy/' + action, { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      const fwd = new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
       const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
       let payload = {};
       try { payload = await res.json(); } catch { payload = {}; }

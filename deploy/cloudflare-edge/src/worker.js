@@ -7,6 +7,7 @@ import { Session } from './session.js';
 import { SessionSlot } from './session-slot.js';
 import { storyRater } from './rating.js';
 import { libraryRoutes } from './library-routes.js';
+import { alarm as maintenanceAlarm } from './maintenance.js';
 import { hindsight, recallQuery, memoryNote, jevRelevant } from './memory.js';
 import { memoryRoutes } from './memory-routes.js';
 import { resolveForInterview } from './gaps.js';
@@ -119,4 +120,6 @@ export class LibraryStore extends DurableObject {
       } catch { /* telemetry never breaks a request */ }
     }
   }
+  // ATL-105: the periodic jobs run here in small resumable slices (maintenance.js). The daily cron only makes sure the alarm is set.
+  async alarm() { await maintenanceAlarm({ lib: this.lib, storage: this.ctx.storage, env: this.env }); }
 }

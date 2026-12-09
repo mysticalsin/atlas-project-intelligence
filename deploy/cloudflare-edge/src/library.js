@@ -14,15 +14,15 @@ import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQual
 import { profileFold, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
+import { acknowledgeDamage, appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import * as vx from './vectors.js';
-import { appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
 import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
 import { bareSemicolon, explainThenMore, hasCreateAsSelect, hiddenWrite, isMutatingStatement, leadingWords, namedVariable, pragmaClass, pragmaSetter, pragmaSetterName, provenRead, remainderIsNoise, splitStatements, sqlShape, unclosedLexeme, unparsedTail, writableAssignment } from './sql-text.js';
 import { sqliteRemainder } from './sql-tail.js';
 import { clockIso, find, includes, isoFrom, parseDate, some, trim } from './primordials.js';
-import { pageSize, encodeCursor, decodeCursor, mergeStreams, storyTags, storyTerms, words, prefixRange, isAscii, FACET_TTL_MS } from './library-index.js';
+import { pageSize, encodeCursor, decodeCursor, mergeStreams, storyTags, storyTerms, storyPeople, words, prefixRange, isAscii, FACET_TTL_MS } from './library-index.js';
 import { RETENTION } from './policy.generated.js';
 function receiptInsert(sql) {
   const words = leadingWords(sql);
@@ -57,11 +57,20 @@ const HOUSEKEEPING = freezeMap({
     "DELETE FROM outreach WHERE created_at < ? AND lower(COALESCE(tenant, '')) = ?",
     "DELETE FROM invitations WHERE status IN ('done', 'dismissed') AND created_at < ? AND lower(COALESCE(tenant, '')) = ?",
     "DELETE FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND ((end_date != '' AND end_date < ?) OR (end_date = '' AND updated_at < ?))",
+    // ATL-106: the same deletes, at most ? rows a slice (the last parameter), and the audit sweep's watermark.
+    "DELETE FROM confirmation_requests WHERE rowid IN (SELECT rowid FROM confirmation_requests WHERE expires_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM gap_requests WHERE rowid IN (SELECT rowid FROM gap_requests WHERE status != 'open' AND created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM outreach WHERE rowid IN (SELECT rowid FROM outreach WHERE created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM invitations WHERE rowid IN (SELECT rowid FROM invitations WHERE status IN ('done', 'dismissed') AND created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM staffing WHERE rowid IN (SELECT rowid FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND ((end_date != '' AND end_date < ?) OR (end_date = '' AND updated_at < ?)) LIMIT ?)",
+    'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
   ],
   'consent-retention': [
     "INSERT OR REPLACE INTO privacy_gate (name, open) VALUES ('receipts', 1)",
     "INSERT OR REPLACE INTO privacy_gate (name, open) VALUES ('receipts', 0)",
     'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)',
+    // ATL-106: one slice of that sweep: the next ? subjects after the cursor (a text compare), those whose newest receipt is older than the cutoff.
+    'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts WHERE subject IN (SELECT DISTINCT subject FROM consent_receipts WHERE subject > ? ORDER BY subject LIMIT ?) GROUP BY subject HAVING MAX(at) < ?)',
   ],
   'dna-cache': [
     `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
@@ -94,6 +103,15 @@ const HOUSEKEEPING = freezeMap({
   ],
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
+  // ATL-105: the job table. Rows hold names, cursors (row positions), times and error codes: never story or person content.
+  maintenance: [
+    "INSERT OR IGNORE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, '', ?, NULL, '', 0, ?)",
+    'UPDATE maintenance_jobs SET scope = ? WHERE name = ? AND scope != ?',
+    'UPDATE maintenance_jobs SET next_at = ? WHERE name = ?',
+    'UPDATE maintenance_jobs SET cursor = ?, next_at = ?, last_ok = ?, last_error = ?, runs = runs + 1 WHERE name = ?',
+    'DELETE FROM maintenance_jobs WHERE name = ?',
+    "INSERT OR REPLACE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, ?, ?, NULL, '', 0, ?)",
+  ],
   // ATL-103: the search terms and tag counts of one story, rewritten on every write and by the backfill.
   'ref-index': [
     'DELETE FROM ref_terms WHERE (term, id) IN (SELECT value, ? FROM json_each(?))',
@@ -103,10 +121,13 @@ const HOUSEKEEPING = freezeMap({
     'INSERT OR REPLACE INTO ref_index (id, terms) VALUES (?, ?)',
     'DELETE FROM ref_index WHERE id = ?',
     'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
+    'DELETE FROM ref_people WHERE id = ?',
+    'INSERT OR REPLACE INTO ref_people (email, id) SELECT value, ? FROM json_each(?)',
   ],
 });
 const IDX = Object.freeze({ delTerms: HOUSEKEEPING['ref-index'][0], delTags: HOUSEKEEPING['ref-index'][1], addTerms: HOUSEKEEPING['ref-index'][2], addTags: HOUSEKEEPING['ref-index'][3],
-  put: HOUSEKEEPING['ref-index'][4], del: HOUSEKEEPING['ref-index'][5], mark: HOUSEKEEPING['ref-index'][6] });
+  put: HOUSEKEEPING['ref-index'][4], del: HOUSEKEEPING['ref-index'][5], mark: HOUSEKEEPING['ref-index'][6],
+  delPeople: HOUSEKEEPING['ref-index'][7], addPeople: HOUSEKEEPING['ref-index'][8] });
 const HOUSE_KEYS = Object.freeze(Object.keys(HOUSEKEEPING));
 // The only triggers the library will install or run as a multi-statement text. Each is a named entry in MIGRATIONS.
 const NAMED_TRIGGERS = Object.freeze(['consent-no-update', 'consent-no-delete', 'consent-no-replace',
@@ -300,6 +321,7 @@ function housekeepingAllowed(reason, sql) {
 // The consent-retention delete's only parameter is the cutoff. It is this clock minus the policy period.
 // A date supplied by the caller is not bound. Other housekeeping statements still carry their own row values.
 const CONSENT_DELETE = 'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)';
+const CONSENT_SLICE = 'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts WHERE subject IN (SELECT DISTINCT subject FROM consent_receipts WHERE subject > ? ORDER BY subject LIMIT ?) GROUP BY subject HAVING MAX(at) < ?)';
 function consentCutoff(now) {
   const category = find(RETENTION.categories, (item) => item.id === 'consent_receipts');
   if (category === null) throw Object.assign(fail(500, 'The consent cutoff is not a finite time.'), { code: 'SQL_DOOR' });
@@ -324,6 +346,9 @@ const KNOWN_TABLES = Object.freeze([
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
   // ATL-104: Vectorize outbox, id map, backfill cursor (derived from refs; never a source of truth)
   ...vx.TABLES,
+  'maintenance_jobs',
+  // ATL-106: which stories name an address (erasure and export read it instead of every story)
+  'ref_people',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -352,6 +377,17 @@ const KNOWN_INDEXES = Object.freeze([
   ...vx.INDEXES,
   'profiles_email_lc',
   'profiles_subject_lc',
+  // ATL-105: the stale scan pages the live stories by next_review
+  'refs_next_review',
+  // ATL-106: erasure, export and retention reach one person's rows by these
+  'ref_people_id',
+  'revisions_author',
+  'invitations_email_lc',
+  'invitations_source_lc',
+  'invitations_created',
+  'refs_t_upd_asc',
+  'telemetry_persona',
+  'voice_runs_persona',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -540,6 +576,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, actor TEXT, action TEXT, at TEXT, detail TEXT)',
   `CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY, email TEXT, project_id TEXT, title TEXT, reason TEXT, slot TEXT, reference_id TEXT,
     status TEXT, created_at TEXT, source TEXT, tenant TEXT)`,
+  // ATL-105: periodic jobs run in small resumable batches from the Durable Object alarm (maintenance.js).
+  'CREATE TABLE IF NOT EXISTS maintenance_jobs (name TEXT PRIMARY KEY, cursor TEXT NOT NULL DEFAULT \'\', next_at TEXT NOT NULL, last_ok TEXT, last_error TEXT NOT NULL DEFAULT \'\', runs INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT \'\')',
 ];
 
 function migrateManagerTrust(lib) {
@@ -711,6 +749,7 @@ export class Library {
     this.schema(() => {
       this.exec("CREATE INDEX IF NOT EXISTS refs_live_tenant ON refs(lower(COALESCE(tenant, '')), updated_at DESC) WHERE merged_into IS NULL");
       this.exec('CREATE INDEX IF NOT EXISTS manager_trust_owner_lc ON manager_trust(lower(owner), lower(email))');
+      this.exec('CREATE INDEX IF NOT EXISTS refs_next_review ON refs(next_review, id) WHERE merged_into IS NULL'); // ATL-105: the stale scan
       // ATL-103: every list branch is newest first on one of these, so a page reads a page, never the tenant.
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_id ON refs(lower(COALESCE(tenant, '')), updated_at DESC, id DESC) WHERE merged_into IS NULL");
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_status_upd ON refs(lower(COALESCE(tenant, '')), status, updated_at DESC, id DESC) WHERE merged_into IS NULL");
@@ -723,9 +762,17 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
       for (const q of vx.DDL) this.exec(q); // ATL-104
+      // ATL-106: derived, rebuilt from refs like the other ref_ tables. Erasure and the export read it; retention pages refs by updated_at.
+      this.exec('CREATE TABLE IF NOT EXISTS ref_people (email TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (email, id)) WITHOUT ROWID');
+      this.exec('CREATE INDEX IF NOT EXISTS ref_people_id ON ref_people(id)');
+      this.exec('CREATE INDEX IF NOT EXISTS revisions_author ON revisions(author)');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_email_lc ON invitations(lower(email))');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_source_lc ON invitations(lower(source))');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_created ON invitations(created_at)');
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_asc ON refs(lower(COALESCE(tenant, '')), updated_at, id)");
     });
     // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
-    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => this.exec(IDX.mark, 'complete', '1'));
+    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); });
   }
 
   // A mutating statement needs one of the three doors. Reads do not. The one raw exec is below.
@@ -749,7 +796,7 @@ export class Library {
     const want = new Set(rows);
     return this.recorded(() => {
       const known = this.#state.chain ? verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false }) : null;
-      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known);
+      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known, [...want]);
       if (result.changed && !result.refused) this.log('audit', 'privacy', 'audit erasure', String(result.changed));
       return result;
     });
@@ -770,6 +817,32 @@ export class Library {
   }
   chainStatus() {
     return checkpointStatus(this.#sql, this.auditKey, this.dbId);
+  }
+  // ATL-105: the one way out of a sticky damaged state. The flag clears and the audit line is written in one transaction, so a
+  // refused line leaves the flag set. `reason` is the admin's text (kept in the audit line, never in the security log).
+  acknowledgeChain(user, reason) {
+    if (user?.role !== 'admin') throw fail(403, 'Only a verified admin can acknowledge chain damage.');
+    const text = trim(String(reason ?? '')).slice(0, 200);
+    if (!text) throw fail(400, 'A reason is required.');
+    if (typeof this._atomic !== 'function') throw fail(503, 'Atomic library writes need storage.transactionSync.');
+    return this._atomic(() => {
+      const r = acknowledgeDamage(this.#sql, this.auditKey, this.dbId);
+      if (!r.ok) throw Object.assign(fail(409, r.reason === 'ACK_NOT_VERIFIED' ? 'The chain has not verified clean since the damage. Wait for the next full pass.' : 'There is no chain damage to acknowledge.'), { code: r.reason });
+      // The flag just cleared inside this transaction, so recorded() (which would open a second one) is not used: the same steps
+      // run by hand. The tail check, one audit line, then the checkpoint moves to the new tail.
+      const state = this.#state;
+      state.auditTx = 1; state.bad = null; state.appended = false; state.receiptOnly = true;
+      try {
+        const begin = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: true });
+        if (!begin.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: begin.reason || 'CHAIN_DAMAGED' });
+        state.chain = begin.checked > 0 ? { tip: { seq: begin.seq, hash: begin.head } } : null;
+        this.log('chain', user.email, 'chain acknowledged', text);
+        const end = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false });
+        if (!end.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: end.reason || 'CHAIN_DAMAGED' });
+        moveCheckpoint(this.#sql, this.auditKey, this.dbId, end);
+      } finally { state.auditTx = 0; state.chain = null; state.bad = null; }
+      return { acknowledged: true, was: r.was, seq: r.seq, head: r.head, reasonLength: text.length };
+    });
   }
   #enter(fn, kind) {
     if (typeof fn !== 'function') throw fail(500, 'A library write needs a function.');
@@ -856,7 +929,9 @@ export class Library {
       if (!receiptInsert(sql)) state.receiptOnly = false;
     }
     const _sql = this.#sql;
-    const consentSweep = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
+    const consentFull = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
+    const consentSlice = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_SLICE);
+    const consentSweep = consentFull || consentSlice;
     if (consentSweep) {
       const verdict = this.chainVerdict();
       if (!verdict.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
@@ -864,12 +939,14 @@ export class Library {
       const tipSeq = verdict.seq ?? verdict.verifiedSeqs?.[verdict.checked - 1];
       if (!this.#state.chain && tipSeq != null && verdict.checked > 0) this.#state.chain = { tip: { seq: Number(tipSeq), hash: verdict.head } };
     }
-    const bound = consentSweep ? [consentCutoff(this.now())] : params;
-    const prior = consentSweep ? Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n) : 0;
+    // The cutoff is always this clock minus the policy period. A slice takes only its cursor and its page size from the caller (1 to 5000).
+    const page = Math.min(5000, Math.max(1, Math.trunc(Number(params[1])) || 1));
+    const bound = consentSlice ? [String(params[0] ?? ''), page, consentCutoff(this.now())] : (consentFull ? [consentCutoff(this.now())] : params);
+    const prior = consentFull ? Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n) : 0;
     const result = _sql.exec(sql, ...bound);
     if (consentSweep) {
-      const left = Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n);
-      this.log('privacy', 'atlas', 'consent retention', String(prior - left));
+      const gone = consentSlice ? Number(this.rows('SELECT changes() AS n')[0].n) : prior - Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n);
+      this.log('privacy', 'atlas', 'consent retention', String(gone));
       let checkpoint = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false });
       if (checkpoint.ok) moveCheckpoint(this.#sql, this.auditKey, this.dbId, checkpoint);
       else if (checkpoint.noCheckpoint) checkpoint = checkpointHead(this.#sql, this.auditKey, this.dbId);
@@ -1333,9 +1410,12 @@ export class Library {
       const prior = this.rows('SELECT terms FROM ref_index WHERE id = ?', id)[0];
       if (prior) this.exec(IDX.delTerms, id, prior.terms);
       this.exec(IDX.delTags, id);
+      this.exec(IDX.delPeople, id);
       const row = this.row(id);
       if (!row || row.merged_into) { if (prior) this.exec(IDX.del, id); }
       else {
+        const people = JSON.stringify(storyPeople(row));
+        if (people !== '[]') this.exec(IDX.addPeople, id, people);
         const terms = JSON.stringify(storyTerms(row.data, withConsultant(forModel(row.data), row.data)));
         if (terms !== '[]') this.exec(IDX.addTerms, id, terms);
         this.exec(IDX.put, id, terms);
@@ -1347,7 +1427,7 @@ export class Library {
   }
   // Rebuilds the whole index from refs. Tests and the bench call it after seeding rows with raw SQL.
   reindexAll() {
-    this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '0'); this.exec(IDX.mark, 'cursor', ''); });
+    this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '0'); this.exec(IDX.mark, 'cursor', ''); this.exec(IDX.mark, 'people', '0'); });
     this.#state.indexed = false;
     while (!this.backfillIndex(500).complete);
     return true;
@@ -1363,9 +1443,25 @@ export class Library {
     const complete = ids.length < limit;
     this.housekeeping('ref-index', () => {
       this.exec(IDX.mark, 'cursor', complete ? '' : ids[ids.length - 1]);
-      if (complete) this.exec(IDX.mark, 'complete', '1');
+      if (complete) { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); } // every story went through reindex, which writes ref_people
     });
     if (complete) state.indexed = true;
+    return { done: ids.length, complete };
+  }
+  // ATL-106: a database indexed before ref_people existed has 'complete' = 1 and no 'people' flag. This fills ref_people in resumable
+  // chunks (the maintenance job 'ref-people'); until the flag is '1' erasure reads the stories the old way.
+  peopleReady() { return this.rows("SELECT value FROM ref_index_state WHERE name = 'people'")[0]?.value === '1'; }
+  backfillPeople(limit = 200) {
+    if (this.peopleReady()) return { done: 0, complete: true };
+    const after = this.rows("SELECT value FROM ref_index_state WHERE name = 'people_cursor'")[0]?.value || '';
+    const ids = this.rows('SELECT id FROM refs WHERE id > ? ORDER BY id LIMIT ?', after, limit).map(r => r.id);
+    const work = () => { for (const id of ids) this.reindex(id); };
+    if (typeof this._atomic === 'function' && !this.#state.auditTx) this._atomic(() => this.housekeeping('ref-index', work)); else this.housekeeping('ref-index', work);
+    const complete = ids.length < limit;
+    this.housekeeping('ref-index', () => {
+      this.exec(IDX.mark, 'people_cursor', complete ? '' : ids[ids.length - 1]);
+      if (complete) this.exec(IDX.mark, 'people', '1');
+    });
     return { done: ids.length, complete };
   }
   #indexReady() {
@@ -2042,16 +2138,20 @@ export class Library {
       return this.invitationView(user, this.rows('SELECT * FROM invitations WHERE id = ?', inv.id)[0]);
     });
   }
-  // Daily: every reference not updated for six months gets one open update invitation for its owner.
-  // The status compare is the decoded publication status. CAS still compares the stored column.
-  scanStale(user = {}) {
-    const due = this.rows('SELECT id, owner, title, data, state, status FROM refs WHERE merged_into IS NULL AND next_review < ?', this.now())
-      .map(readStoredStory)
-      .filter(r => r && r.status !== 'withdrawn' && sameTenant(r.state?.tenant, user.tenant, user.tenantEnforced === true));
+  // ATL-105: one slice of the scan. `after` is the last { next_review, id } done (null at the start); `units` bounds the work (a row read
+  // costs 1, an audited invitation 10). { invited, examined, last, done }. scanStale() below is every slice in a loop.
+  scanStaleSlice(user = {}, { after = null, units = 2000 } = {}) {
+    const limit = Math.max(1, Math.trunc(units));
+    const [nr, id] = after ? [String(after.next_review ?? ''), String(after.id ?? '')] : ['', ''];
+    const batch = this.rows('SELECT id, owner, title, data, state, status, next_review FROM refs WHERE merged_into IS NULL AND next_review < ? AND (next_review, id) > (?, ?) ORDER BY next_review, id LIMIT ?', this.now(), nr, id, limit);
     const tenant = user.tenantEnforced === true ? String(user.tenant || '').toLowerCase() : '';
-    let invited = 0;
-    return this.scan(() => {
-      for (const r of due) {
+    let invited = 0, spent = 0, last = after, examined = 0;
+    this.scan(() => {
+      for (const raw of batch) {
+        if (spent >= limit) break; // the budget is spent: the rest comes in the next slice
+        spent++; examined++; last = { next_review: raw.next_review, id: raw.id };
+        const r = readStoredStory(raw);
+        if (!r || r.status === 'withdrawn' || !sameTenant(r.state?.tenant, user.tenant, user.tenantEnforced === true)) continue;
         const recordTenant = String(r.state?.tenant || '');
         let projectId = '';
         try { projectId = r.data.details.projectId; }
@@ -2059,10 +2159,21 @@ export class Library {
         const to = this.reachableOwnerAddress({ owner: r.owner, tenant: recordTenant, state: { tenant: recordTenant } });
         if (!to) continue;
         this.invite('atlas', { email: to, reason: 'six_month_update', referenceId: r.id, projectId, title: r.title, source: 'six-month scan', tenant });
-        invited++;
+        invited++; spent += 9;
       }
-      return invited;
     });
+    return { invited, examined, last, done: examined === batch.length && batch.length < limit };
+  }
+  // Daily: every reference not updated for six months gets one open update invitation for its owner.
+  // The status compare is the decoded publication status. CAS still compares the stored column.
+  scanStale(user = {}) {
+    let after = null, invited = 0;
+    for (;;) {
+      const r = this.scanStaleSlice(user, { after, units: 2000 });
+      invited += r.invited;
+      if (r.done) return invited;
+      after = r.last;
+    }
   }
 
   // ---- Corporate export / import. Verified admins only, tenant-scoped, audited. No story text in the audit line. ----

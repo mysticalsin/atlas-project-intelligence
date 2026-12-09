@@ -198,3 +198,13 @@ Full design, limits and deploy steps: `handoff/decisions/ATL-104-vectorize.md`. 
 | Backfill and drain | cron (daily) and after each committed write | Bounded: 500 stories per slice, 10 slices per run, backoff 30 s doubling to 1 h, dead-letter after 8 failures. ATL-105's alarm should call `lib.vectorRun()`. |
 | Rollback | comment the `vectorize` line out and deploy | Reads return to the scan; `vector_*` tables stay inert. |
 
+## Maintenance jobs on the LibraryStore alarm (ATL-105)
+Optional Worker vars (all numbers, read by `LibraryStore` as `this.env`; out of range falls back to the default):
+- `ATLAS_MAINT_ROWS` (default 2000, 50 to 20000): rows read or written per job per alarm. An audited write counts as 10.
+- `ATLAS_MAINT_MS` (default 200, 20 to 5000): the alarm stops starting new jobs once it has run twice this long.
+- `ATLAS_MAINT_GAP_MS` (default 1000, 100 to 600000): wait before the next slice of an unfinished job.
+The daily cron only makes sure the job rows and the alarm exist. `GET /api/library/admin/chain` shows the chain state; after damage an admin clears it with `POST /api/library/admin/chain/acknowledge` `{reason}` once a clean full pass has run (see `handoff/decisions/ATL-105-106-maintenance.md`).
+
+### Erasure, retention and export budgets (ATL-106)
+
+No new environment variables. The retention job and the `erase-audit:<token>` job use the maintenance budget above (`ATLAS_MAINT_ROWS`, `ATLAS_MAINT_MS`, `ATLAS_MAINT_GAP_MS`). Constants: `AUDIT_INLINE_ROWS` 2,000 (rows of the audit trail an erase call reads before the rest continues as a job), export page size 2,000, export audit scan 20,000 rows a page. Continuation pages of `GET /api/privacy/export?cursor=` use the limiter bucket `me-export-page` (200 an hour per person); the first page keeps `me-export` (5 an hour).

@@ -33,6 +33,10 @@ Row shape: section 4 of `docs/STATE-MACHINE-STANDARD.md`. Status in the summary 
 | 22 | Edge interview session lifecycle | `deploy/cloudflare-edge/src/session-phase.js` (writer: `session.js` `go()`); the Durable Object slot is `session-slot.js` (used by `worker.js`) | new, resolving, open, closing, closed | was `starting`, `started`, `ending`, `finished`; now one `phase`. `wrapped` and `timeUp` stay as labels. | `ready` went out before the 3.5 s memory recall while `onBinary` already took audio and no opening was requested, so a consultant hello could start a reply the opening then discarded. During the clean-end window a new window called `fail` on a closing session. In `worker.js` two connects during `await session.fail(...)` both passed and the first new session was orphaned: two live interviews for one person. | H | FIXED. See `Edge interview session lifecycle` below. |
 | 23 | Echo gate (playback) | `deploy/cloudflare-edge/src/playback-machine.js` (writer: `session.js` `play()`) | idle, playing with reports, playing without reports, tail | was `acked`, `playbackDone`, `doneAt`, `resumedAt`, `ackStalled`, `echoable`; now one `playback` state plus the pacing flag `ackStalled` | A reply played with reports (`acked`), the reports stopped (a throttled tab), the reply ended by wall-clock pacing so `playbackDone` stayed false, and every later onset was echoable with no tail limit. `transcribe()` then dropped an answer that reused 70 percent of her words, for example the migration project I owned. | H | FIXED. See `Echo gate` below. |
 | 24 | Interaction Studio draft publish | `deploy/cloudflare-edge/src/studio.js` (`publishDraft`, `recordEval`) | draft status open, published, discarded, with an evaluation stored against a hash | `interaction_drafts.status`, `eval`, `eval_hash`, `base_version`; `interaction_active.version` | The publish read the evaluation before its awaits and copied that stale row. A draft made from an older version published over a newer one. An evaluation could be recorded against a published or discarded draft. | M | FIXED as guards, not a new machine: three checks read again inside the publish transaction and one status check in `recordEval`. The draft status stays three values written in one module. |
+| 25 | Maintenance job lifecycle | `deploy/cloudflare-edge/src/maintenance.js` (`runJob`, `runDue`, `alarm`); table `maintenance_jobs` | due, running (cursor set), waiting (next_at in the future), backing off after an error | `name`, `cursor` (empty = not running), `next_at`, `last_ok`, `last_error` (a code), `runs`, `scope` | None known. A slice and its cursor write are two commits, so a crash repeats the slice: every step is idempotent. | M | NEW (ATL-105) |
+| 26 | Audit chain damage and acknowledgement | `deploy/cloudflare-edge/src/audit-chain.js` (`verifyNightly`, `acknowledgeDamage`, `verifyTail`); route `POST /api/library/admin/chain/acknowledge` | ok, damaged, clean_pending_ack | `audit_checkpoint.state` (`''`, `damaged`, `clean_pending_ack`), `reason`, `damaged_seq`, all in the checkpoint MAC | Before ATL-105 a clean full pass cleared `damaged` by itself. It is now sticky. | H | NEW (ATL-105) |
+| 27 | Audit part of an erasure | `deploy/cloudflare-edge/src/audit-scrub.js` (`ERASE_AUDIT_JOB`), `src/subject-rights.js` (`pseudonymiseAudit`); job `erase-audit:<token>` | inline (first window), pending (job row holds the cursor), done (row deleted) | job `cursor` (`after` seq, addresses, tombstone) | The addresses sit in the cursor until the job finishes. | M | NEW (ATL-106) |
+| 28 | Retention sweep slices | `deploy/cloudflare-edge/src/retention.js` (`sweep` with `budget`), job `retention` | phase 0..7 (drafts, withdrawn, confirmations, gaps, outreach, invitations, staffing, audit), done | job `cursor` `{ p, after }`; watermark `audit_swept|<tenant>` in `ref_index_state` | None known. A slice and its cursor write are two commits, so a crash repeats the slice: deletes and tombstones are idempotent. | M | NEW (ATL-106) |
 
 ## Story publication
 - Purpose: decide the status column from the story's quality, validation and withdrawal, reopen both approval lanes when the story is revised, and leave a withdrawn story withdrawn until a reviewer reinstates it.
@@ -431,3 +435,46 @@ A browser that never sends playback reports stays in `playing_unacked` and is pa
 
 ## Interaction Studio publish guards
 Inside the publish transaction the draft row is read again: hash and status must be unchanged, `eval_hash` must equal the hash with `passed` true, and `base_version` must equal the active version. The stored version copies the evaluation read there. A stale base answers 409 `A newer version was published since this draft was made; start a new draft from it.` `recordEval` refuses a draft that is not open. Tests: `deploy/cloudflare-edge/test/studio-guards.test.js`.
+
+## Maintenance job lifecycle
+- Purpose: run the periodic jobs (chain verification, stale scan, dailies, retention) in small resumable slices from the LibraryStore alarm instead of one long request.
+- Code: `deploy/cloudflare-edge/src/maintenance.js`; tests: `deploy/cloudflare-edge/test/maintenance.test.js`. Persisted: `maintenance_jobs`.
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| waiting | `cursor = ''`, `next_at` in the future | Finished; due again after 24 hours. |
+| due | `next_at <= now` | The next alarm runs one slice. |
+| running | `cursor != ''` | A slice finished but the job did not; back after `ATLAS_MAINT_GAP_MS`. |
+| backing off | `last_error` set, cursor unchanged | The slice threw. Back after 5 minutes (1 hour on a 409). |
+
+### Transitions
+| From | Event | To | Effect |
+|---|---|---|---|
+| (none) | `ensureJob` (cron, route) | due | Row created once; later calls change nothing. |
+| waiting | `kick` | due | `next_at = now`. |
+| due, running | slice finishes the work | waiting | cursor cleared, `last_ok` set, `runs + 1`. |
+| due, running | slice stops at its budget | running | cursor stored. |
+| due, running | step throws | backing off | error code stored, cursor kept. |
+| backing off | `next_at` passes | due | The slice is repeated from the cursor. |
+
+## Audit chain damage and acknowledgement
+- Purpose: once tampering is detected, audited writes stay refused until an admin acknowledges after a clean full pass.
+- Code: `deploy/cloudflare-edge/src/audit-chain.js`, `src/library.js` `acknowledgeChain`, `src/library-routes.js`; tests: `test/maintenance-chain.test.js`, `test/audit-checkpoint.test.js` (10).
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| ok | `state = ''` | Writes allowed. |
+| damaged | `reason`, `damaged_seq` | A check failed. Every audited write is 409 `CHAIN_DAMAGED`. |
+| clean_pending_ack | `reason`, `damaged_seq` kept | A later full pass verified the whole chain. Writes still refused. |
+
+### Transitions
+| From | Event | To | Effect |
+|---|---|---|---|
+| ok | a nightly slice fails | damaged | reason and row stored; security event `audit_chain_break`. |
+| damaged | a complete pass verifies clean | clean_pending_ack | event `CHAIN_CLEAN_ACK_REQUIRED`. |
+| clean_pending_ack | a pass fails | damaged | as above. |
+| clean_pending_ack | admin acknowledges with a reason | ok | one audit line and one security line (`CHAIN_ACKNOWLEDGED`, numbers and hashes only). |
+| damaged | admin acknowledges | damaged | refused: 409 `ACK_NOT_VERIFIED`. |
+| ok | admin acknowledges | ok | refused: 409 `ACK_NOT_DAMAGED`. |
