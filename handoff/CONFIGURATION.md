@@ -166,3 +166,13 @@ JEV's four required brief fields are `problem`, `buyer`, `constraints`, `desired
 - The Studio's config `talker.model` (DEFAULT_V0 and drafts) is separate from the env var and drives Studio simulate and eval and the next published version.
 - A 429 surfaces as `reply_error` with `code 429, name rate_limited` and no provider text; the single retry waits out `TALKER_RATE_BACKOFF_MS` (default 1500).
 - Tony: Cloudflare's Custom Requirements Form (Workers AI limits page) raises the account limits; the plan sizes it for about 250 concurrent sessions (text generation about 1,050 rpm).
+
+## Voice admission gate (ATL-109)
+`VoiceGate` (`src/voice-gate.js`, logic in `src/voice-gate-core.js`) is one global Durable Object (`idFromName('gate')`, binding `VOICE_GATE`, migration tag `v3` with `new_sqlite_classes`). Workers AI limits are per account, so one gate serves every tenant. The Worker asks it before the voice WebSocket is upgraded (`/api/voice`).
+
+- **Cap:** `VOICE_GATE_CAP` when set, else the derived minimum over talker, analyst and speech to text (`src/talker-capacity.js`, 109 with the Llama default). Lowering it never cuts a live interview; new starts wait.
+- **Leases:** id (a hash of the person's object name, never an email), tenant, issuedAt, heartbeat, token. TTL 20 minutes; the Interview object heartbeats every 60 seconds while the session is alive and releases when the session ends or the socket closes. An expired lease is reclaimed. A person who starts again in a new window gets a new token; the replaced window's release changes nothing.
+- **Queue and fairness:** FIFO with position. While another tenant waits, no tenant holds more than 60% of the cap. A waiting client that stops asking for 2 minutes leaves the line. Sandbox sessions count against the cap (same account limits) and admins see the same wait message.
+- **What the client gets above the cap:** over the WebSocket one frame `{"type":"queued","position":N,"etaMinutes":M}` then close 1013 reason `queued`; as plain HTTP, a 429 JSON with `code: "queued"`. The estimate is position x 15 minutes / cap, rounded up. The browser shows "All interview lines are busy. You are number N, expected wait about M minutes. Nothing is lost." with Retry. If the gate itself is down: 503 `GATE_UNAVAILABLE`, no interview started.
+- **Workers AI 429 mid-session:** one backoff retry (the talker cooldown and the session's single retry), then the existing honest voice-failed path; counted as `rate_limited` in the `voice_runs` counters.
+- State lives in the object's storage and survives an eviction. No gate binding (local dev, tests) means no gate.
