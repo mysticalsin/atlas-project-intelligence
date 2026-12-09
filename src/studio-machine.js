@@ -17,8 +17,8 @@ const FROM = {
   dismiss: ['error'],
   reload: [...DRAFT, 'dirty', 'published', 'error'],
 };
-// Where a failed operation resumes. A failed save leaves unsaved edits; a failed validation or evaluation leaves what was there before.
-const RESUME = { save_failed: 'dirty', validate_failed: 'saved', eval_failed: 'validated', publish_failed: 'publishable', load_failed: 'loading' };
+// Where a failed operation resumes. A failed save leaves unsaved edits; a failed evaluation leaves what was there before; a failed validation or publish clears the gate flags and resumes as saved.
+const RESUME = { save_failed: 'dirty', validate_failed: 'saved', eval_failed: 'validated', publish_failed: 'saved', load_failed: 'loading' };
 const OP = { save_failed: 'save', validate_failed: 'validate', eval_failed: 'evaluate', publish_failed: 'publish', load_failed: 'load' };
 
 export function initialStudio() {
@@ -93,7 +93,9 @@ export function studioTransition(state, event) {
   }
   if (type === 'reload') return done(state, { status: 'loading', valid: false, evalPassed: false, sandboxOk: false, error: null, resume: null }, ['fetch_overview']);
   // load_failed, save_failed, validate_failed, eval_failed, publish_failed
-  return done(state, { status: 'error', resume: RESUME[type], error: { op: OP[type], message: typeof event.message === 'string' ? event.message : '' } }, ['show_error']);
+  // A failed validation or publish says nothing reliable about the draft: clear the gate flags so it resumes as merely saved and must be validated again.
+  const stale = type === 'validate_failed' || type === 'publish_failed' ? { valid: false, evalPassed: false, sandboxOk: false } : {};
+  return done(state, { ...stale, status: 'error', resume: RESUME[type], error: { op: OP[type], message: typeof event.message === 'string' ? event.message : '' } }, ['show_error']);
 }
 
 // A plain summary of what a draft changes against the active version, for the publish confirmation. Lists are one leaf (a question's alternates).

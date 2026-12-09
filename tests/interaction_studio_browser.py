@@ -19,7 +19,8 @@ ALLOW = {'voices': EXTRA['voices'], 'talkers': EXTRA['talkers'], 'turnEngines': 
 ACTIVE_HASH = 'a' * 64
 DID = 'd' * 32
 CALLS = []          # (method, path) of every mocked studio call
-AUDITIONS = []
+AUDITIONS = []      # (method, url, csrf, content-type, body) of every audition request
+VALIDATES = []      # JSON body of every draft validate call
 STATE = {'draft': None, 'runs': 'missing', 'active': 7}
 def sha(obj): return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 def boot(role, **extra):
@@ -53,7 +54,8 @@ def route_for(role, **bootextra):
                                    'workflow': {'published': 1, 'awaiting_manager': 0, 'awaiting_presales': 0, 'admin_test': 0},
                                    'series': [{'bucket': '2026-11-01', 'events': 1}], 'estimatedCost': None, 'note': 'Synthetic.'})
         if u == ORIGIN + '/api/studio/audition':
-            AUDITIONS.append(r.request.url)
+            AUDITIONS.append((m, r.request.url, r.request.headers.get('x-atlas-csrf'), r.request.headers.get('content-type'), json.loads(r.request.post_data or '{}')))
+            if m != 'POST': return r.fulfill(status=405, json={'error': 'POST only'})
             return r.fulfill(body=bytes(4800), content_type='audio/L16;rate=24000')
         if not u.startswith(LIB): return r.fulfill(status=404, body='')
         path = u[len(LIB):]
@@ -71,6 +73,7 @@ def route_for(role, **bootextra):
         if m == 'POST' and path == f'/drafts/{DID}':
             STATE['draft'] = body['data']; return r.fulfill(json=draft_view(body['data']))
         if m == 'POST' and path == f'/drafts/{DID}/validate':
+            VALIDATES.append(body)
             return r.fulfill(json={'hash': sha(STATE['draft']), 'errors': [], 'warnings': [{'path': 'turnEngine', 'msg': 'flux-en is English only.'}] if STATE['draft'].get('turnEngine') == 'flux-en' else [],
                                    'preview': {'parts': PARTS, 'openingParts': [{'key': 'rule', 'locked': True, 'text': 'Opp ID rule.'}, {'key': 'invitation', 'locked': False, 'text': 'Tell me about a project.'}], 'talkerPolicy': '', 'opening': ''}})
         if m == 'POST' and path == f'/drafts/{DID}/eval':
@@ -162,6 +165,9 @@ with sync_playwright() as pw:
     check('Flux is offered as English, sandbox', 'sandbox' in s.locator('#studioTurnEngine').inner_text().lower())
     # validate: preview with locked parts that cannot be edited
     s.locator('#studioValidate').click(); s.locator('#studioPreview .studio-locked').first.wait_for()
+    s.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    check('validate runs the plain check and then the publish check ({forPublish: true}), so sandbox-only items block the gate',
+          VALIDATES[-2:] == [{}, {'forPublish': True}])
     locked = s.locator('#studioPreview .studio-locked')
     check('locked sections are shown greyed with a reason and are not editable',
           locked.count() >= 2 and s.locator('#studioPreview .studio-locked input, #studioPreview .studio-locked textarea, #studioPreview [contenteditable]').count() == 0
@@ -205,19 +211,23 @@ with sync_playwright() as pw:
     sm.locator('#studioSimText').fill('We improved it by 40%.'); sm.locator('#studioSimRun').click()
     sm.locator('#studioSimResult').get_by_text('What did you personally own?').wait_for()
     check('simulate shows the reply and the checks with pass and fail marks', '✓' in sm.locator('#studioSimResult').inner_text() and '✗' in sm.locator('#studioSimResult').inner_text())
-    # 7. try live
-    sm.locator('#studioTry').click(); sm.locator('#studioTestBanner').wait_for()
-    check('Try live stores the draft id and shows the STUDIO TEST banner on the voice view',
-          sm.evaluate("sessionStorage.getItem('atlas.studio.testDraft')") == DID and not sm.locator('#interview').is_hidden()
-          and sm.locator('#studioTestBanner').inner_text().startswith('STUDIO TEST · draft d-dddd · not saved to any project'))
+    # 7. try live: disabled until the server advertises sandbox sessions (ATL-68), so nothing claims a test that nothing honours
+    check('Try live is present but disabled with the explanation, sets no key and shows no STUDIO TEST banner',
+          sm.locator('#studioTry').is_disabled() and sm.locator('#studioTry').inner_text() == 'Sandbox session not available yet (ATL-68)'
+          and sm.evaluate("sessionStorage.getItem('atlas.studio.testDraft')") is None and sm.locator('#studioTestBanner').count() == 0)
+    sm.evaluate("sessionStorage.setItem('atlas.studio.testDraft', 'dddddddddddddddddddddddddddddddd')"); sm.evaluate("window.AtlasStudioUI.syncTestBanner()")
+    check('a stale testDraft key does not draw a banner and is cleared while the flag is off',
+          sm.locator('#studioTestBanner').count() == 0 and sm.evaluate("sessionStorage.getItem('atlas.studio.testDraft')") is None)
     # 8. audition: nothing plays until a click
     a = new_page(b); open_studio(a); make_draft(a)
     check('nothing is requested before the Audition click', not AUDITIONS)
     a.locator('#audition-en').click(); a.wait_for_function("() => document.querySelector('#audition-en-status').textContent.length > 0")
-    check('Audition asks the server for the selected voice and a synthetic sample, labelled as such', len(AUDITIONS) == 1 and 'voice=harmonia' in AUDITIONS[0] and 'text=' in AUDITIONS[0]
+    check('Audition POSTs {voice, text} as JSON with the CSRF token (nothing in the URL), labelled as a synthetic sample',
+          len(AUDITIONS) == 1 and AUDITIONS[0][0] == 'POST' and '?' not in AUDITIONS[0][1] and AUDITIONS[0][2] == 'synthetic-csrf'
+          and 'application/json' in (AUDITIONS[0][3] or '') and AUDITIONS[0][4]['voice'] == 'harmonia' and AUDITIONS[0][4]['text']
           and 'Sample, synthetic text' in a.locator('#studioVoices').inner_text())
     a.locator('#audition-es').click(); a.wait_for_function("() => document.querySelector('#audition-es-status').textContent.length > 0")
-    check('a Spanish voice is auditioned with the Spanish sample', len(AUDITIONS) == 2 and 'voice=celeste' in AUDITIONS[1] and AUDITIONS[1].split('text=')[1] != AUDITIONS[0].split('text=')[1])
+    check('a Spanish voice is auditioned with the Spanish sample', len(AUDITIONS) == 2 and AUDITIONS[1][4]['voice'] == 'celeste' and AUDITIONS[1][4]['text'] != AUDITIONS[0][4]['text'])
     # 9. disabled states
     off = new_page(b, aiOff=True); off.goto(ORIGIN + '/#admin/studio'); off.locator('#studioBanner').wait_for()
     check('AI off: the Studio is disabled with a banner and offers no mutation', 'AI is paused' in off.locator('#admin').inner_text() and off.locator('#studioNew').is_disabled())

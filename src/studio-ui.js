@@ -1,12 +1,16 @@
 /* Interaction Studio and Voice health panels for the admin view (ATL-69, ATL-70). Plain JavaScript, built with createElement and textContent only:
    nothing the server or an admin typed is ever parsed as markup. State transitions come from studio-machine.js (window.AtlasStudioMachine);
    this file is the only writer of the DOM and the network for these panels. Every call goes through window.ATLAS_APP.libraryApi (CSRF included).
-   Try live: the draft id is kept in sessionStorage under 'atlas.studio.testDraft' (and 'atlas.studio.testConsultant' = '1' | '0') and the page
-   switches to the voice view, where a STUDIO TEST banner shows while the key is set. The sandbox session itself is ATL-68. */
+   Try live is DISABLED until the server says sandbox sessions exist (bootstrap.studioSandbox === true, default false; ATL-68 builds them). Until then
+   nothing sets the sessionStorage key 'atlas.studio.testDraft' and no STUDIO TEST banner shows, because nothing would consume the key and the
+   interview would run on the active config and be saved normally. The key, 'atlas.studio.testConsultant' ('1' | '0') and the banner are kept behind
+   that flag so ATL-68 only has to turn it on. */
 (function(){'use strict';
 const {initialStudio,studioTransition,canPublish,gateChecklist,audioPathChanged,diffSummary}=window.AtlasStudioMachine;
 const LANGS=['en','fr','es','pt','de','it','nl'];
 const TEST_DRAFT='atlas.studio.testDraft',TEST_CONSULT='atlas.studio.testConsultant';
+let sandboxSupported=false; // bootstrap.studioSandbox === true; false until ATL-68 ships the sandbox session
+const SANDBOX_OFF='Sandbox session not available yet (ATL-68)';
 const NEED=3,SAMPLES={en:'Tell me about a project you led, and what you personally owned.',es:'Cuénteme sobre un proyecto que dirigió y qué hizo usted personalmente.'}; // synthetic text, 200 characters at most
 const WHY={identity:'Who Atlas is, and that she has no tools.',story:'The evidence contract: what a good story needs.',reference:'Never ask for names, contact details or price.',situations:'How to handle sensitive moments.',memory:'How private memory is treated.',ending:'How the interview ends.',about:'What Atlas says about itself.',rule:'The Opp ID opening rule.',tail:'Closing server rules.',server_rules:'Server rules restated last on purpose.'};
 const PACING=[['pacing.interviewMinutes','Interview minutes',8,15,1,true],['pacing.speakingMinutes','Speaking minutes',5,10,1,true],['pacing.earlyPause','Early pause (s)',0.5,1.2,0.05],['pacing.turnProbability','Turn probability',0.7,0.95,0.01],['pacing.endSilence','End silence (s)',0.8,2,0.1],['pacing.thinkingPause','Thinking pause (s)',1.5,4,0.1],['pacing.fillerWords','Filler words',6,30,1,true],['phases.depthFraction','Depth fraction of the time',0.4,0.7,0.01],['phases.closingLeftS','Closing starts with (s) left',120,300,1,true]];
@@ -26,6 +30,7 @@ const nice=k=>k.replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
 /* ---- the Studio test banner on the voice view (set by Try live) ---- */
 function syncTestBanner(){
  const id=store.get(TEST_DRAFT);let el=document.getElementById('studioTestBanner');
+ if(!sandboxSupported){store.del(TEST_DRAFT);store.del(TEST_CONSULT);if(el)el.remove();return;} // a stale key from an older page must not draw a banner that nothing honours
  if(!id||!/^[0-9a-f]{32}$/.test(id)){if(el)el.remove();return;}
  const text='STUDIO TEST · draft '+dname(id)+' · not saved to any project';
  if(!el){const leave=h('button',{type:'button',class:'btn',text:'Leave test'});leave.addEventListener('click',()=>{store.del(TEST_DRAFT);store.del(TEST_CONSULT);syncTestBanner();});
@@ -33,10 +38,11 @@ function syncTestBanner(){
  else if(el.firstChild)el.firstChild.textContent=text;
 }
 window.addEventListener('atlas-context',syncTestBanner);syncTestBanner();
+try{const A0=window.ATLAS_APP;if(A0&&A0.bootInfo)Promise.resolve(A0.bootInfo()).then(b=>{sandboxSupported=!!b&&b.studioSandbox===true;syncTestBanner();},()=>{});}catch{}
 
 /* ---- Interaction Studio ---- */
 function createStudio(){
- let boot={},ov=null,v0=null,activeCfg=null,draft=null,view=initialStudio(),issues={errors:[],warnings:[]},preview=null,evalRes=null,simEarlier=[],loadedOnce=false,audioCtx=null;
+ let boot={},ov=null,v0=null,activeCfg=null,draft=null,view=initialStudio(),issues={errors:[],warnings:[]},preview=null,evalRes=null,publishIssues=[],simEarlier=[],loadedOnce=false,audioCtx=null;
  const slots=new Map(),el={};
  const root=h('div',{class:'studio'});
  const frozen=()=>boot.aiOff?'AI is paused on this deployment, so the Studio is read-only.':boot.readOnly?'This deployment is read-only, so the Studio cannot change anything.':'';
@@ -46,6 +52,8 @@ function createStudio(){
  const audioChanged=()=>!!draft&&!!activeCfg&&audioPathChanged(activeCfg.data,draft.data);
  const sandboxRuns=()=>Number(draft&&draft.sandboxRuns)||0;
  const sandboxOk=()=>!audioChanged()||sandboxRuns()>=NEED;
+ const busy=()=>['saving','validating','evaluating','publishing'].includes(view.status);
+ const unsaved=()=>!!draft&&(view.status==='dirty'||(view.status==='error'&&view.resume==='dirty'));
  function ask(trigger,title,message,onYes){const d=document.getElementById('confirmDialog');const back=()=>{if(d)d.removeEventListener('close',back);setTimeout(()=>{if(trigger&&trigger.isConnected)trigger.focus();},0);};if(d)d.addEventListener('close',back);A().confirm(title,message,onYes);}
  const msg=(text,kind)=>{el.msg.replaceChildren();if(text)el.msg.append(h('p',{class:kind==='error'?'studio-error':'tiny',text}));};
  function failure(type,e){
@@ -117,9 +125,15 @@ function createStudio(){
  function audition(lang,btn,status){
   return async()=>{const voice=getp(draft.data,'voice.'+lang);btn.disabled=true;btn.textContent='Loading…';status.textContent='';
    try{
-    const r=await window.AtlasAuth.fetch('/api/studio/audition?voice='+encodeURIComponent(voice)+'&text='+encodeURIComponent(SAMPLES[lang]));
-    if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'The sample could not be made.');}
-    const buf=await r.arrayBuffer(),n=buf.byteLength>>1;if(n<2)throw Error('The sample was empty.');
+    const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),15000); // the server gives up after 10 s
+    let buf;
+    try{
+     const b=await A().bootInfo(); // the CSRF token; the route refuses a POST without it
+     const r=await window.AtlasAuth.fetch('/api/studio/audition',{method:'POST',headers:{'Content-Type':'application/json','X-Atlas-CSRF':b.csrf},body:JSON.stringify({voice,text:SAMPLES[lang]}),signal:ctl.signal});
+     if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||'The sample could not be made.');}
+     buf=await r.arrayBuffer();
+    }catch(e){throw e&&e.name==='AbortError'?Error('The sample took too long. Try again.'):e;}finally{clearTimeout(timer);}
+    const n=buf.byteLength>>1;if(n<2)throw Error('The sample was empty.');
     const AC=window.AudioContext||window.webkitAudioContext;if(!AC)throw Error('This browser cannot play the sample.');
     audioCtx=audioCtx||new AC();await audioCtx.resume();
     const dv=new DataView(buf),ab=audioCtx.createBuffer(1,n,24000),ch=ab.getChannelData(0);for(let i=0;i<n;i++)ch[i]=dv.getInt16(i*2,true)/32768; // server PCM: 24 kHz, 16-bit, little endian
@@ -196,10 +210,11 @@ function createStudio(){
   text.addEventListener('input',sync);
   run.addEventListener('click',async()=>{
    const turns=[...simEarlier.filter(t=>t.text.trim()).map(t=>({role:t.role,text:t.text})),{role:'user',text:text.value}];
-   run.disabled=true;out.replaceChildren(h('p',{text:'Running…'}));
-   try{const body={turns};if(lang.value!=='en')body.language=lang.value;const r=await api('/admin/studio/drafts/'+draft.id+'/simulate',{method:'POST',body});
+   const d=draft;run.disabled=true;out.replaceChildren(h('p',{text:'Running…'}));
+   try{const body={turns};if(lang.value!=='en')body.language=lang.value;const r=await api('/admin/studio/drafts/'+d.id+'/simulate',{method:'POST',body});
+    if(draft!==d)return; // another draft is open now: this answer is not about it
     out.replaceChildren(h('p',{class:'studio-reply',text:r.reply||'(no reply)'}),h('ul',{class:'studio-checks'},(r.checks||[]).map(c=>h('li',{text:(c.ok?'✓ ':'✗ ')+c.id}))));
-   }catch(e){out.replaceChildren(h('p',{class:'studio-error',text:e.message||'The simulation failed.'}));}
+   }catch(e){if(draft!==d)return;out.replaceChildren(h('p',{class:'studio-error',text:e.message||'The simulation failed.'}));}
    sync();});
   paintList();wrap.append(list,addTurn,h('label',{for:'studioSimText',text:'Consultant says'}),text,h('label',{for:'studioSimLang',text:'Language'}),lang,run,hint,out);
   el.sim={text,run,hint};return wrap;
@@ -208,62 +223,81 @@ function createStudio(){
   /* -- actions -- */
  const statusText=()=>{const s=view.status;return s==='dirty'?'unsaved ●':s==='saving'?'Saving…':s==='saved'?'Saved':s==='validating'?'Validating…':s==='validated'?'Valid':s==='evaluating'?'Running the evaluation…':s==='evaluated'||s==='publishable'?'Evaluated':s==='publishing'?'Publishing…':s==='published'?'Published':s==='error'?'Needs attention':'';};
  function sync(){
-  const st=view.status,has=!!draft,off=!!frozen(),busy=['saving','validating','evaluating','publishing'].includes(st);
-  if(el.form)el.form.disabled=off||busy||st==='published';
+  const st=view.status,has=!!draft,off=!!frozen(),isBusy=busy();
+  if(el.form)el.form.disabled=off||isBusy||st==='published';
+  if(el.newBtn)el.newBtn.disabled=off||isBusy;if(el.openBtn)el.openBtn.disabled=off||isBusy;
   if(!el.save)return;
   if(el.status)el.status.textContent=has?'Draft '+dname(draft.id)+' (from v'+draft.baseVersion+') · '+statusText():'No draft open.';
   el.save.disabled=off||st!=='dirty';
   el.validate.disabled=off||!has||!['dirty','idle','saved','validated','evaluated','publishable'].includes(st);
   el.evaluate.disabled=off||!['validated','evaluated','publishable'].includes(st);
-  el.publish.disabled=off||!canPublish(view)||modelBlocked();
-  el.discard.disabled=off||!has||busy||st==='published'||st==='loading';
-  el.tryLive.disabled=off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st);
+  el.publish.disabled=off||!canPublish(view)||modelBlocked()||publishIssues.length>0;
+  el.discard.disabled=off||!has||isBusy||st==='published'||st==='loading';
+  el.tryLive.textContent=sandboxSupported?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
+  el.tryLive.disabled=!sandboxSupported||off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st);
   el.note.disabled=off||!has;
   const items=has?gateChecklist(view,{audioChanged:audioChanged(),sandboxRuns:sandboxRuns(),sandboxNeeded:NEED}):[];
   if(has&&modelBlocked())items.push({id:'model',ok:false,text:'The talker model is sandbox only and cannot be published'});
+  if(has)for(const e of publishIssues)items.push({id:'publish-check',ok:false,text:(e.path?e.path+': ':'')+(e.msg||'Not publishable')});
   el.gate.replaceChildren(...items.map(i=>h('li',{class:i.ok?'ok':'no',text:(i.ok?'✓ ':'✗ ')+i.text})));
   if(el.sim){const dirty=!has||['dirty','saving','loading','published','error'].includes(st);el.sim.run.disabled=off||dirty||!el.sim.text.value.trim();el.sim.hint.textContent=has&&st==='dirty'?'Save the draft first: the simulation runs the saved draft.':'';}
  }
  async function save(){
-  if(!step({type:'save'}))return false;sync();
-  try{const r=await api('/admin/studio/drafts/'+draft.id,{method:'POST',body:{data:draft.data,expectedHash:draft.hash}});
+  if(!step({type:'save'}))return false;sync();const d=draft;
+  try{const r=await api('/admin/studio/drafts/'+d.id,{method:'POST',body:{data:d.data,expectedHash:d.hash}});
+   if(draft!==d)return false;
    draft.hash=r.hash;draft.evalCurrent=r.evalCurrent===true;draft.evalPassed=r.evalPassed===true;draft.sandboxRuns=r.sandboxRuns??draft.sandboxRuns;
    issues={errors:[],warnings:r.warnings||[]};step({type:'saved'});paintIssues();sync();return true;
-  }catch(e){failure('save_failed',e);return false;}
+  }catch(e){if(draft!==d)return false;failure('save_failed',e);return false;}
  }
  async function validate(){
   if(view.status==='dirty'&&!await save())return;
-  if(!step({type:'validate'}))return;paintError();sync();
-  try{const r=await api('/admin/studio/drafts/'+draft.id+'/validate',{method:'POST',body:{}});
+  if(!step({type:'validate'}))return;paintError();sync();const d=draft;
+  try{const r=await api('/admin/studio/drafts/'+d.id+'/validate',{method:'POST',body:{}});
+   if(draft!==d)return;
+   // Second check with the publish rules, so sandbox-only voices and models show as blocking in the gate checklist (the plain check lets a sandbox draft be tried and evaluated).
+   const pub=r.errors&&r.errors.length?null:await api('/admin/studio/drafts/'+d.id+'/validate',{method:'POST',body:{forPublish:true}});
+   if(draft!==d)return;
+   publishIssues=pub?(pub.errors||[]):[];
    issues={errors:r.errors||[],warnings:r.warnings||[]};preview=r.preview||null;const ok=issues.errors.length===0;
    step({type:'validated',ok,evalCurrent:ok&&draft.evalCurrent&&draft.evalPassed,sandboxOk:sandboxOk()});paintIssues();paintPreview();sync();
-  }catch(e){failure('validate_failed',e);}
+  }catch(e){if(draft!==d)return;failure('validate_failed',e);}
  }
  async function evaluate(){
-  if(!step({type:'evaluate'}))return;paintError();sync();
-  try{const r=await api('/admin/studio/drafts/'+draft.id+'/eval',{method:'POST',body:{}});
+  if(!step({type:'evaluate'}))return;paintError();sync();const d=draft;
+  try{const r=await api('/admin/studio/drafts/'+d.id+'/eval',{method:'POST',body:{}});
+   if(draft!==d)return;
    evalRes=r;draft.evalCurrent=true;draft.evalPassed=r.passed===true;step({type:'evaluated',passed:r.passed===true,sandboxOk:sandboxOk()});paintEval();sync();
-  }catch(e){failure('eval_failed',e);}
+  }catch(e){if(draft!==d)return;failure('eval_failed',e);}
  }
- function publish(){
+ async function publish(){
   const note=el.note.value.trim();
   if(!note||Array.from(note).length>200){msg(!note?'Add a note for the history before publishing.':'The note is at most 200 characters.','error');el.note.focus();return;}
-  msg('');
-  const text=diffSummary(activeCfg.data,draft.data)+' Note: '+note+'. This goes live for every new interview.';
+  msg('');const d=draft;
+  // The diff is against the version that is active now, read fresh, not the one loaded when the page opened.
+  try{const o=await api('/admin/studio');const a=await api('/admin/studio/versions/'+o.active.version);if(draft!==d)return;ov=o;activeCfg=a;}
+  catch(e){if(draft===d)msg(e.message||'The active version could not be read, so the change cannot be summarised.','error');return;}
+  const text=diffSummary(activeCfg.data,d.data)+' Note: '+note+'. This goes live for every new interview.';
   ask(el.publish,'Publish this version?',text,async()=>{
-   if(!step({type:'publish'}))return;sync();
-   try{const r=await api('/admin/studio/drafts/'+draft.id+'/publish',{method:'POST',body:{expectedHash:draft.hash,note}});
-    step({type:'published'});sync();msg('Version '+r.version+' is now active. It takes effect on the next interview; interviews in progress keep their version.');await refresh();
-   }catch(e){failure('publish_failed',e);}
+   if(draft!==d||!step({type:'publish'}))return;sync();let r;
+   try{r=await api('/admin/studio/drafts/'+d.id+'/publish',{method:'POST',body:{expectedHash:d.hash,note}});}
+   catch(e){if(draft!==d)return;failure('publish_failed',e);return;}
+   if(draft!==d)return;
+   step({type:'published'});sync();msg('Version '+r.version+' is now active. It takes effect on the next interview; interviews in progress keep their version.');
+   // The publish succeeded. A failed refresh must not be reported as a failed publish.
+   try{await refresh();}catch(e){msg('Version '+r.version+' is now active. Reload to see the updated history.');}
   });
  }
  function discard(){
+  const d=draft;
   ask(el.discard,'Discard this draft?','The draft is closed and cannot be edited again. Published versions are not affected.',async()=>{
-   try{await api('/admin/studio/drafts/'+draft.id+'/discard',{method:'POST',body:{}});draft=null;view=initialStudio();preview=null;evalRes=null;issues={errors:[],warnings:[]};await refresh();paintAll();}
+   if(draft!==d||busy())return;
+   try{await api('/admin/studio/drafts/'+d.id+'/discard',{method:'POST',body:{}});if(draft!==d)return;draft=null;publishIssues=[];view=initialStudio();preview=null;evalRes=null;issues={errors:[],warnings:[]};await refresh();paintAll();}
    catch(e){msg(e.message||'The draft could not be discarded.','error');}
   });
  }
  function tryLive(){
+  if(!sandboxSupported||!draft)return; // the button is disabled too; ATL-68 turns this on
   store.set(TEST_DRAFT,draft.id);store.set(TEST_CONSULT,el.consult.checked?'1':'0');syncTestBanner();A().switchView('interview');
  }
 
@@ -276,18 +310,22 @@ function createStudio(){
  async function openDraft(view0){ // view0: a draft view with data
   if(view.status!=='loading'&&!step({type:'reload'}))view=initialStudio();
   draft={id:view0.id,baseVersion:view0.baseVersion,hash:view0.hash,data:clone(view0.data),evalCurrent:view0.evalCurrent===true,evalPassed:view0.evalPassed===true,sandboxRuns:view0.sandboxRuns};
-  preview=null;evalRes=null;issues={errors:[],warnings:view0.warnings||[]};simEarlier=[];
+  preview=null;evalRes=null;publishIssues=[];issues={errors:[],warnings:view0.warnings||[]};simEarlier=[];
   step({type:'loaded'});paintAll();paintIssues();
  }
  async function newDraft(){
-  if(draft&&view.status==='dirty'){msg('Save or discard the open draft first. Unsaved edits would be lost.','error');return;}
-  el.newBtn.disabled=true;
-  try{const r=await api('/admin/studio/drafts',{method:'POST',body:{baseVersion:ov.active.version}});await openDraft(r);}
+  if(busy())return;
+  if(unsaved()){msg('Save or discard the open draft first. Unsaved edits would be lost.','error');return;}
+  const d=draft;el.newBtn.disabled=true;
+  try{const r=await api('/admin/studio/drafts',{method:'POST',body:{baseVersion:ov.active.version}});if(draft!==d)return;await openDraft(r);}
   catch(e){msg(e.message||'The draft could not be created.','error');}
-  el.newBtn.disabled=!!frozen();
+  sync();
  }
  async function resume(id){
-  try{const r=await api('/admin/studio/drafts/'+id+'/runtime');const row=ov.drafts.find(d=>d.id===id)||{};await openDraft({id,baseVersion:row.baseVersion??0,hash:r.hash,data:r.data,evalCurrent:row.evalCurrent,evalPassed:row.evalPassed});}
+  if(busy())return;
+  if(unsaved()){msg('Save or discard the open draft first. Unsaved edits would be lost.','error');return;}
+  const d=draft;
+  try{const r=await api('/admin/studio/drafts/'+id+'/runtime');const row=ov.drafts.find(x=>x.id===id)||{};if(draft!==d)return;await openDraft({id,baseVersion:row.baseVersion??0,hash:r.hash,data:r.data,evalCurrent:row.evalCurrent,evalPassed:row.evalPassed,sandboxRuns:row.sandboxRuns});}
   catch(e){msg(e.message||'The draft could not be opened.','error');}
  }
  function paintTop(){
@@ -296,9 +334,9 @@ function createStudio(){
   const sel=el.rbVersion;sel.replaceChildren();
   for(const v of [...ov.versions.map(x=>x.version),0])if(v!==a.version)sel.append(h('option',{value:String(v),text:v===0?'v0 (built-in default)':'v'+v}));
   el.rbGo.disabled=!!frozen()||!sel.options.length;
-  el.newBtn.textContent='New draft from v'+a.version;el.newBtn.disabled=!!frozen();
+  el.newBtn.textContent='New draft from v'+a.version;el.newBtn.disabled=!!frozen()||busy();
   const open=(ov.drafts||[]).filter(d=>d.status==='open');
-  el.resume.replaceChildren(...(open.length?[h('label',{for:'studioOpen',class:'tiny',text:'Open drafts'}),(()=>{const s=h('select',{id:'studioOpen'},open.map(d=>h('option',{value:d.id,text:dname(d.id)+' (from v'+d.baseVersion+')'})));return s;})(),(()=>{const b=h('button',{type:'button',class:'btn',id:'studioResume',text:'Open'});b.disabled=!!frozen();b.addEventListener('click',()=>resume(document.getElementById('studioOpen').value));return b;})()]:[]));
+  el.resume.replaceChildren(...(open.length?[h('label',{for:'studioOpen',class:'tiny',text:'Open drafts'}),(()=>{const s=h('select',{id:'studioOpen'},open.map(d=>h('option',{value:d.id,text:dname(d.id)+' (from v'+d.baseVersion+')'})));return s;})(),(()=>{const b=h('button',{type:'button',class:'btn',id:'studioResume',text:'Open'});el.openBtn=b;b.disabled=!!frozen()||busy();b.addEventListener('click',()=>resume(document.getElementById('studioOpen').value));return b;})()]:[]));
  }
  function rollbackGo(){
   const reason=el.rbReason.value.trim(),version=Number(el.rbVersion.value);el.rbMsg.textContent='';
@@ -340,7 +378,7 @@ function createStudio(){
   el.rb=h('details',{id:'studioRollback',class:'studio-rollback'},[h('summary',{text:'Roll back ▾'}),h('p',{class:'tiny muted',text:'Takes effect on the next interview; interviews in progress keep their version.'}),el.rbVersion,el.rbReason,el.rbGo,el.rbMsg]);
   el.work=h('div',{class:'studio-work'});el.preview=h('div',{class:'panel',id:'studioPreview'});
   el.save=h('button',{type:'button',class:'btn',id:'studioDraftSave',text:'Save'});el.validate=h('button',{type:'button',class:'btn',id:'studioValidate',text:'Validate'});
-  el.evaluate=h('button',{type:'button',class:'btn',id:'studioEval',text:'Run evaluation · 8 scenarios'});el.tryLive=h('button',{type:'button',class:'btn',id:'studioTry',text:'Try live ▶'});
+  el.evaluate=h('button',{type:'button',class:'btn',id:'studioEval',text:'Run evaluation · 8 scenarios'});el.tryLive=h('button',{type:'button',class:'btn',id:'studioTry',text:SANDBOX_OFF});
   el.consult=h('input',{type:'checkbox',id:'studioTryConsultant'});el.consult.checked=true;
   el.publish=h('button',{type:'button',class:'btn primary',id:'studioPublish',text:'Publish…'});el.discard=h('button',{type:'button',class:'btn',id:'studioDiscard',text:'Discard'});
   el.note=h('input',{type:'text',id:'studioNote','aria-label':'Publish note (required, up to 200 characters)',placeholder:'Publish note (required)'});

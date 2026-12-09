@@ -126,13 +126,25 @@ test('evaluate needs a valid draft', () => {
 });
 
 test('failures go to error, remember where to resume, and dismiss returns there', () => {
-  const cases = [['saving', 'save_failed', 'dirty'], ['validating', 'validate_failed', 'saved'], ['evaluating', 'eval_failed', 'validated'], ['publishing', 'publish_failed', 'publishable'], ['loading', 'load_failed', 'loading']];
+  const cases = [['saving', 'save_failed', 'dirty'], ['validating', 'validate_failed', 'saved'], ['evaluating', 'eval_failed', 'validated'], ['publishing', 'publish_failed', 'saved'], ['loading', 'load_failed', 'loading']];
   for (const [status, type, resume] of cases) {
     const r = studioTransition(stateFor(status), { type, message: 'The server said no.' });
     assert.equal(r.state.status, 'error', type);
     assert.equal(r.state.resume, resume, type);
     assert.equal(r.state.error.message, 'The server said no.');
     assert.deepEqual(r.effects, ['show_error']);
+  }
+  // A failed publish or validation must not leave stale gate flags behind: the draft resumes as merely saved.
+  for (const [status, type] of [['publishing', 'publish_failed'], ['validating', 'validate_failed']]) {
+    const r = studioTransition(at(status, { valid: true, evalPassed: true, sandboxOk: true }), { type, message: 'x' });
+    assert.equal(r.state.valid, false, type + ' valid');
+    assert.equal(r.state.evalPassed, false, type + ' evalPassed');
+    assert.equal(r.state.sandboxOk, false, type + ' sandboxOk');
+    assert.equal(r.state.resume, 'saved', type);
+    const back = studioTransition(r.state, { type: 'dismiss' });
+    assert.equal(back.state.status, 'saved');
+    assert.equal(canPublish(back.state), false);
+    assert.equal(studioTransition(back.state, { type: 'publish' }).ok, false, 'cannot publish after ' + type);
   }
   const back = studioTransition(at('error', { resume: 'dirty', error: { op: 'save', message: 'x' } }), { type: 'dismiss' });
   assert.equal(back.state.status, 'dirty');

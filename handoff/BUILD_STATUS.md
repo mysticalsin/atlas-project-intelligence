@@ -1730,3 +1730,18 @@ winloop.js:68 1
 - Green: `test/studio-audition.test.js` 9 pass. See the gate counts in the commit report; the page pin and CSP hashes are refreshed and `scripts/verify_page_build.sh` exits 0.
 - Browser: the audition checks are in `tests/interaction_studio_browser.py` (not run, Chromium cannot launch here, see ATL-69) and passed in the jsdom scratch run (49 checks).
 - Not a production-ready claim. No real voice was synthesized and the sample sentences were not listened to.
+
+### Session: 2026-12-09 / ATL-69/70 independent-review fixes (worktree branch worktree-agent-a370f126447e2cebc, from 17f680d)
+
+- Scope: `src/studio-ui.js`, `src/studio-machine.js`, `deploy/cloudflare-edge/src/app.js` (the audition block), tests, DESIGN.md, the ATL-60 decision line, page rebuild. No deploy, no provider call, no push.
+- A1: Try live is disabled with "Sandbox session not available yet (ATL-68)". Nothing sets `atlas.studio.testDraft` and no STUDIO TEST banner shows unless `bootstrap.studioSandbox === true` (default false; the Worker does not send it yet). The banner and key code stay behind that flag; a stale key is cleared. Nothing consumed the key before, so the old banner claimed a test that did not exist.
+- A2: every await in save, validate, evaluate, publish, discard, simulate, New draft and Open captures the draft and drops the result if another draft is open. New draft and Open are disabled while saving, validating, evaluating or publishing.
+- A3: Open has the unsaved-edits guard (also covers a failed save that resumes as dirty).
+- A4: `POST /api/studio/audition` with JSON `{voice,text}`; GET is no longer served. Order: not admin 403, origin and CSRF 403, AI off 503, input 400, budget 429. Synthesis is aborted after 10 s (`STUDIO_AUDITION_TIMEOUT_MS` overrides it in tests only) and answers a generic 502. The client sends `X-Atlas-CSRF` from bootInfo and a 15 s abort.
+- A5: Validate runs the plain check, then a second `{forPublish:true}` check; its errors (sandbox-only voice or model) show as blocking lines in the gate checklist and disable Publish. The plain check stays so a sandbox draft can still be evaluated.
+- A6: `validate_failed` and `publish_failed` clear valid, evalPassed and sandboxOk and resume to saved.
+- NITs: Open passes `sandboxRuns`; a refresh failure after a successful publish no longer reports publish_failed; the publish diff is computed from a fresh read of the active version before the confirm.
+- Red, before the code: `studio-machine.test.js` 1 fail (`expected 'saved', actual 'publishable'`); `studio-audition.test.js` 13 of 13 fail against the GET route (POST not served).
+- Green: `studio-machine.test.js` 12 pass; `studio-audition.test.js` 13 pass; root `node --test tests/*.test.js` 453 pass, 0 fail; edge `node --test test/*.test.js` 1278 tests, 1274 pass, 0 fail. `scripts/verify_page_build.sh` exit 0.
+- Not run: `tests/interaction_studio_browser.py` (Chromium cannot launch in this sandbox). Updated for the POST audition, the Try live disabled assertion, the stale-key assertion and the `forPublish` validate; it compiles. The studio-ui.js changes (A1, A2, A3, A5, NITs) have no fail-first evidence: there is no DOM test harness without a browser.
+- Not a production-ready claim. Sandbox sessions remain `BLOCKED` on ATL-68.

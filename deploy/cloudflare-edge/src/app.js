@@ -467,23 +467,30 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       try { return json(env, await classify(env, project)); }
       catch (e) { return e.status ? json(env, { error: e.message }, e.status) : json(env, { error: 'Scoring is unavailable right now. Try again shortly.' }, 502); }
     }
-    if (url.pathname === '/api/studio/audition' && request.method === 'GET') {
-      // Interaction Studio (ATL-70): one synthetic sentence in an allowlisted voice, so an admin hears it before choosing it. Admin only,
-      // off with AI, charged to the studio hourly budget after the input is checked. A Spanish voice goes through TTS_VOICE_ES, which is what the adapter reads.
+    if (url.pathname === '/api/studio/audition' && request.method === 'POST') {
+      // Interaction Studio (ATL-70): one synthetic sentence in an allowlisted voice, so an admin hears it before choosing it. A POST with a JSON body,
+      // so the text never reaches a URL (observability logs URLs) and a cross-site GET cannot spend the budget. Check order: admin 403, origin and CSRF 403,
+      // AI off 503, input 400, studio hourly budget 429. The call is aborted after 10 s. A Spanish voice goes through TTS_VOICE_ES, which is what the adapter reads.
       if (role !== 'admin') return json(env, { error: 'Only a verified admin can audition a voice.' }, 403);
+      const refused = sessionGuard(); if (refused) return refused;
       if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
-      const voice = url.searchParams.get('voice') || '', text = (url.searchParams.get('text') || '').trim();
+      const raw = await boundedText(request, 4096);
+      let body;
+      try { body = raw == null ? null : JSON.parse(raw); } catch { body = null; }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return json(env, { error: 'Invalid JSON.' }, 400);
+      const voice = typeof body.voice === 'string' ? body.voice : '', text = typeof body.text === 'string' ? body.text.trim() : '';
       const lang = VOICE_ALLOWLIST.en.includes(voice) ? 'en' : VOICE_ALLOWLIST.es.includes(voice) ? 'es' : null;
       if (!lang) return json(env, { error: 'That voice is not on the allowlist.' }, 400);
       if (!text || Array.from(text).length > 200) return json(env, { error: 'text is 1 to 200 characters.' }, 400);
       const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), Number(env.STUDIO_AUDITION_TIMEOUT_MS) || 10000);
       try {
-        const pcm = await workersAI(lang === 'es' ? { ...env, TTS_VOICE_ES: voice } : env).synthesize(text, voice, lang);
+        const pcm = await workersAI(lang === 'es' ? { ...env, TTS_VOICE_ES: voice } : env).synthesize(text, voice, lang, { signal: ctl.signal });
         return new Response(pcm, { headers: headers(env, { 'Content-Type': 'audio/L16;rate=24000' }) });
       } catch (e) {
         if (e?.code === 'AI_OFF') return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
         return json(env, { error: 'The sample could not be made. Try again shortly.' }, 502);
-      }
+      } finally { clearTimeout(timer); }
     }
     if (url.pathname === '/api/test-voice' && env.TEST_VOICE === '1' && request.method === 'GET') {
       // Test-only (off unless TEST_VOICE=1, and still behind Access): synthesizes a scripted consultant line
