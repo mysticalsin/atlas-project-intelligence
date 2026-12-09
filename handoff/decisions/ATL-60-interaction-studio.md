@@ -212,7 +212,7 @@ The first milestone Tony can use comes after ATL-69.
 - **Contradictions the lints cannot catch.** Mitigated only by the replay scenarios and a reviewed publish note. The residual risk is accepted.
 - **DeepSeek V4.1 Flash limits and latency.**
   - Cloudflare's limits page names 20 requests per minute per account for paid models. If that applies to this model, it caps how many interviews can run at once.
-  - **This must be measured before the pilot.** Rollback to Llama is one click.
+  - **This must be measured before the pilot.** Rollback to Llama is one click in the Studio, or one variable live: `TALKER_MODEL=@cf/meta/llama-3.3-70b-instruct-fp8-fast` (ATL-72, see `handoff/CONFIGURATION.md`). A 429 is surfaced as `rate_limited` and the retry backs off.
   - The model needs the Workers Paid plan or prepaid credits.
 - **Flux.** It is English only and sensitive to echo, so it is sandbox first and reversible per config.
 - **Model churn (410).** Allowlists live in code, the replay evaluation catches a dead model, and v0 stays available.

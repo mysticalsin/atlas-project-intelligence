@@ -69,9 +69,9 @@ function scenarios(api) {
   const synth = (fail = () => null) => async (text, _v, _l, o) => { if (cached(text)) return pcmFor(text); const f = fail(text, o); if (f) return f; return pcmFor(text); };
   const aiError = () => Object.assign(new Error('provider failure'), { name: 'AiError', code: 3040 });
   const TWO = ['One phrase of speech that goes on for a while. ', 'Two phrase of speech that goes on for a while too. '];
-  const adapterEnv = run => ({ TALKER_MODEL: 't', TTS_MODEL: 'tts', TTS_VOICE: 'v', AI: { run } });
+  const adapterEnv = (run, model = 't') => ({ TALKER_MODEL: model, TTS_MODEL: 'tts', TTS_VOICE: 'v', AI: { run } });
   const sse = chunks => new ReadableStream({ start(c) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); } });
-  const viaAdapter = (run, extra = {}) => { const a = adapter(adapterEnv(run)); return { chatStream: a.chatStream.bind(a), ...extra }; };
+  const viaAdapter = (run, extra = {}, model) => { const a = adapter(adapterEnv(run, model)); return { chatStream: a.chatStream.bind(a), ...extra }; };
   const needAdapter = () => { if (!adapter) throw Object.assign(new Error(adapterWhy), { na: true }); };
   return [
     { id: 'normal_10s_reply', expected: 10000, ai: { chatStream: say(REPLY_10S), synthesize: synth() } },
@@ -86,6 +86,9 @@ function scenarios(api) {
     { id: 'audio_halt_3s_mid_reply', expected: 10000, client: { mode: 'halt', haltS: 3, afterMs: 1500 }, ai: { chatStream: say(REPLY_10S), synthesize: synth() } },
     { id: 'final_sse_line_no_newline', expected: 'Hello there.'.length * MS_PER_CHAR,
       ai: () => { needAdapter(); return viaAdapter(() => sse(['data: {"response":"Hel"}\n\ndata: {"response":"lo there."}']), { synthesize: synth() }); } },
+    { id: 'deepseek_reasoning_interleaved', expected: 'Hello there.Next one.'.length * MS_PER_CHAR, // ATL-72: only content is spoken, reasoning and <think> are dropped
+      ai: () => { needAdapter(); const d = o => 'data: ' + JSON.stringify(o) + '\n\n';
+        return viaAdapter(() => sse([d({ choices: [{ delta: { reasoning_content: 'plan the reply' } }] }), d({ response: '<thi' }), d({ response: 'nk>hidden</think>Hello there.' }), d({ choices: [{ delta: { reasoning: 'more' } }] }), d({ choices: [{ delta: { content: ' Next one.' } }] }) ]), { synthesize: synth() }, '@cf/deepseek-ai/deepseek-v4.1-flash-1017'); } },
     { id: 'barge_in_mid_reply', expected: 2000, bargeInAtMs: 2000, ai: { chatStream: say(REPLY_10S), synthesize: synth() } },
   ].map(sc => ({ ...sc, greetingMs, fillerMs, TIME_UP }));
 }

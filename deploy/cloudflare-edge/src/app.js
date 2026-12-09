@@ -587,6 +587,37 @@ async function elevenLabs(env, text, lang, signal, fetcher = fetch) {
   return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
 }
 
+// ATL-72: the talker is DeepSeek V4.1 Flash by default. A reasoning model is asked for no reasoning (reasoning_effort 'none'; the field
+// is UNVERIFIED against the live schema, see handoff/BUILD_STATUS.md) and whatever reasoning still arrives is never spoken.
+export const REASONING_TALKERS = Object.freeze(['@cf/deepseek-ai/deepseek-v4.1-flash-1017']);
+const isReasoningTalker = model => REASONING_TALKERS.includes(model) || /deepseek/i.test(String(model));
+export const talkerOptions = model => (isReasoningTalker(model) ? { reasoning_effort: 'none' } : {});
+// Drops <think>...</think> spans from a text stream, also when a tag is split across chunks. Text outside a span passes through
+// byte-exact; only a possible tag prefix at the end of a chunk is held back until the next chunk (or end()) decides it.
+export class ThinkFilter {
+  constructor() { this.buf = ''; this.inside = false; }
+  static hold(buf, tag) { for (let n = Math.min(buf.length, tag.length - 1); n > 0; n--) if (tag.startsWith(buf.slice(buf.length - n))) return n; return 0; }
+  push(text) {
+    this.buf += text; let out = '';
+    for (;;) {
+      if (!this.inside) {
+        const i = this.buf.indexOf('<think>');
+        if (i >= 0) { out += this.buf.slice(0, i); this.buf = this.buf.slice(i + 7); this.inside = true; continue; }
+        const keep = ThinkFilter.hold(this.buf, '<think>');
+        out += this.buf.slice(0, this.buf.length - keep); this.buf = this.buf.slice(this.buf.length - keep); return out;
+      }
+      const i = this.buf.indexOf('</think>');
+      if (i >= 0) { this.buf = this.buf.slice(i + 8); this.inside = false; continue; }
+      this.buf = this.buf.slice(this.buf.length - ThinkFilter.hold(this.buf, '</think>')); return out;
+    }
+  }
+  end() { const rest = this.inside ? '' : this.buf; this.buf = ''; this.inside = false; return rest; }
+}
+// A 429 or a rate-limit message from the provider (Cloudflare lists about 20 requests a minute per account for some paid models).
+const isRateLimit = e => [e?.status, e?.code, e?.cause?.status].includes(429) || /\b429\b|rate.?limit|too many requests/i.test(String(e?.message || ''));
+const rateLimited = () => Object.assign(new Error('The talker is rate limited.'), { name: 'rate_limited', code: 429 });
+const cooldowns = new WeakMap(); // env.AI binding -> time before which the talker is not called again (the limit is per account)
+
 export function workersAI(env) {
   const bytesOf = async r => r instanceof Uint8Array ? r : r instanceof ArrayBuffer ? new Uint8Array(r)
     : r instanceof ReadableStream || r instanceof Response ? new Uint8Array(await new Response(r.body ?? r).arrayBuffer())
@@ -626,7 +657,19 @@ export function workersAI(env) {
       assertAiOn(env);
       // The call itself can hang before it returns the stream: race it against the signal, and cancel a stream that arrives late.
       const options = { ...(affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : {}), ...(signal ? { signal } : {}) };
-      const stream = await abortable(Promise.resolve(env.AI.run(env.TALKER_MODEL, { messages, stream: true, max_tokens: 300, temperature: 0.7 }, Object.keys(options).length ? options : undefined)), signal, s => { s?.cancel?.().catch?.(() => {}); });
+      // After a rate limit the Session's one retry must not hammer the provider: wait out what is left of a short backoff first.
+      const wait = (cooldowns.get(env.AI) || 0) - Date.now();
+      if (wait > 0) {
+        let timer; await abortable(new Promise(r => { timer = setTimeout(r, wait); }), signal).finally(() => clearTimeout(timer));
+      }
+      let stream;
+      try {
+        stream = await abortable(Promise.resolve(env.AI.run(env.TALKER_MODEL, { messages, stream: true, max_tokens: 300, temperature: 0.7, ...talkerOptions(env.TALKER_MODEL) }, Object.keys(options).length ? options : undefined)), signal, s => { s?.cancel?.().catch?.(() => {}); });
+      } catch (e) {
+        if (e?.name !== 'AbortError' && isRateLimit(e)) { if (env.AI && typeof env.AI === 'object') cooldowns.set(env.AI, Date.now() + (Number(env.TALKER_RATE_BACKOFF_MS) || 1500)); throw rateLimited(); } // typed; the provider's text stays out
+        throw e;
+      }
+      const think = isReasoningTalker(env.TALKER_MODEL) ? new ThinkFilter() : null;
       const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
       const stop = () => { reader.cancel().catch(() => {}); };
       if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
@@ -639,7 +682,7 @@ export function workersAI(env) {
         try {
           const j = JSON.parse(payload), reason = j.choices?.[0]?.finish_reason ?? j.finish_reason, d = j.response ?? j.choices?.[0]?.delta?.content;
           if (typeof reason === 'string' && reason) onFinish?.(reason);
-          if (d) yield d;
+          if (typeof d === 'string' && d) { const t = think ? think.push(d) : d; if (t) yield t; } // reasoning/reasoning_content/thinking fields are never read
         } catch { /* keep-alive or partial */ }
       };
       try {
@@ -647,6 +690,7 @@ export function workersAI(env) {
           const { value, done } = await reader.read();
           if (done) { // a last line with no trailing newline still counts
             for (const d of parse(buffer.trim())) yield d;
+            if (think) { const rest = think.end(); if (rest) yield rest; }
             return;
           }
           buffer += value;
@@ -654,7 +698,7 @@ export function workersAI(env) {
           while ((cut = buffer.indexOf('\n')) >= 0) {
             const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
             for (const d of parse(line)) yield d;
-            if (finished) return;
+            if (finished) { if (think) { const rest = think.end(); if (rest) yield rest; } return; }
           }
         }
       } finally {

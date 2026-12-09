@@ -942,8 +942,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/voice-bench.mjs",
-      "bytes": 13104,
-      "sha256": "771589a9f2f7eb2cc459594b7a5a8214de8e041fcf50eeeb3a86197c1ed9085b"
+      "bytes": 13759,
+      "sha256": "86b69ccc68357ffe2eef062e9ef84a029c88ec61d851b713e9d2dd653c1a61bc"
     },
     {
       "path": "deploy/cloudflare-edge/entra/README.md",
@@ -967,8 +967,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 55895,
-      "sha256": "8e76d2f6559cbb021a6b29c9233968e620f1c0c64a1248adb020a9bd3ad4396b"
+      "bytes": 59347,
+      "sha256": "7cb29a3b0108f53624b5cbc7b895b7c4008ca876506fdc33fae6a479daef343b"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1057,8 +1057,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/interaction.js",
-      "bytes": 23427,
-      "sha256": "27190ed7aebe0a833ccbd04b794ade5b6f835d73d6a6c7e445b111fa89ae0fd0"
+      "bytes": 23473,
+      "sha256": "6df1da9bc29ff234f71139ff0bde13d1bff2c2c5bc3a0e2e68d48c21632aee1d"
     },
     {
       "path": "deploy/cloudflare-edge/src/invitation.js",
@@ -1488,7 +1488,7 @@
     {
       "path": "deploy/cloudflare-edge/test/interaction.test.js",
       "bytes": 21520,
-      "sha256": "66223ca4cf643c04b7e098eed2489e50f526d67334048250d5a30044b35e6f45"
+      "sha256": "17d5eb84efadfbe92b8491fda29f7ff1b126a8598cf404eb29a7b814251ad539"
     },
     {
       "path": "deploy/cloudflare-edge/test/invitation-closed-code.test.js",
@@ -1842,8 +1842,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/studio.test.js",
-      "bytes": 41679,
-      "sha256": "d6843a9e01a85458c27d395e6a3a37a13784c87135736b6af77426fde81e840e"
+      "bytes": 41823,
+      "sha256": "67edfc5f4c76b593969eb9975d95e7357ac7c093bce4e7efca28af3c28be1fb1"
     },
     {
       "path": "deploy/cloudflare-edge/test/sweep01-a-logic.test.js",
@@ -1854,6 +1854,11 @@
       "path": "deploy/cloudflare-edge/test/sweep01-g1-scrub-props.test.js",
       "bytes": 6905,
       "sha256": "c6f521c07b5e68a7fff4d3340dbeaa8fac31636a5beae8a254b40c86e6a28f06"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/talker-adapter.test.js",
+      "bytes": 6257,
+      "sha256": "219499482cca980677e4b66dcffbda83c927bac4700452faa8d29fc11605b845"
     },
     {
       "path": "deploy/cloudflare-edge/test/teams.test.js",
@@ -1877,8 +1882,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-bench.test.js",
-      "bytes": 2537,
-      "sha256": "943346944c89db69b00d05e5fd85d73b9b44f09cfea640d62d7a1168e4e6b017"
+      "bytes": 2571,
+      "sha256": "ca35fab18c42b994ecc7325daf029224881cf9987660cc2af42e8093de41af75"
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-observability.test.js",
@@ -2202,8 +2207,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/wrangler.jsonc",
-      "bytes": 3481,
-      "sha256": "79082d8e72540ec773016286552f98cae3fd9d847871898ca80c8b29e8f1f51f"
+      "bytes": 3635,
+      "sha256": "db0b3c9117913598c6c1f9cab11f1ce8111924626624fa38ecf1d040ff9fa38d"
     },
     {
       "path": "deploy/cloudflare/README.md",
@@ -2452,8 +2457,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 387772,
-      "sha256": "cc5dabef5d5a2cbbe673c1f8cecae91431c662764c379086cdeb53d9bdfd04db"
+      "bytes": 388845,
+      "sha256": "36604a75e22596e565595c909b0859d93e5bae965865210ff460b0a1cb7b1916"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2472,8 +2477,8 @@
     },
     {
       "path": "handoff/CONFIGURATION.md",
-      "bytes": 16578,
-      "sha256": "ba23db431490b1738bd2af572f9f9c4854c4f4d8a1383320bc69ad0aca5edab8"
+      "bytes": 17649,
+      "sha256": "8da9b46823cfb4c2ebf5abb47249cb6da33fb72258d19b5c74f40f41ea49bb83"
     },
     {
       "path": "handoff/CURRENT_STATUS.md",
@@ -2502,8 +2507,8 @@
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
-      "bytes": 17499,
-      "sha256": "079b994706caaea209ce84e5c797acb7a2269e102d9cee60102845e5d30b9340"
+      "bytes": 17694,
+      "sha256": "ba99e76997dbd20f2a3d0e306cb60400daa5741efc346f7ae1f6ae2c6f4aa61f"
     },
     {
       "path": "handoff/decisions/ATL-74-openai-google-voices.md",

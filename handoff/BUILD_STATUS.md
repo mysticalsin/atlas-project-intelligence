@@ -1806,3 +1806,9 @@ winloop.js:68 1
 - Red, before the fixes: `s2s-engines.test.js` 12 failing tests, `voice-providers.test.js` 7 failing tests (see the report for excerpts).
 - Green: `test/s2s-engines.test.js` 22 pass, `test/voice-providers.test.js` 21 pass; edge `node --test test/*.test.js` 1310 tests, 1306 pass, 0 fail, 4 skipped; root `node --test tests/*.test.js` 441 pass, 0 fail; `pytest tests/test_edge.py tests/test_privacy_config.py` 31 passed.
 - Still UNVERIFIED: that Gemini Live accepts `x-goog-api-key` on the upgrade; Google direct TTS stream form (SSE would need a parser); the real host of the Workers AI URL form. Not a production-ready claim.
+
+## ATL-72 DeepSeek V4.1 Flash as the default talker (2026-12-09, builder, fakes only)
+- Changed: `deploy/cloudflare-edge/src/app.js` (chatStream: `reasoning_effort: none` for DeepSeek, `ThinkFilter`, reasoning fields never read, rate limit typed `rate_limited` with cooldown for the Session's retry), `wrangler.jsonc` (TALKER_MODEL = DeepSeek), `src/interaction.js` (DEFAULT_V0.talker.model = DeepSeek, so the v0 hash changed), `dev/voice-bench.mjs`, `test/talker-adapter.test.js`, `test/interaction.test.js`, `handoff/CONFIGURATION.md`, `handoff/decisions/ATL-60-interaction-studio.md`.
+- UNVERIFIED (no Cloudflare docs tool in this run): the `reasoning_effort` field name and value on this model, its stream shape, its 429 error form. No live call was made.
+- Must be checked live: first-token latency, quality on the 8 Studio scenarios, the 20 requests per minute account limit under concurrent interviews.
+- Not done (session.js is out of scope): the metric carries `code 429, name rate_limited`; a string code `rate_limited` needs a session.js change to `errorCode`.

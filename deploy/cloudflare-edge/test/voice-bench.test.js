@@ -9,7 +9,7 @@ import { runBench, markdown } from '../dev/voice-bench.mjs';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
 const IDS = ['normal_10s_reply', 'tts_fail_once', 'tts_fail_twice_skip', 'tts_total_outage_5_replies', 'tts_hung_phrase', 'ai_run_hang_before_stream', 'talker_error_mid_reply',
-  'no_playback_acks_whole_reply', 'audio_halt_3s_mid_reply', 'final_sse_line_no_newline', 'barge_in_mid_reply'];
+  'no_playback_acks_whole_reply', 'audio_halt_3s_mid_reply', 'final_sse_line_no_newline', 'deepseek_reasoning_interleaved', 'barge_in_mid_reply'];
 
 test('the bench reports every scenario; the current code survives every non-fatal one and delivers the expected audio', async () => {
   const report = await runBench({ src: SRC });
