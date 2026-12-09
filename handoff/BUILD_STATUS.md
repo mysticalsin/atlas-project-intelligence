@@ -14,6 +14,19 @@
 - `deploy/cloudflare-edge/src/studio-scenarios.js`: no-contact-or-price now also fails a reply that reads out an email address or a phone number (international, bracketed or dashed form; spaced amounts such as 12 000 000 are left alone). New export `statesContact`.
 - Fail-first: the three property tests were `todo` because they failed on the old code (counterexamples in the property-test entry below); the `todo` marks are removed and they now pass.
 - Commands: root `node --test tests/*.test.js` 457 pass, 0 fail, 0 todo; edge `node --test test/*.test.js` 1413 tests, 1409 pass, 0 fail, 4 skipped, 0 todo.
+## 2026-12-09 — ATL-81 Go load generator and local target (on `day1/atl-00-03-05-foundations` 5a81850)
+
+Built `tools/loadgen/` (Go module `atlas/loadgen`, standard library only: own histogram, own RFC 6455 client, no go.sum) and `deploy/cloudflare-edge/dev/local-server.mjs` (real edge `handle()`, real `Library` on a file-backed `node:sqlite` DB, real voice `Session` behind a WebSocket, fake AI, loopback only, every outbound fetch refused). Only other change: `test/sqlite.js` `memorySql(file)` takes an optional file path (WAL, synchronous NORMAL); tests pass nothing. Target guard refuses non-local hosts unless `--i-have-authorization` and a whole-word staging or dev name; voice is disabled off local (paid Workers AI); staging capped at 50 journeys/s. See `tools/loadgen/README.md`.
+
+**Verdict: 100,000 users is NOT proven, and locally the single store is the first wall.** Local numbers (one Node process, loopback, fake AI) are per-request cost and the one-LibraryStore serialization ceiling, not Cloudflare numbers. The laptop ran at load average 25 to 300 on 10 cores (other agents), so latencies are inflated and generator limits could not always be separated; each run says so.
+
+- Identities: a 100,000-identity reader run (445 req/s achieved, 48% errors, mostly connection resets while the server loop stalled up to 4.9 s) touched all 100,000 identities. It shows the identity path scales; it does not show 100,000 users served well.
+- Write path is the wall: profiled author traffic spends about 22% self time in the pure-JS SHA-256 of the audit chain (`src/audit-chain.js` `sha256Bytes`) plus about 15% in the SQL text guard (`src/sql-text.js`), on one thread. Seeding writes slowed from 155 stories/s (first 200) to 7 stories/s (1,500 stories, 227 s): cost per write grows with store size. A mixed ladder (62% reader, 25% author, 3% admin, 500 seeded stories) was clean at 4 journeys/s (about 12 requests/s, p99 under 250 ms) and saturated the single thread at 8 journeys/s.
+- Reads scan the store: `list`/`search` p50 went from about 2 ms (no stories) to 60 to 110 ms (500 stories) under load.
+- Voice alone is cheap per session when the machine is quiet: 357 sessions in 25 s with zero errors, turn latency 1.45 s flat (includes the end-of-turn wait). In the contended ramp the generator itself fell behind (microphone tick lag p99 3.6 s), so a voice ceiling is not established.
+- Not built or not done: wrangler dev run, Cloudflare Durable Object numbers, staging run (needs Tony), many-identity staging auth, multi-tenant sharding. Where the Cloudflare design would differ: one LibraryStore DO is one thread too (SCALE_PLAN sharding is the lever).
+
+Gates: `cd tools/loadgen && go vet ./... && go test ./...` (18 tests); edge and root suites reported in the commit message and hand-off.
 
 ## 2026-12-09 — ATL-76 three implicit state machines (on `day1/atl-00-03-05-foundations`, from bbff3d1)
 

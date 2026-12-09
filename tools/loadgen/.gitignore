@@ -1,0 +1,8 @@
+# Build outputs and run results are never committed
+/loadgen
+/atlas-loadgen-bin
+*.test
+*.out
+*.prof
+/out/
+/results/

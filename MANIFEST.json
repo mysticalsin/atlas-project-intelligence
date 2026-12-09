@@ -956,6 +956,11 @@
       "sha256": "21c72ea3360aeeceaa6fa024ccee297424eed08875a4ca8d4eceaeba84d68ffb"
     },
     {
+      "path": "deploy/cloudflare-edge/dev/local-server.mjs",
+      "bytes": 19087,
+      "sha256": "678e8f34daf408e982ccf4f7273a768970fdc04331bc3f20f39ed98de05ebac9"
+    },
+    {
       "path": "deploy/cloudflare-edge/dev/page-guard.mjs",
       "bytes": 804,
       "sha256": "9513a76cd8c7e816cf0a8e47119d60ac0c2b30552462f618f38e3eb1b9d79553"
@@ -2072,8 +2077,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/sqlite.js",
-      "bytes": 3496,
-      "sha256": "2a05856f5cadc477026cff08d3a3617f8b8db806b88e234134780e13ff90ca01"
+      "bytes": 3866,
+      "sha256": "42f93f044697fe1927e112209c27510f72201586ebbca543bff64df578b9ab62"
     },
     {
       "path": "deploy/cloudflare-edge/test/studio-audition.test.js",
@@ -2722,8 +2727,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 414086,
-      "sha256": "be190b7fd2873ac134c34e0d88f48fc50d8aad20dd9ae4a6b77ccd68e1d2d9a8"
+      "bytes": 416896,
+      "sha256": "94b9d6828a49531f43ef740d0abe1edeeceb07d58fec10512fe97c0f812d28ba"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -4034,6 +4039,106 @@
       "path": "tests/zero_config_edge_browser.py",
       "bytes": 36175,
       "sha256": "db7bb55b3caf2c897c58882d68cfa9365acde3967c416fa68fa1d0d9c69b2073"
+    },
+    {
+      "path": "tools/loadgen/.gitignore",
+      "bytes": 116,
+      "sha256": "b8860354583b01cf589d2c00ecec2eceb0b56e572b47442cd3357ca1a42ad240"
+    },
+    {
+      "path": "tools/loadgen/README.md",
+      "bytes": 7560,
+      "sha256": "8ac494abbb2cf707432cfa4d87f84072ea95da0294e3d92e0afa4a7f77c909b0"
+    },
+    {
+      "path": "tools/loadgen/go.mod",
+      "bytes": 30,
+      "sha256": "ce6a87474dd5f0589945e780b99e8e18335548dcefb07deec2879434d84cc9af"
+    },
+    {
+      "path": "tools/loadgen/guard.go",
+      "bytes": 3995,
+      "sha256": "b740217da1766e403893111cd39203d19d7c0b88eca48e6e254569659eeea05f"
+    },
+    {
+      "path": "tools/loadgen/guard_test.go",
+      "bytes": 3079,
+      "sha256": "40a1375eff6ea1d267cb50e99dbf60a2dba0f0f07f9f7f916676bb0517a97048"
+    },
+    {
+      "path": "tools/loadgen/hist.go",
+      "bytes": 3012,
+      "sha256": "c32e883247614259829819868a5dbf0e6b556032785ef2f83586a3c91a2bc137"
+    },
+    {
+      "path": "tools/loadgen/hist_test.go",
+      "bytes": 2103,
+      "sha256": "04d2afc72411a13c3e08f8f4901326a988d199381ec900702fdf586aded8b8b6"
+    },
+    {
+      "path": "tools/loadgen/main.go",
+      "bytes": 8337,
+      "sha256": "f1aa7af41e00bc4c0393e4a938c16f3c34f557227daf2768d43c3e874340df05"
+    },
+    {
+      "path": "tools/loadgen/metrics.go",
+      "bytes": 4487,
+      "sha256": "4b4d215da23e88da2effb9f47ffd769a9b8030fe69117b95da4788e05949520c"
+    },
+    {
+      "path": "tools/loadgen/report.go",
+      "bytes": 10981,
+      "sha256": "bcb4dd576c384db7dba08338a011d9231643c5c06d3bec530fc76cbf24991e50"
+    },
+    {
+      "path": "tools/loadgen/run-local.sh",
+      "bytes": 1600,
+      "sha256": "e3b693df4b985e183f19781c2b3aa37e067b24b6dc851b39cf9feb448f22ab62"
+    },
+    {
+      "path": "tools/loadgen/runner.go",
+      "bytes": 13543,
+      "sha256": "7a32d507f308d550078289cb46d70b764f914ddf8c98906a41f069ebc2e485ad"
+    },
+    {
+      "path": "tools/loadgen/scenario.go",
+      "bytes": 10083,
+      "sha256": "6aaf1a8586f7b4a8dc899e5821be4d13910ae6b5617adc3886fe6f343ee16600"
+    },
+    {
+      "path": "tools/loadgen/scenario_test.go",
+      "bytes": 5188,
+      "sha256": "dfae75525f6209ce04c7f210bd5b415a25dc48cf81feab51d87953777501ce66"
+    },
+    {
+      "path": "tools/loadgen/scenarios/ladder-library.json",
+      "bytes": 565,
+      "sha256": "07d7b3935d3e4e16523fcc061905b5c68604cd697daeb8c205f8cad5a86697e3"
+    },
+    {
+      "path": "tools/loadgen/scenarios/users100k-readers.json",
+      "bytes": 451,
+      "sha256": "709dfe8e7b7c46318babfa9c510c997dde9882915e6a24e2bc70d839e607cc1b"
+    },
+    {
+      "path": "tools/loadgen/scenarios/voice-ramp.json",
+      "bytes": 605,
+      "sha256": "0553084f69fbc289ae528b623a6840015fa6afc1529fa4412ebc54490d257b4a"
+    },
+    {
+      "path": "tools/loadgen/serverstats.go",
+      "bytes": 1659,
+      "sha256": "55ef81f75c03d6a19620609b4e928e7feb5ed4f382da05fdabff5cad551937c0"
+    },
+    {
+      "path": "tools/loadgen/voice.go",
+      "bytes": 10747,
+      "sha256": "cfa00e3f90bed5492828268e586d7ad155366f468995936643c72ff01d68ea9c"
+    },
+    {
+      "path": "tools/loadgen/ws.go",
+      "bytes": 5118,
+      "sha256": "88f7da7e63de8e51bc9b5b7e3ecee0065bf0ce600057af5262b8d0acb2262ebb"
     }
   ]
 }
