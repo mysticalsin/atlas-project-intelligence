@@ -5,6 +5,7 @@
 // threshold and the weights are uncalibrated pilot values.
 // One deliberate difference: jev.py refuses a story without `eligible: true`; here the caller has already limited
 // the stories to published references the user may see, and the story shape of §F1.5 carries no such flag.
+import { scoringConfigured, scoringTarget, SCORING_THRESHOLDS, thresholdStatusOf } from './scoring-backend.js';
 export const RUBRIC_VERSION = 'customer-value-v1';
 export const DIMENSIONS = {
   problem_fit: ['Does the story address this customer problem and business stakes?', 0.30],
@@ -14,8 +15,8 @@ export const DIMENSIONS = {
   recency: ['Is the dated approach and evidence sufficiently current for the stated situation?', 0.10],
 };
 export const LEVELS = ['No relevant support or missing context', 'Weak or indirect match', 'Partial match with material caveats', 'Strong supported match', 'Direct supported match with transferable conditions'];
-export const REVIEW_THRESHOLD = 0.70;
-const ENDPOINT = 'https://api.typesafe.ai/v1/systemone', BODY_MAX = 65000, TIMEOUT_MS = 18000;
+export const REVIEW_THRESHOLD = SCORING_THRESHOLDS.typesafe.reviewThreshold; // 0.70; the table is keyed by backend
+const BODY_MAX = 65000, TIMEOUT_MS = 18000, PILOT_STATUS = 'pilot heuristic; calibrate on human-labelled customer/story pairs';
 const CUSTOMER_KEYS = ['problem', 'buyer', 'constraints', 'desired_outcome'];
 const SCOPED = ['id', 'title', 'revision', 'content_hash', 'sections', 'sources', 'tags', 'stage', 'kind'];
 const NOTICE = 'Model-estimated relevance, not probability of customer success. Weights are proposed and uncalibrated.';
@@ -111,8 +112,8 @@ export function shortlist(stories, customer, limit = 12) {
 // recommendedIds, method, rubricVersion, thresholdStatus }. Transport: POST, redirect 'manual', 18 s per attempt,
 // body <= 65,000 bytes, retry on 429/529 at most twice. Any failure throws; the caller falls back and says so.
 export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
-  if (!env?.TYPESAFE_API_KEY) return null;
-  const key = env.TYPESAFE_API_KEY, model = env.JEV_MODEL || 'jev-1.13.0';
+  if (!scoringConfigured(env)) return null;
+  const target = scoringTarget(env, { model: 'jev-1.13.0' }), model = target.model, th = target.thresholds, uncalibrated = thresholdStatusOf(env);
   return async (customer, stories) => {
     if (!isDict(customer) || CUSTOMER_KEYS.some(k => !pyStr(Object.hasOwn(customer, k) ? customer[k] : '').trim())) throw new Error('Supply problem, buyer, constraints and desired outcome before ranking');
     const keys = Object.keys(customer);
@@ -126,7 +127,7 @@ export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Pro
       if (new TextEncoder().encode(body).length > BODY_MAX) throw new Error('Story exceeds ranking context budget; prepare a reviewed shorter variant');
       let scored = null;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const r = await fetcher(ENDPOINT, { method: 'POST', redirect: 'manual', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
+        const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
         if ((r.status === 429 || r.status === 529) && attempt < 2) { await sleep(400 * 2 ** attempt); continue; }
         if (r.status !== 200) throw new Error('JEV unavailable; do not reuse a stale or synthetic rank');
         scored = parseResult(await r.json(), freshness);
@@ -134,10 +135,10 @@ export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Pro
       }
       if (scored === null) continue;
       scored.freshness = freshness;
-      Object.assign(scored, { id: story.id, revision: story.revision, content_hash: story.content_hash, title: story.title, review_required: scored.confidence < REVIEW_THRESHOLD || !freshness.known });
+      Object.assign(scored, { id: story.id, revision: story.revision, content_hash: story.content_hash, title: story.title, review_required: scored.confidence < th.reviewThreshold || !freshness.known });
       const fit = scored.dimensions.problem_fit.score, transfer = scored.dimensions.transferability.score;
       scored.fit_class = scored.review_required ? 'review-first' : Math.min(fit, transfer) < 2 ? 'poor-contextual-fit'
-        : Math.min(fit, transfer) >= 3 && scored.relevance_score >= 70 ? 'strong-contextual-fit' : 'partial-fit';
+        : Math.min(fit, transfer) >= 3 && scored.relevance_score >= th.strongScore ? 'strong-contextual-fit' : 'partial-fit';
       scored.caveats = [story.sections?.limitations ?? '', story.sections?.poor_fit ?? ''];
       scored.rationale = RATIONALE;
       result.push(scored);
@@ -145,6 +146,6 @@ export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Pro
     result.sort((a, b) => b.relevance_score - a.relevance_score);
     return { rankings: result, noStrongMatch: !result.some(s => s.fit_class === 'strong-contextual-fit'),
       recommendedIds: result.filter(s => s.fit_class === 'strong-contextual-fit').map(s => s.id), method: 'JEV typed scores + deterministic source-date proxy',
-      rubricVersion: 'customer-value-v2', thresholdStatus: 'pilot heuristic; calibrate on human-labelled customer/story pairs' };
+      rubricVersion: 'customer-value-v2', ...(uncalibrated ? { thresholdStatus: uncalibrated, thresholdNote: PILOT_STATUS } : { thresholdStatus: PILOT_STATUS }) };
   };
 }

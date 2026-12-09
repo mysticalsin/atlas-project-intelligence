@@ -139,6 +139,13 @@ Riva capture is separately consented; without it PersonaPlex can converse but do
 | `STORY_EDITOR_MODEL` | Empty disables external rewriting. Operator selects an approved structured-output model. Uses `OPENAI_API_KEY`. |
 | `TYPESAFE_API_KEY` | Server-only TypeSafe authorization. Missing key must never produce a fabricated score. It enables five paths (story rating, private-memory relevance, the next-question ranker, project classification, bid ranking) plus the admin connection test; **only story rating asks per-owner consent** (`jevRating`). See `docs/INTEGRATIONS.md` "TypeSafe (JEV)". |
 | `JEV_MODEL` | Example candidate `jev-1.13.0`; confirm API/account availability. Not claimed as latest. Story rating does **not** read it: it pins `jev-1.13.0` in `rating.js`, so setting `JEV_MODEL` for another path never re-pins story rating or invalidates its calibration. |
+| `SCORING_BACKEND` | ATL-83. `typesafe` (default, unchanged behaviour) or `kev`. Anything else is refused and every scoring path falls back as it does with no key. One helper (`src/scoring-backend.js`) resolves URL, key, model and headers for all six call sites. See `handoff/decisions/ATL-83-scoring-backend.md`. |
+| `JEV_BASE_URL` | Optional, typesafe only. Default `https://api.typesafe.ai/v1/systemone`. Must be https with no credentials, query or fragment. |
+| `KEV_BASE_URL` | Required when `SCORING_BACKEND=kev`. A full `/v1/systemone` URL, https, no credentials, query or fragment (the check refuses anything else). |
+| `KEV_API_KEY` | Server-only Bearer key for the Kev server (name only here; value from the secret store). Not the same as `TYPESAFE_API_KEY`: a TypeSafe key never configures Kev. |
+| `KEV_MODEL` | Model id sent to Kev on every route. Default `kev-4b`. Story rating's `jev-1.13.0` pin applies to typesafe only. |
+| `KEV_ALLOW_NO_KEY` | `1` lets Kev run without a key (no Authorization header). **Dev only**, for a local Kev on loopback; never set it where `DATA_MODE=production`. |
+| `KEV_PROCESSOR_APPROVED` | `1` only after Kev is an approved processor (`docs/privacy/PROCESSORS.md`, currently pending). With `SCORING_BACKEND=kev` and `DATA_MODE=production` and this unset, scoring is refused (not configured), not silently routed. |
 
 JEV's four required brief fields are `problem`, `buyer`, `constraints`, `desired_outcome`. Only current eligible `customer-anonymized` stories enter this route after explicit consent. The Graphify consumer has no runtime environment variable because native Graphify execution is not part of this application.
 

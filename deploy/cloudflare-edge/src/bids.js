@@ -14,6 +14,7 @@ import { parseJSON, numbersIn, candidateCard, rankPool, retrievalOf } from './re
 import { claimSummary, confirmationStatus } from './claims.js';
 import { listForBid, ensure as ensureGaps } from './gaps.js';
 import { customerJev } from './customer-jev.js';
+import { scoringConfigured, scoringLabel } from './scoring-backend.js';
 import { winSignals, proofTypeOf } from './winloop.js';
 
 export const READY = true;
@@ -358,9 +359,9 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
   // JEV ranks only with all four customer fields; one the brief did not give is named, never reported as a JEV failure.
   const missing = CUSTOMER.filter(k => !customer[k].trim()).map(k => k.replace('_', ' '));
   let fellBack = '';
-  if (jev && env?.TYPESAFE_API_KEY && missing.length)
+  if (jev && scoringConfigured(env) && missing.length)
     fellBack = ` (JEV not asked: no ${missing.length > 1 ? missing.slice(0, -1).join(', ') + ' or ' + missing.at(-1) : missing[0]} was taken from the brief; ranked by Workers AI)`;
-  else if (jev && env?.TYPESAFE_API_KEY) {
+  else if (jev && scoringConfigured(env)) {
     try {
       const stories = kept.map((k, i) => ({ id: k.row.id, title: views[i].title, revision: k.row.revision, content_hash: k.row.content_hash,
         sections: { challenge: cards[i].challenge, contribution: cards[i].contribution, outcome: cards[i].outcome, customer_fit: cards[i].relevance },
@@ -369,7 +370,7 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
       const shown = out.rankings.filter(s => s.fit_class !== 'poor-contextual-fit' && byId.has(s.id)).slice(0, limit);
       const verdict = out.rankings.some(s => s.fit_class === 'strong-contextual-fit') ? 'strong' : shown.length ? 'partial' : 'none';
       const score = (s, k) => Number(s.dimensions[k].score).toFixed(1);
-      return { verdict, method: retrieval + ' + JEV', coverage: cover(reqs, [], [], 'unknown'), note: verdict === 'none' ? NOTE.none + ' ' + NOTE.jev : NOTE.jev,
+      return { verdict, method: retrieval + ' + ' + scoringLabel(env), ...(out.thresholdNote ? { thresholdStatus: out.thresholdStatus } : {}), coverage: cover(reqs, [], [], 'unknown'), note: verdict === 'none' ? NOTE.none + ' ' + NOTE.jev : NOTE.jev,
         results: shown.map(s => ({ ...base(s.id), relevance: Math.round(s.relevance_score), covers: [], transferable: [], fitClass: s.fit_class,
           why: `JEV estimate: problem fit ${score(s, 'problem_fit')}/4, transferability ${score(s, 'transferability')}/4, evidence ${score(s, 'evidence')}/4, decision value ${score(s, 'decision_value')}/4.`,
           caveat: s.review_required ? 'Review first: low model confidence or undated evidence.' : '' })) };
