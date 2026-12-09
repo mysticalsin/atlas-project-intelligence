@@ -651,6 +651,11 @@
       "sha256": "bd18301ff2b9c47708670290b7d9f6fca1a69f7866600537d8f3071bb55050e9"
     },
     {
+      "path": "DESIGN.md",
+      "bytes": 5592,
+      "sha256": "a6b32e9ff5f2f0f6efb90a2f9aa4587a23b423fc2cfbd963554824aa690d9b1c"
+    },
+    {
       "path": "Makefile",
       "bytes": 1916,
       "sha256": "a8625edc3eec8bd3a37a87b5af306d08b525ec82df6050b7c7028604de80f140"
@@ -2384,6 +2389,11 @@
       "path": "handoff/decisions/ATL-00-platform-and-scope.md",
       "bytes": 3992,
       "sha256": "7b164ad459c2b2587e80f567550879b733117d357be8ea0e82697806f2aac0bc"
+    },
+    {
+      "path": "handoff/decisions/ATL-60-interaction-studio.md",
+      "bytes": 17169,
+      "sha256": "ab6b6aebc472f73d1be4d7356cd48b5df239e99fb8c76388612f67c6fe8889f3"
     },
     {
       "path": "handoff/decisions/M-1-wiki-export-csp.md",
