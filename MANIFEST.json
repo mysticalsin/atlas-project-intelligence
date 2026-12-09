@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 987553,
-      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
+      "bytes": 987558,
+      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 987553,
-      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
+      "bytes": 987558,
+      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 987553,
-      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
+      "bytes": 987558,
+      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 987553,
-      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
+      "bytes": 987558,
+      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
     },
     {
       "path": "CLAUDE.md",
@@ -958,7 +958,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "0c17f06fac3892c2ff3aed2ab56149392ef29b8e5781e5160b0238741cd27afc"
+      "sha256": "e1bad2416cff760013d990a551e9f96a0ba4897edc8e4b844c5302eadf39ed41"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -1023,7 +1023,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "05d8617a7937124381ae0b8ddab3887dd072efb2a86c6f31dcf61a05f0878abd"
+      "sha256": "683ecc62eec0bb07e6a23e6fbc7460ec066d00b6dee7f71346d8ce75531cf310"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -3142,8 +3142,8 @@
     },
     {
       "path": "src/studio-ui.js",
-      "bytes": 41125,
-      "sha256": "8f845df1b5079b234d44d5226ee771a3aa693beca6487362ddd2aba6a5879a55"
+      "bytes": 41130,
+      "sha256": "bcde4ca7dfed2489ee896c99d30525842a7094325585bfca75cf102717f3a2ca"
     },
     {
       "path": "src/styles.css",
@@ -3362,8 +3362,8 @@
     },
     {
       "path": "tests/interaction_studio_browser.py",
-      "bytes": 31391,
-      "sha256": "d49f513c1ec2f25462344c5690b1e90d683ef1d5429220f56a5e711b60819946"
+      "bytes": 31603,
+      "sha256": "27bac23bd050e3d5e48c5b7bbce9c9664746e8ba6d1b98a688b0511e7af98d74"
     },
     {
       "path": "tests/jev_rating_browser.py",

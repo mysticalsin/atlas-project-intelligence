@@ -380,7 +380,7 @@ function createStudio(){
   el.rbVersion=h('select',{id:'studioRollbackVersion','aria-label':'Version to roll back to'});el.rbReason=h('input',{type:'text',id:'studioRollbackReason','aria-label':'Reason for the rollback (required)',placeholder:'Reason (required, up to 200 characters)'});
   el.rbGo=h('button',{type:'button',class:'btn',id:'studioRollbackGo',text:'Roll back…'});el.rbGo.addEventListener('click',rollbackGo);el.rbMsg=h('p',{class:'tiny',role:'status'});
   el.rb=h('details',{id:'studioRollback',class:'studio-rollback'},[h('summary',{text:'Roll back ▾'}),h('p',{class:'tiny muted',text:'Takes effect on the next interview; interviews in progress keep their version.'}),el.rbVersion,el.rbReason,el.rbGo,el.rbMsg]);
-  el.work=h('div',{class:'studio-work'});el.preview=h('div',{class:'panel',id:'studioPreview'});
+  el.work=h('div',{class:'studio-work'});el.preview=h('div',{class:'panel',id:'studioDraftPreview'});
   el.save=h('button',{type:'button',class:'btn',id:'studioDraftSave',text:'Save'});el.validate=h('button',{type:'button',class:'btn',id:'studioValidate',text:'Validate'});
   el.evaluate=h('button',{type:'button',class:'btn',id:'studioEval',text:'Run evaluation · 8 scenarios'});el.tryLive=h('button',{type:'button',class:'btn',id:'studioTry',text:SANDBOX_OFF});
   el.consult=h('input',{type:'checkbox',id:'studioTryConsultant'});el.consult.checked=true;

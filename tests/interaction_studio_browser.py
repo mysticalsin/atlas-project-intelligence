@@ -165,14 +165,14 @@ with sync_playwright() as pw:
           and s.locator('[data-path="voice.en"] option').count() == len(ALLOW['voices']['en']) and s.locator('[data-path="voice.es"] option').count() == len(ALLOW['voices']['es']))
     check('Flux is offered as English, sandbox', 'sandbox' in s.locator('#studioTurnEngine').inner_text().lower())
     # validate: preview with locked parts that cannot be edited
-    s.locator('#studioValidate').click(); s.locator('#studioPreview .studio-locked').first.wait_for()
+    s.locator('#studioValidate').click(); s.locator('#studioDraftPreview .studio-locked').first.wait_for()
     s.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
     check('validate runs the plain check and then the publish check ({forPublish: true}), so sandbox-only items block the gate',
           VALIDATES[-2:] == [{}, {'forPublish': True}])
-    locked = s.locator('#studioPreview .studio-locked')
+    locked = s.locator('#studioDraftPreview .studio-locked')
     check('locked sections are shown greyed with a reason and are not editable',
-          locked.count() >= 2 and s.locator('#studioPreview .studio-locked input, #studioPreview .studio-locked textarea, #studioPreview [contenteditable]').count() == 0
-          and 'Locked' in locked.first.inner_text() and s.locator('#studioPreview .studio-editable').count() >= 1)
+          locked.count() >= 2 and s.locator('#studioDraftPreview .studio-locked input, #studioDraftPreview .studio-locked textarea, #studioDraftPreview [contenteditable]').count() == 0
+          and 'Locked' in locked.first.inner_text() and s.locator('#studioDraftPreview .studio-editable').count() >= 1)
     # 5. dirty disables Publish, evaluation unlocks it
     check('after Validate the gate says valid and evaluation not run', '✓' in s.locator('#studioGate').inner_text() and 'Evaluation not run' in s.locator('#studioGate').inner_text() and s.locator('#studioPublish').is_disabled())
     s.locator('#studioEval').click(); s.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Evaluation passed')")
@@ -261,7 +261,7 @@ with sync_playwright() as pw:
     m.locator('#adminTab-ops').click(); m.wait_for_timeout(50)
     log = m.evaluate('window.__cls')
     check('moving right slides the new panel in from the right, moving left from the left (no cross-fade)', 'adminPanel-health:tab-from-right' in log and 'adminPanel-ops:tab-from-left' in log)
-    m.evaluate("() => document.querySelector('#adminPanel-ops').classList.add('tab-from-right')")
+    m.evaluate("() => { const p = document.querySelector('#adminPanel-ops'); p.classList.remove('tab-from-left', 'tab-from-right'); void p.offsetWidth; p.classList.add('tab-from-right'); }")
     check('the slide animation is transform and opacity from a start scale of 0.97', m.evaluate(CSS, ['#adminPanel-ops', 'animationName']) == 'atlas-slide-from-right' and m.evaluate(CSS, ['#adminPanel-ops', 'animationDuration']) == '0.3s')
     m.evaluate("() => document.querySelector('#adminPanel-ops').classList.remove('tab-from-right')")
     check('the metric numbers use tabular numerals', 'tabular-nums' in m.evaluate(CSS, ['#adminPanel-ops .metric b', 'fontVariantNumeric']))
@@ -283,7 +283,9 @@ with sync_playwright() as pw:
     m.locator('#confirmDialog button', has_text='Cancel').click()
     m.locator('#adminTab-health').click(); m.locator('#healthOut table').wait_for()
     check('the health table uses tabular numerals and its rows stagger in', 'tabular-nums' in m.evaluate(CSS, ['#healthOut td', 'fontVariantNumeric']) and m.evaluate(CSS, ['#healthOut tbody tr', 'animationName']) == 'atlas-enter')
-    check('no element id is used twice with a draft open and every tab built', m.evaluate("() => { const ids=[...document.querySelectorAll('[id]')].map(e => e.id); return ids.length === new Set(ids).size; }"))
+    dup_ids = m.evaluate("() => { const ids=[...document.querySelectorAll('[id]')].map(e => e.id); return [...new Set(ids.filter((x, i) => ids.indexOf(x) !== i))]; }")
+    print('duplicate ids:', dup_ids)
+    check('no element id is used twice with a draft open and every tab built', dup_ids == [])
     # reduced motion: everything above is instant, the colour and text error cues stay
     rm = new_page(b); rm.emulate_media(reduced_motion='reduce'); open_studio(rm); make_draft(rm)
     STATE['errors'] = [{'path': 'persona.style', 'msg': 'Persona style is too long.'}]
