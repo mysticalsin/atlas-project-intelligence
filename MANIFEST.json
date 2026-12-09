@@ -962,8 +962,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/local-server.mjs",
-      "bytes": 19800,
-      "sha256": "8d8ec27e5b3f11846d02ca586378ef71141d114c67f222d95a1c101ef8202ab4"
+      "bytes": 22001,
+      "sha256": "814ec1baed1fa45a773dcc132a7ddd363749faf68cf9decf42552bb755caef85"
     },
     {
       "path": "deploy/cloudflare-edge/dev/migrate-local.mjs",
@@ -1829,6 +1829,11 @@
       "path": "deploy/cloudflare-edge/test/library.test.js",
       "bytes": 35230,
       "sha256": "fc3285d69961d8326f2bf2240787d50354d7fdd30b762f744330ae709c1d0aa9"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/local-server-tenant.test.js",
+      "bytes": 8292,
+      "sha256": "4646ec5ab9d131579684d29631b6998bb0bf57dc41b1199b323139bbaeff8c5c"
     },
     {
       "path": "deploy/cloudflare-edge/test/maint-fixture.js",
@@ -4222,8 +4227,8 @@
     },
     {
       "path": "tools/loadgen/README.md",
-      "bytes": 7560,
-      "sha256": "8ac494abbb2cf707432cfa4d87f84072ea95da0294e3d92e0afa4a7f77c909b0"
+      "bytes": 8848,
+      "sha256": "a77888fb4614623917de34eeb78faad419815835c564ee294eb2a504fb29bfed"
     },
     {
       "path": "tools/loadgen/go.mod",
@@ -4267,8 +4272,8 @@
     },
     {
       "path": "tools/loadgen/run-local.sh",
-      "bytes": 1600,
-      "sha256": "e3b693df4b985e183f19781c2b3aa37e067b24b6dc851b39cf9feb448f22ab62"
+      "bytes": 1762,
+      "sha256": "1a013b5433d330450c7cfbbbbc763cf3b707036aac2d148ba8b71ca98dad8427"
     },
     {
       "path": "tools/loadgen/runner.go",

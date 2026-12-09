@@ -3,7 +3,13 @@
 // AI that has realistic latencies. No network, no Cloudflare account, no paid provider: every fetch except the local key
 // directory is refused, and the Workers AI binding throws. Bound to 127.0.0.1 only; never deploy this file.
 //
-//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0]
+//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0] [--tenant <uuid> [--tenants N]]
+//
+// Tenant mode (--tenant, or LOADGEN_TENANT): the Worker env is a production-style tenant-enforced deployment (ATLAS_TENANT_ISOLATION
+// is not local-synthetic), so Library gets tenantEnforced:true and the indexed ATL-103/104 paths run instead of the whole-library
+// fallback. The tenant is NOT a header: the local Access token is signed with sub "<tid>:<oid>" and handle() derives the tenant from
+// the verified token (authz.tenantOf), exactly like Entra. --tenants N spreads virtual users over N tenant ids, deterministically by
+// email (tenant 0 is --tenant, the rest differ only in the last group). Default stays local-synthetic (blank tenant, legacy scan).
 //
 // Identity (dev only, trusted ONLY here): the request carries x-atlas-dev-user (an email) and optional x-atlas-dev-role
 // (user|admin). This server signs a local Access token for it and runs the real handle(), so the production verification path runs
@@ -20,6 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { handle } from '../src/app.js';
+import { TENANT_ID } from '../src/authz.js';
 import { Library } from '../src/library.js';
 import { FakeVectorize } from '../test/fake-vectorize.js';
 import { maybeRegister } from '../src/tenant-registry.js';
@@ -34,6 +41,13 @@ const DEV_AUDIT_SALT = 'atlas-dev-audit-salt'; // same dev value as dev/local-ed
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const HOST = '127.0.0.1', PORT = Number(arg('--port', process.env.LOCAL_SERVER_PORT || 8799));
 const DB = arg('--db', path.join(process.env.TMPDIR || os.tmpdir(), `atlas-loadgen-${process.pid}.sqlite`));
+const TENANT_ARG = String(arg('--tenant', process.env.LOADGEN_TENANT || '')).trim().toLowerCase();
+if (TENANT_ARG && !TENANT_ID.test(TENANT_ARG)) throw new Error('local-server: --tenant must be a tenant UUID.');
+const TENANT_COUNT = TENANT_ARG ? Math.max(1, Math.min(1000, Number(arg('--tenants', process.env.LOADGEN_TENANTS || 1)) || 1)) : 0;
+const TENANTS = Array.from({ length: TENANT_COUNT }, (_, i) => i === 0 ? TENANT_ARG : TENANT_ARG.slice(0, 24) + (parseInt(TENANT_ARG.slice(24), 16) + i).toString(16).padStart(12, '0').slice(-12));
+const emailDigest = email => crypto.createHash('sha256').update(email).digest();
+const tenantFor = email => TENANT_COUNT ? TENANTS[emailDigest(email).readUInt32BE(0) % TENANT_COUNT] : '';
+const oidFor = email => { const h = emailDigest(email).toString('hex'); return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`; }; // a stable v4-shaped object id
 const ORIGIN = `http://${HOST}:${PORT}`, TEAM = 'local.invalid', AUD = 'local-aud';
 // Fake AI latencies in ms (a Workers AI round trip is slower and noisier; these are deliberately modest). Override by env.
 const LAT = { stt: Number(process.env.FAKE_STT_MS || 250), first: Number(process.env.FAKE_TALKER_FIRST_MS || 350), chunk: Number(process.env.FAKE_TALKER_CHUNK_MS || 150),
@@ -53,7 +67,7 @@ const tokens = new Map(); // "email|role" -> { token, exp }; a token lives an ho
 async function tokenFor(email, role) {
   const key = email + '|' + role, now = Math.floor(Date.now() / 1000), hit = tokens.get(key);
   if (hit && hit.exp - now > 600) return hit.token;
-  const body = { aud: [AUD], iss: `https://${TEAM}`, sub: 'local:' + email, email, exp: now + 3600, iat: now, ...(role === 'admin' ? { custom: { roles: ['ATLAS.Admin'] } } : {}) };
+  const body = { aud: [AUD], iss: `https://${TEAM}`, sub: TENANT_COUNT ? `${tenantFor(email)}:${oidFor(email)}` : 'local:' + email, email, exp: now + 3600, iat: now, ...(role === 'admin' ? { custom: { roles: ['ATLAS.Admin'] } } : {}) };
   const input = b64u(JSON.stringify({ alg: 'RS256', kid: 'local' })) + '.' + b64u(JSON.stringify(body));
   const token = input + '.' + b64u(await crypto.webcrypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, new TextEncoder().encode(input)));
   if (tokens.size > 200000) tokens.clear();
@@ -94,11 +108,13 @@ const stats = { http: { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }, ws: { op
 const pending = new Set();
 const waitUntil = p => { const q = Promise.resolve(p); pending.add(q); q.finally(() => pending.delete(q)).catch(() => {}); };
 // ATL-107: one Library per object name (LIBRARY_ROUTING=tenant gives each tenant its own; the file-backed DB is the 'global' object). No complete/embed/rater: no model is ever called.
+const libMeter = { statements: 0, rows: 0 }; // ATL-113 meter shared by every Library: SQL statements and rows handed back, read through /__loadgen/stats
 const libs = new Map(), regMemos = new Map();
-const libFor = name => { if (!libs.has(name)) libs.set(name, new Library(memorySql(name === 'global' ? DB : ':memory:'), { auditKey: DEV_AUDIT_SALT, services: { teams: null }, vectors: new FakeVectorize({ dimensions: 1024 }) })); return libs.get(name); };
+const libFor = name => { if (!libs.has(name)) libs.set(name, new Library(memorySql(name === 'global' ? DB : ':memory:'), { auditKey: DEV_AUDIT_SALT, services: { teams: null }, vectors: new FakeVectorize({ dimensions: 1024 }) })); libs.get(name).observe(libMeter); return libs.get(name); };
 const lib = libFor('global');
 const env = { ORIGIN, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CSRF_SECRET: 'local-only', LOG_SALT: DEV_AUDIT_SALT, TALKER_MODEL: 'local-fake', TTS_VOICE: 'local-fake',
-  TRIGGER_SECRET: 'local-trigger-secret', ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: '1',
+  TRIGGER_SECRET: 'local-trigger-secret',
+  ...(TENANT_COUNT ? { ATLAS_TENANT_ISOLATION: 'enforced', ATLAS_SYSTEM_TENANT: TENANTS[0] } : { ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: '1' }),
   ATLAS_ADMIN_ROLES: 'ATLAS.Admin', ATLAS_PRESALES_ROLES: 'ATLAS.Presales,ATLAS.Publish', ATLAS_REVIEWER_ROLES: 'ATLAS.Reviewer,ATLAS.Review',
   AI: { run: async () => { throw new Error('local-server: no AI provider is reachable from the load-test target.'); }, toMarkdown: async () => { throw new Error('no AI'); } },
   INTERVIEW: { idFromName: n => n, get: name => ({ fetch: request => interviewFetch(name, request) }) },
@@ -184,8 +200,9 @@ function statsSnapshot(reset) {
   const out = { at: Date.now(), windowMs: Math.round(wall / 1000), cpuPct: Math.round(((cpu.user + cpu.system) / wall) * 1000) / 10,
     loopMs: { p50: loop.percentile(50) / 1e6, p99: loop.percentile(99) / 1e6, max: loop.max / 1e6, mean: loop.mean / 1e6 },
     rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576), dbMB: Math.round(dbBytes() / 1048576 * 10) / 10,
+    mode: TENANT_COUNT ? { tenantEnforced: true, tenants: TENANT_COUNT } : { tenantEnforced: false }, library: { ...libMeter },
     http: stats.http, ws: stats.ws, interviewObjects: interviews.size, metrics: stats.metrics };
-  if (reset) { loop.reset(); cpuMark = process.cpuUsage(); wallMark = process.hrtime.bigint(); }
+  if (reset) { libMeter.statements = 0; libMeter.rows = 0; loop.reset(); cpuMark = process.cpuUsage(); wallMark = process.hrtime.bigint(); }
   return JSON.parse(JSON.stringify(out));
 }
 const klass = s => s >= 500 ? 's5xx' : s >= 400 ? 's4xx' : s >= 300 ? 's3xx' : 's2xx';
