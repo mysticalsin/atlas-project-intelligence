@@ -320,9 +320,9 @@ function finish(ok, fields, legacyUnverified) {
 // Walks the keyed rows in order (500 at a time). Legacy rows before chain-start are counted and not checked.
 // { ok, checked, head } or { ok: false, brokenSeq, reason, head }. legacyUnverified is set when it is not zero.
 // reasons: UNSEALED, HASH_MISMATCH, LINK_BROKEN, COMMIT_MISMATCH, TAMPERED, LOG_SALT.
-export function verifyChain(sql, key = '', dbId = '', resume = null) {
+export function verifyChain(sql, key = '', dbId = '', resume = null, { limit = 0, noSeqs = false } = {}) {
   if (key == null) return { ok: false, checked: 0, brokenSeq: null, reason: 'LOG_SALT', head: GENESIS };
-  let startSeq = null, legacyUnverified = 0, after = null, prevHash = null, checked = 0, head = GENESIS, verifiedSeqs = [];
+  let startSeq = null, legacyUnverified = 0, after = null, prevHash = null, checked = 0, head = GENESIS, verifiedSeqs = [], seen = 0;
   if (resume) {
     // Only extendVerified passes this: the prefix up to `after` was verified earlier in the same transaction.
     ({ startSeq, legacyUnverified, after, prevHash, checked, head, verifiedSeqs } = resume);
@@ -357,8 +357,10 @@ export function verifyChain(sql, key = '', dbId = '', resume = null) {
       else if (resume && String(r.action) === CHAIN_START) return bad('TAMPERED');
       if (!sameText(rowHash(r.prev_hash, r), r.hash)) return bad('HASH_MISMATCH');
       if (!bound(key, r, withTenant, dbId)) return bad('COMMIT_MISMATCH');
-      verifiedSeqs[checked] = Number(r.seq);
+      if (!noSeqs) verifiedSeqs[checked] = Number(r.seq);
       prevHash = head = r.hash; after = r.seq; checked++;
+      // ATL-101: the nightly job asks for a slice. It stops after `limit` rows and returns where to resume.
+      if (limit > 0 && ++seen >= limit) return finish(true, { checked, head, verifiedSeqs, partial: true, after: Number(after), startSeq }, legacyUnverified);
     }
   }
 }
@@ -464,4 +466,157 @@ export function checkpointHead(sql, key, dbId = '', verdict = null) {
   sql.exec(ANCHOR);
   sql.exec('INSERT INTO audit_anchor (id, n, head) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET n = excluded.n, head = excluded.head', result.checked, result.head);
   return result;
+}
+
+// ---- ATL-101: checkpointed verification (policy approved by Tony, 2026-12-09; handoff/decisions/ATL-101-audit-checkpoint.md) ----
+// Every write verifies the checkpoint row and the rows after it, appends, and moves the checkpoint in the same transaction.
+// The whole chain is verified by the nightly job (verifyNightly, 50,000 rows a slice with a stored cursor), whose
+// {n, head} the caller writes to the security log, outside the database. Once any check fails the nightly job stores a
+// damaged state and every later audited write is refused (409 CHAIN_DAMAGED) until a clean full pass clears it.
+// The checkpoint row (audit_checkpoint) is created and written only by this module, like audit_anchor, and Library
+// refuses any write to it. mac = HMAC(key, every column and dbId): an edit, a rollback to an old copy, or a forged row
+// fails the mac, and an old copy that still has a valid mac is behind the tail, which a write refuses (ANCHOR_MOVED).
+// seq is the last keyed row at the checkpoint, n the number of keyed rows through it, so n = seq - chain-start seq + 1
+// while no keyed row has been deleted (a delete inside the verified prefix is found by the nightly walk).
+// verified_through is the highest seq a full nightly pass covered; a line above it is "pending verification".
+const CHECKPOINT = 'CREATE TABLE IF NOT EXISTS audit_checkpoint (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, n INTEGER NOT NULL, head TEXT NOT NULL, verified_through INTEGER NOT NULL, at TEXT NOT NULL, state TEXT NOT NULL DEFAULT \'\', reason TEXT NOT NULL DEFAULT \'\', damaged_seq INTEGER, scan_start INTEGER, scan_after INTEGER, scan_prev TEXT, scan_n INTEGER, scan_legacy INTEGER, mac TEXT NOT NULL)';
+export const NIGHTLY_SLICE = 50000;
+const CP_FIELDS = ['seq', 'n', 'head', 'verified_through', 'at', 'state', 'reason', 'damaged_seq', 'scan_start', 'scan_after', 'scan_prev', 'scan_n', 'scan_legacy'];
+const cpMac = (key, dbId, c) => hmacHex(key, JSON.stringify(['checkpoint', String(dbId ?? ''), ...CP_FIELDS.map(f => c[f] ?? null)]));
+export function readCheckpoint(sql) {
+  try { return sql.exec('SELECT * FROM audit_checkpoint WHERE id = 1').toArray()[0] || null; }
+  catch (e) { if (hasText(e, 'no such table')) return null; throw e; }
+}
+function writeCheckpoint(sql, key, dbId, fields) {
+  sql.exec(CHECKPOINT);
+  const c = { seq: 0, n: 0, head: GENESIS, verified_through: 0, at: new Date().toISOString(), state: '', reason: '', damaged_seq: null, scan_start: null, scan_after: null, scan_prev: null, scan_n: null, scan_legacy: null, ...fields };
+  const values = CP_FIELDS.map(f => c[f] ?? null);
+  // Static text on purpose: no dynamic placeholder list (test/write-door.test.js census).
+  sql.exec('INSERT INTO audit_checkpoint (id, seq, n, head, verified_through, at, state, reason, damaged_seq, scan_start, scan_after, scan_prev, scan_n, scan_legacy, mac) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) '
+    + 'ON CONFLICT(id) DO UPDATE SET seq = excluded.seq, n = excluded.n, head = excluded.head, verified_through = excluded.verified_through, at = excluded.at, state = excluded.state, reason = excluded.reason, '
+    + 'damaged_seq = excluded.damaged_seq, scan_start = excluded.scan_start, scan_after = excluded.scan_after, scan_prev = excluded.scan_prev, scan_n = excluded.scan_n, scan_legacy = excluded.scan_legacy, mac = excluded.mac', ...values, cpMac(key, dbId, c));
+  return c;
+}
+// One row against the one before it. The checkpoint row itself has no known predecessor (link = false).
+function rowFault(r, prevHash, key, withTenant, dbId, link = true) {
+  if (!r.hash || !r.prev_hash) return 'UNSEALED';
+  if (link && !sameText(r.prev_hash, prevHash)) return 'LINK_BROKEN';
+  if (link && String(r.action) === CHAIN_START) return 'TAMPERED';
+  if (!sameText(rowHash(r.prev_hash, r), r.hash)) return 'HASH_MISMATCH';
+  if (!bound(key, r, withTenant, dbId)) return 'COMMIT_MISMATCH';
+  return null;
+}
+// The write-time check: the mac, the checkpoint row, n against seq, the audit_anchor row (it moves with the checkpoint),
+// then every row after the checkpoint. strict (default) also refuses rows after the checkpoint: a write starts with none,
+// so a checkpoint behind the tail is a rollback. Inside a write, after the appends, strict is false.
+// { noCheckpoint: true } when there is no usable row: the caller builds one from a full walk (bootstrapCheckpoint).
+export function verifyTail(sql, key = '', dbId = '', { strict = true } = {}) {
+  if (key == null) return { ok: false, checked: 0, brokenSeq: null, reason: 'LOG_SALT', head: GENESIS };
+  const c = readCheckpoint(sql);
+  if (!c) return { ok: false, noCheckpoint: true, checked: 0, brokenSeq: null, reason: 'NO_CHECKPOINT', head: GENESIS };
+  const bad = (reason, brokenSeq = c.seq) => ({ ok: false, checked: 0, brokenSeq, reason, head: String(c.head), checkpoint: c });
+  if (!sameText(c.mac, cpMac(key, dbId, c))) return bad('ANCHOR_MOVED');
+  if (c.state === 'damaged') return { ...bad('CHAIN_DAMAGED', c.damaged_seq), damagedReason: c.reason };
+  if (Number(c.seq) <= 0) return { ok: false, noCheckpoint: true, checked: 0, brokenSeq: null, reason: 'NO_CHECKPOINT', head: GENESIS };
+  const withTenant = hasColumn(sql, 'tenant');
+  const columns = withTenant ? ROW + ', tenant' : ROW;
+  let at;
+  try { at = sql.exec(`SELECT ${columns} FROM audit WHERE seq = ?`, c.seq).toArray()[0]; }
+  catch (e) { if (absentSchema(e)) return bad('TAMPERED'); throw e; } // a chain column was dropped
+  if (!at) return bad('TRUNCATED');
+  if (!sameText(at.hash, c.head)) return bad('ANCHOR_MOVED');
+  const fault = rowFault(at, null, key, withTenant, dbId, false);
+  if (fault) return bad(fault);
+  // The chain-start checks a full walk makes, all by key: one start row whose prev is genesis, no signed row before it.
+  // One keyed read gives both the start seq and its prev (the same verdicts as classifyChain, one row instead of three).
+  const starts = sql.exec('SELECT seq, prev_hash FROM audit WHERE action = \'chain-start\' AND "commit" IS NOT NULL ORDER BY seq').toArray();
+  if (starts.length !== 1 || !sameText(starts[0].prev_hash, GENESIS) || signedBefore(sql, starts[0].seq)) return bad('TAMPERED');
+  if (Number(c.n) !== Number(c.seq) - Number(starts[0].seq) + 1) return bad('ANCHOR_MOVED');
+  if (Number(c.verified_through) > Number(c.seq)) return bad('ANCHOR_MOVED');
+  const anchor = anchorRow(sql);
+  if (anchor && (Number(anchor.n) !== Number(c.n) || !sameText(anchor.head, c.head))) return bad('ANCHOR_MOVED');
+  let prev = String(c.head), after = Number(c.seq), checked = Number(c.n), tail = 0;
+  for (;;) {
+    const rows = sql.exec(`SELECT ${columns} FROM audit WHERE seq > ? ORDER BY seq LIMIT 500`, after).toArray();
+    if (!rows.length) break;
+    for (const r of rows) {
+      const why = rowFault(r, prev, key, withTenant, dbId);
+      if (why) return { ...bad(why, r.seq), checked };
+      prev = r.hash; after = Number(r.seq); checked++; tail++;
+    }
+  }
+  if (strict && tail > 0) return bad('ANCHOR_MOVED', Number(c.seq) + 1);
+  return { ok: true, checked, head: prev, seq: after, tail, checkpoint: c, legacyUnverified: 0 };
+}
+// No checkpoint yet (a database from before this change, or the row was deleted): one full walk with the old anchor
+// check builds it, and that walk is the first verified_through. A deleted checkpoint therefore never skips a check.
+export function bootstrapCheckpoint(sql, key, dbId = '') {
+  const full = anchoredVerdict(sql, verifyChain(sql, key, dbId));
+  if (!full.ok || !full.checked) return full;
+  const seq = Number(full.verifiedSeqs[full.checked - 1]);
+  const checkpoint = writeCheckpoint(sql, key, dbId, { seq, n: full.checked, head: full.head, verified_through: seq });
+  checkpointHead(sql, key, dbId, full);
+  return { ok: true, checked: full.checked, head: full.head, seq, tail: 0, checkpoint, legacyUnverified: full.legacyUnverified || 0, bootstrapped: true };
+}
+export function beginAudit(sql, key, dbId = '') {
+  const t = verifyTail(sql, key, dbId, { strict: true });
+  return t.noCheckpoint ? bootstrapCheckpoint(sql, key, dbId) : t;
+}
+// `verdict` is an ok verifyTail result for the chain as it stands now. The checkpoint and the anchor move to its end.
+export function moveCheckpoint(sql, key, dbId, verdict) {
+  const c = verdict.checkpoint || {};
+  writeCheckpoint(sql, key, dbId, { ...c, seq: verdict.seq, n: verdict.checked, head: verdict.head, at: new Date().toISOString() });
+  checkpointHead(sql, key, dbId, { ok: true, checked: verdict.checked, head: verdict.head });
+}
+function markDamaged(sql, key, dbId, reason, seq) {
+  const c = readCheckpoint(sql) || {};
+  writeCheckpoint(sql, key, dbId, { ...c, state: 'damaged', reason: String(reason || 'TAMPERED'), damaged_seq: seq == null ? null : Number(seq),
+    scan_start: null, scan_after: null, scan_prev: null, scan_n: null, scan_legacy: null, at: new Date().toISOString() });
+}
+export function checkpointStatus(sql, key = '', dbId = '') {
+  const c = readCheckpoint(sql);
+  if (!c) return { state: 'none' };
+  if (key != null && !sameText(c.mac, cpMac(key, dbId, c))) return { state: 'tampered' };
+  return { state: c.state === 'damaged' ? 'damaged' : 'ok', seq: Number(c.seq), n: Number(c.n), verifiedThrough: Number(c.verified_through), at: c.at,
+    scanAfter: c.scan_after == null ? null : Number(c.scan_after), damaged: c.state === 'damaged' ? { reason: c.reason, seq: c.damaged_seq == null ? null : Number(c.damaged_seq) } : null };
+}
+// One slice of the nightly full verification. Same prelude and same verdicts as verifyDaily, resumable: a slice stops
+// after `slice` rows and stores the cursor (scan_*) in the checkpoint row. The slice that reaches the end applies the
+// anchor check, compares with the checkpoint, writes verified_through and re-anchors. Any failure stores a damaged state.
+// { ok, done, checked, head, reason, brokenSeq, legacyUnverified, recovered }. done is false after a partial slice.
+export function verifyNightly(sql, key = '', dbId = '', { slice = NIGHTLY_SLICE } = {}) {
+  if (key == null) return { ok: false, done: true, reason: 'LOG_SALT', checked: 0, head: GENESIS, legacyUnverified: 0 };
+  const fail = (result) => {
+    markDamaged(sql, key, dbId, result.reason, result.brokenSeq);
+    return { ...result, ok: false, done: true, legacyUnverified: result.legacyUnverified || 0 };
+  };
+  if (hashesWithoutCommit(sql)) return fail(verifyChain(sql, key, dbId));
+  ensureChain(sql, key, null, dbId);
+  if (hashesWithoutCommit(sql) || classifyChain(sql) === 'tampered') return fail(verifyChain(sql, key, dbId));
+  const c = readCheckpoint(sql);
+  const wasDamaged = !!c && c.state === 'damaged';
+  if (c && !sameText(c.mac, cpMac(key, dbId, c))) return fail({ ok: false, reason: 'ANCHOR_MOVED', brokenSeq: c.seq, checked: 0, head: GENESIS });
+  let resume = null;
+  if (c && c.scan_after != null && c.scan_prev != null && c.scan_start != null) {
+    const back = sql.exec('SELECT hash FROM audit WHERE seq = ?', c.scan_after).toArray()[0];
+    if (!back || !sameText(back.hash, c.scan_prev)) return fail({ ok: false, reason: 'TAMPERED', brokenSeq: c.scan_after, checked: 0, head: GENESIS });
+    resume = { startSeq: Number(c.scan_start), legacyUnverified: Number(c.scan_legacy) || 0, after: Number(c.scan_after), prevHash: String(c.scan_prev), checked: Number(c.scan_n) || 0, head: String(c.scan_prev), verifiedSeqs: [] };
+  }
+  const r = verifyChain(sql, key, dbId, resume, { limit: slice, noSeqs: true });
+  if (!r.ok) return fail(r);
+  if (r.partial) {
+    writeCheckpoint(sql, key, dbId, { ...(c || {}), scan_start: r.startSeq, scan_after: r.after, scan_prev: r.head, scan_n: r.checked, scan_legacy: r.legacyUnverified || 0 });
+    return { ok: true, done: false, partial: true, checked: r.checked, head: r.head, legacyUnverified: r.legacyUnverified || 0, reason: 'CHAIN_PARTIAL' };
+  }
+  const verdict = anchoredVerdict(sql, { ok: true, checked: r.checked, head: r.head });
+  if (!verdict.ok) return fail(verdict);
+  const last = sql.exec('SELECT seq FROM audit WHERE hash IS NOT NULL ORDER BY seq DESC LIMIT 1').toArray()[0];
+  const end = last ? Number(last.seq) : 0;
+  // The checkpoint is ours (mac valid) and not damaged: it must be exactly where the full walk ended.
+  if (c && !wasDamaged && Number(c.seq) > 0 && (Number(c.seq) !== end || Number(c.n) !== r.checked || !sameText(c.head, r.head))) {
+    return fail({ ok: false, reason: Number(c.seq) > end || Number(c.n) > r.checked ? 'TRUNCATED' : 'ANCHOR_MOVED', brokenSeq: c.seq, checked: r.checked, head: r.head });
+  }
+  writeCheckpoint(sql, key, dbId, { seq: end, n: r.checked, head: r.head, verified_through: end });
+  checkpointHead(sql, key, dbId, { ok: true, checked: r.checked, head: r.head });
+  return { ok: true, done: true, checked: r.checked, head: r.head, reason: wasDamaged ? 'CHAIN_RECOVERED' : 'CHAIN_VERIFIED', legacyUnverified: r.legacyUnverified || 0, recovered: wasDamaged };
 }

@@ -13,17 +13,23 @@ import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
 import { secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { productionDemoConflict, resolveTenantEnforcement } from './authz.js';
+import { sha256Hex } from './audit-chain.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
   return { email: 'atlas', role: 'admin', tenant: String(user.tenant || '').toLowerCase(), tenantEnforced: user.tenantEnforced === true };
 }
 // A rating engine exists: the review agent, or JEV with a key (docs/JEV_RATING.md §6.5).
 const canRate = lib => !!(lib.complete || lib.rater?.available());
-async function reportChain(lib, env) {
+// ATL-101: the nightly verification. Every slice that passed is witnessed in the security log as {tenant hash, n, head}
+// (numbers and hashes only), so rewriting old rows plus the in-database checkpoint is still found against the log.
+async function reportChain(lib, env, tenant = '') {
   try {
     const r = lib.dailyChain();
     const head = String(r.head || '').slice(0, 16);
-    if (r.ok) await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_VERIFIED', n: r.checked, head, legacy: r.legacyUnverified || 0 });
+    const tenantHash = tenant ? sha256Hex('audit-witness-tenant|' + String(tenant).toLowerCase()).slice(0, 16) : '';
+    for (const w of r.witnesses || []) await secEvent(env, 'audit_chain_witness', { reason: 'WITNESS', n: w.n, head: String(w.head).slice(0, 32), tenant: tenantHash });
+    if (r.ok && r.done === false) await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_PARTIAL', n: r.checked, head, legacy: r.legacyUnverified || 0 });
+    else if (r.ok) await secEvent(env, 'audit_chain_ok', { reason: r.reason === 'CHAIN_RECOVERED' ? 'CHAIN_RECOVERED' : 'CHAIN_VERIFIED', n: r.checked, head, legacy: r.legacyUnverified || 0 });
     else await secEvent(env, 'audit_chain_break', { reason: r.reason || 'VERIFY_FAILED', n: r.brokenSeq ?? r.checked, head });
     return r;
   } catch { await secEvent(env, 'audit_chain_break', { reason: 'VERIFY_FAILED' }); return { ok: false, reason: 'VERIFY_FAILED' }; }
@@ -106,8 +112,10 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
       }
       if (method === 'POST' && id === 'trigger') return json(outreach.onTrigger(lib, user, body), 201);
       if (method === 'POST' && id === 'verify-chain') {
-        const r = await reportChain(lib, env);
-        return json({ verified: r.ok === true, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16) });
+        const r = await reportChain(lib, env, user.tenant);
+        // brokenSeq: where the nightly pass found the damage (the row, or the checkpoint's seq). done: false means more slices remain.
+        return json({ verified: r.ok === true && r.done !== false, done: r.done !== false, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16),
+          ...(r.ok ? {} : { brokenSeq: r.brokenSeq ?? null }) });
       }
       if (method === 'POST' && id === 'scan-stale') {
         // The response is the same object main returns: scanStale, then the two dailies. Retention runs after that
@@ -121,7 +129,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         } catch (error) { profileError = error; }
         const payload = { invited, ...outreachDaily, ...profileDaily };
         retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '' });
-        await reportChain(lib, env);
+        await reportChain(lib, env, user.tenant);
         if (profileError) throw profileError;
         return json(payload);
       }
@@ -134,6 +142,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
     if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
+    if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }

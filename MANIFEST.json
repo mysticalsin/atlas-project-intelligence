@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 987558,
-      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
+      "bytes": 987769,
+      "sha256": "b53f9b4d349f0f918ee4934d7f509b68b7413008356ae31db86b95b185f1e34a"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 987558,
-      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
+      "bytes": 987769,
+      "sha256": "b53f9b4d349f0f918ee4934d7f509b68b7413008356ae31db86b95b185f1e34a"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 987558,
-      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
+      "bytes": 987769,
+      "sha256": "b53f9b4d349f0f918ee4934d7f509b68b7413008356ae31db86b95b185f1e34a"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 987558,
-      "sha256": "773e2e4cc2b3068d77e460c52ef1d9f4e6e89d0803f18a130d3d1eb488146518"
+      "bytes": 987769,
+      "sha256": "b53f9b4d349f0f918ee4934d7f509b68b7413008356ae31db86b95b185f1e34a"
     },
     {
       "path": "CLAUDE.md",
@@ -922,8 +922,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/library-bench.mjs",
-      "bytes": 8772,
-      "sha256": "b027c92cab9511d43f972b085bb4c3ef17979502842ecd061b400a050f4fbe77"
+      "bytes": 9485,
+      "sha256": "f07b8fd9351ae0436e0a6285923b1b1b4e053fc8ec1a338d33f33010bb8e4c5c"
     },
     {
       "path": "deploy/cloudflare-edge/dev/local-edge.mjs",
@@ -958,7 +958,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "e1bad2416cff760013d990a551e9f96a0ba4897edc8e4b844c5302eadf39ed41"
+      "sha256": "0fbb1794bbb30d30fa114612f3388d2f4c4451d60e00599d73f9b4f826765844"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -977,8 +977,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/audit-chain.js",
-      "bytes": 29652,
-      "sha256": "de8bfc344c2c4c803c200cf4b0ef99a16306a3bd4e83af996fe3ed3a4e74a84b"
+      "bytes": 42919,
+      "sha256": "74dcecc0aff3537eef95e34a7fe1ead72fb56e91e73d79a7063d4d1990cbd8ad"
     },
     {
       "path": "deploy/cloudflare-edge/src/authz.js",
@@ -1023,7 +1023,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "683ecc62eec0bb07e6a23e6fbc7460ec066d00b6dee7f71346d8ce75531cf310"
+      "sha256": "a2e319270945f86644653382f670cbf96b3d66cb9369e36106b1ad32a84890e8"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -1092,8 +1092,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 12329,
-      "sha256": "f5d0668140395b6378985f240534653ef513ffafb723e403ca3643296dd21a73"
+      "bytes": 13603,
+      "sha256": "8bc56682125da121441e767cd4105d02455850b4927c098522e1241e2faf0098"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1102,8 +1102,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 111203,
-      "sha256": "e6248c6e1f6898cc6395efd5ad1c85e0754ef9e0704a0db31e7c351642a8f2fc"
+      "bytes": 114096,
+      "sha256": "91082dfaefcce3183a6d5d13e094fc18db80c459598801753f41dde0188af74a"
     },
     {
       "path": "deploy/cloudflare-edge/src/memory-routes.js",
@@ -1217,8 +1217,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/security-log.js",
-      "bytes": 9178,
-      "sha256": "19ec28bcb66cb43091838fe7744cd65dcd49209f74df7d8eae2aa457f036826d"
+      "bytes": 9343,
+      "sha256": "e5311933e1c184045db241f78f7d0b6c99f9f8488eaeed8f8a3023b34036fbc7"
     },
     {
       "path": "deploy/cloudflare-edge/src/session-phase.js",
@@ -1384,6 +1384,11 @@
       "path": "deploy/cloudflare-edge/test/audit-chain.test.js",
       "bytes": 7571,
       "sha256": "0b40ca4dc3107ac5df50fb88dc94f97beadb51a5d7ec1bd19cf5e3e903c04897"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/audit-checkpoint.test.js",
+      "bytes": 18899,
+      "sha256": "65bab61f8949f56fe57b5e7641a0d823b51d4460c0b6eeccbf09eae35b102cbd"
     },
     {
       "path": "deploy/cloudflare-edge/test/audit-pair.test.js",
@@ -2017,8 +2022,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/write-checkpoint.test.js",
-      "bytes": 7674,
-      "sha256": "f830784fd21b6d66a7ee723a509e0f1550e1502af32c8a79b870fce32ec78888"
+      "bytes": 7932,
+      "sha256": "2aa1ab5c933139dbc2933d570929bc644215e3a35e43639b3c76919f5f51b266"
     },
     {
       "path": "deploy/cloudflare-edge/test/write-consent-atomic.test.js",
@@ -2547,8 +2552,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 398901,
-      "sha256": "338f0aad46738c693eb191977fdffa6ae9f75ee02336dc1c0e8775c840909cd9"
+      "bytes": 401045,
+      "sha256": "24a98266d0c62072c29f59b278d8f6882d86a686f3446271f3d23310622c5fd6"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2599,6 +2604,11 @@
       "path": "handoff/decisions/ATL-00-platform-and-scope.md",
       "bytes": 3992,
       "sha256": "7b164ad459c2b2587e80f567550879b733117d357be8ea0e82697806f2aac0bc"
+    },
+    {
+      "path": "handoff/decisions/ATL-101-audit-checkpoint.md",
+      "bytes": 7553,
+      "sha256": "9cf34d06c37ccdaede213432bd4ff744642b040f23a8177a9aba059a50c87cf9"
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
@@ -3067,8 +3077,8 @@
     },
     {
       "path": "src/app.js",
-      "bytes": 146272,
-      "sha256": "7b2cb9be29960b655b3c782085927e44ad9f2d3af50fbb0c63e4d598be30703e"
+      "bytes": 146440,
+      "sha256": "25ab8d82cd163f5adc3702eef071571aedde92397d29847f2d53b3a0bb0e0e9b"
     },
     {
       "path": "src/ask-ui.js",
@@ -3317,8 +3327,8 @@
     },
     {
       "path": "tests/audit_marker_browser.py",
-      "bytes": 6388,
-      "sha256": "70cc47c0f491157abd540871b6b494fe07688cf626a7df38d6382cd97ab24a61"
+      "bytes": 6876,
+      "sha256": "88e86a3486104a73aad499e39e510ab3c3ac70de6ff86f6099297de5ad2bc6d5"
     },
     {
       "path": "tests/autosave_browser.py",
