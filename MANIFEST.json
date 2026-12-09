@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 926907,
-      "sha256": "40d5d0b544d03f331293b45f19b0ce7a5a87e8bfab8528312a62de612ce085ef"
+      "bytes": 927462,
+      "sha256": "f67668c8f2a860c3f26ab122bf844fc436c50ba1a3cb67dfb6bdc6d2d3a38f31"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 926907,
-      "sha256": "40d5d0b544d03f331293b45f19b0ce7a5a87e8bfab8528312a62de612ce085ef"
+      "bytes": 927462,
+      "sha256": "f67668c8f2a860c3f26ab122bf844fc436c50ba1a3cb67dfb6bdc6d2d3a38f31"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 926907,
-      "sha256": "40d5d0b544d03f331293b45f19b0ce7a5a87e8bfab8528312a62de612ce085ef"
+      "bytes": 927462,
+      "sha256": "f67668c8f2a860c3f26ab122bf844fc436c50ba1a3cb67dfb6bdc6d2d3a38f31"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 926907,
-      "sha256": "40d5d0b544d03f331293b45f19b0ce7a5a87e8bfab8528312a62de612ce085ef"
+      "bytes": 927462,
+      "sha256": "f67668c8f2a860c3f26ab122bf844fc436c50ba1a3cb67dfb6bdc6d2d3a38f31"
     },
     {
       "path": "CLAUDE.md",
@@ -931,6 +931,11 @@
       "sha256": "9513a76cd8c7e816cf0a8e47119d60ac0c2b30552462f618f38e3eb1b9d79553"
     },
     {
+      "path": "deploy/cloudflare-edge/dev/voice-bench.mjs",
+      "bytes": 13104,
+      "sha256": "771589a9f2f7eb2cc459594b7a5a8214de8e041fcf50eeeb3a86197c1ed9085b"
+    },
+    {
       "path": "deploy/cloudflare-edge/entra/README.md",
       "bytes": 4833,
       "sha256": "374f9082b38ff2b83cfc880db9436669b406ca4058ed3b83d4baee4af2e208f4"
@@ -943,7 +948,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "ea73ffd3f040fb9797db4908c236999ce5cb4d540f35ab64749aad4e59ca4644"
+      "sha256": "0de42a7ab61d2d919074d86e32a7e2e35ad05f5ce1f38de700fad72e7f956707"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -952,8 +957,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 51980,
-      "sha256": "ac0002a537338007febe06dd7dfb4f64adf9f3318a413ad0859092e7e4ece5ed"
+      "bytes": 53039,
+      "sha256": "d5eb632875cfd5fd93f75863aa558663d4c0450b3c9857271e454a5b91188b08"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1008,7 +1013,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "dc02410e8ae1b903492749560f39abe08f7d13a10e7abd8f01371bb9dd33e146"
+      "sha256": "59efff4c875423a787356e7553ec63e7f351cdf712aa613e1454559d2670ca0d"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -1192,8 +1197,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/session.js",
-      "bytes": 67683,
-      "sha256": "88620c8c84e1ad9e99e224d21a58145e412b00e383e95b1b9d6a68896b5f3c94"
+      "bytes": 71113,
+      "sha256": "dca9e74aabfa8c5a9809c0e4b2fe353c51122af80675663fa140f4f55e65fd61"
     },
     {
       "path": "deploy/cloudflare-edge/src/sheet.js",
@@ -1791,6 +1796,16 @@
       "sha256": "76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b"
     },
     {
+      "path": "deploy/cloudflare-edge/test/voice-bench.test.js",
+      "bytes": 2537,
+      "sha256": "943346944c89db69b00d05e5fd85d73b9b44f09cfea640d62d7a1168e4e6b017"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/voice-stops-review.test.js",
+      "bytes": 18243,
+      "sha256": "5c8f2cf912d3c73f43ca38ac9c0da517baa7cb1413d1ae30c8c22984fae306c9"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/voice-stops.test.js",
       "bytes": 15921,
       "sha256": "5fad24a1230a08783dd4d5d0e1caa2229d13e11810e4da0a9eed1d5f66c1e698"
@@ -2342,8 +2357,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 353956,
-      "sha256": "597bd9e5063ebdb34672b93495ef9d77c565dfaa9cf63f857cd29afd4667f924"
+      "bytes": 356924,
+      "sha256": "0a047ead79174afeb328f81bb8369bfb92655068dac4aa29e843def6107138be"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3032,8 +3047,8 @@
     },
     {
       "path": "src/voice-client.js",
-      "bytes": 47388,
-      "sha256": "4477af1965c7aefa224f182d7f3895d229a1900a2fc5c35897ac6adf76533f6c"
+      "bytes": 47943,
+      "sha256": "3801f9ee64aa3ccf524b27133712e034153807e988c9e1db4f6706a95b3b2412"
     },
     {
       "path": "src/voice-dialogs.html",
@@ -3577,8 +3592,8 @@
     },
     {
       "path": "tests/voice-client-playback.test.js",
-      "bytes": 3207,
-      "sha256": "e672e120d483667719f47b9c9aaf64b8c93ef3f96d4b31667ed53fa3fcf5eb5f"
+      "bytes": 5895,
+      "sha256": "1036b6b30982718f941be4168d41dab0b8d159a115687f21249353ea6e55250f"
     },
     {
       "path": "tests/worklet.test.js",

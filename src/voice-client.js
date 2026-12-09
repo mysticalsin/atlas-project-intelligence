@@ -112,7 +112,7 @@ async function start(){outputItem=null;lastPlaybackAck=0;resetBoards();if(!$('mo
  node=new AudioWorkletNode(audio,'atlas-duplex',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});source=audio.createMediaStreamSource(stream);
  // Straight into the worklet: its band-limited resampler is the anti-alias filter (flat to 10 kHz, aliases >= 80 dB down).
  source.connect(node);node.connect(audio.destination);
- node.port.onmessage=e=>{if(token!==generation)return;const m=e.data;if(m.type==='pcm'){if(phase!=='live'||socket?.readyState!==1)return;if(socket.bufferedAmount>24000){fail('The connection cannot keep up with real-time audio. Check the network and restart.');return;}socket.send(m.buffer);}else if(m.type==='meter'){if(phase==='live'&&!muted)micPeak=Math.max(micPeak,m.mic||0); $('inputMeter').value=Math.min(1,m.mic*5);$('outputMeter').value=Math.min(1,m.speaker*5);window.AtlasOrbUI?.levels(m.mic,m.speaker,m.bands||null);if(boot?.playbackAck&&m.playedItem&&socket?.readyState===1&&performance.now()-lastPlaybackAck>80){lastPlaybackAck=performance.now();socket.send(JSON.stringify({type:'playback',item_id:m.playedItem,played_ms:m.playedMs}));}noteDropped(m);if(phase==='live')$('voiceState').textContent=m.speaker>.009?'ATLAS is speaking':muted?'Microphone muted':providerName()+' · listening';}};
+ node.port.onmessage=e=>{if(token!==generation)return;onWorkletMessage(e.data);};
  const voiceTarget=(window.ATLAS_RUNTIME&&(window.ATLAS_RUNTIME.basePath==='/run/atlas/'||window.ATLAS_RUNTIME.basePath==='/run/atlas-dev/'))?new URL(window.ATLAS_RUNTIME.basePath.replace(/\/$/,'')+'/api/voice',location.href):new URL('/api/voice',location.href);
  socket=new WebSocket(voiceTarget.href.replace(/^http/,'ws'));socket.binaryType='arraybuffer';const mine=socket;
  readyWatch=setTimeout(()=>{if(token===generation&&phase==='connecting')fail('The voice provider did not become ready within 60 seconds. Check the configured service and retry.');},60000);
@@ -190,7 +190,11 @@ $('voiceDownloadTranscript').onclick=()=>{if(!lastNotes?.transcript)return;const
 $('remotePreferenceSave').onclick=async()=>{if(!boot?.memory)return;const value=$('remotePreference').value.trim();if(!value)return;$('remotePreferenceSave').disabled=true;try{const r=await request('/api/preference',{method:'POST',headers:{'Content-Type':'application/json','X-Atlas-CSRF':boot.csrf},body:JSON.stringify({preference:value}),signal:AbortSignal.timeout(25000)});if(!r.ok)throw Error(await r.text());$('connectionActionMessage').textContent='Hindsight confirmed the preference for this signed-in identity.';$('remotePreference').value='';}catch{$('connectionActionMessage').textContent='Hindsight did not confirm the write. No saved state is assumed.';}finally{$('remotePreferenceSave').disabled=false;}};
 $('voiceSignout').onclick=async()=>{cancel('Signing out.');if(boot?.provider==='workers'){location.href='/cdn-cgi/access/logout';return;}try{const r=await request('/api/logout',{method:'POST',headers:{'X-Atlas-CSRF':boot.csrf}});if(!r.ok)throw Error();location.reload();}catch{$('connectionActionMessage').textContent='Sign-out was not confirmed. Close this tab and sign out through your identity provider.';}};
 document.addEventListener('click',e=>{if(e.target.closest('[data-voice-close]'))e.target.closest('dialog')?.close();});
-window.addEventListener('atlas-context',sync);// Playback health. A ring overflow is not fatal: the worklet already dropped the oldest audio, the orb and the playback
+window.addEventListener('atlas-context',sync);// Messages from the audio worklet: microphone PCM, meters, and playback reports (acknowledgements, dropped samples).
+function onWorkletMessage(m){
+ if(m.type==='pcm'){if(phase!=='live'||socket?.readyState!==1)return;if(socket.bufferedAmount>24000){fail('The connection cannot keep up with real-time audio. Check the network and restart.');return;}socket.send(m.buffer);}else if(m.type==='meter'){if(phase==='live'&&!muted)micPeak=Math.max(micPeak,m.mic||0); $('inputMeter').value=Math.min(1,m.mic*5);$('outputMeter').value=Math.min(1,m.speaker*5);window.AtlasOrbUI?.levels(m.mic,m.speaker,m.bands||null);if(boot?.playbackAck&&m.playedItem&&socket?.readyState===1&&performance.now()-lastPlaybackAck>80){lastPlaybackAck=performance.now();socket.send(JSON.stringify({type:'playback',item_id:m.playedItem,played_ms:m.playedMs}));}noteDropped(m);if(phase==='live')$('voiceState').textContent=m.speaker>.009?'ATLAS is speaking':muted?'Microphone muted':providerName()+' · listening';}
+}
+// Playback health. A ring overflow is not fatal: the worklet already dropped the oldest audio, the orb and the playback
 // acknowledgements follow only samples actually played, and the dropped count is reported once (the worklet resets it).
 function noteDropped(m){
  if(!(m.droppedSamples>0)||boot?.provider==='personaplex')return 0;
@@ -203,10 +207,12 @@ function resumeAudio(){
  try{Promise.resolve(a.resume()).catch(()=>{});}catch{}
 }
 // Back to running after a halt: what queued meanwhile is stale speech, so the ring is flushed rather than played late.
+// While it is halted the page says so (the Play test sound button resumes it inside a user gesture, which a browser accepts
+// where an automatic resume is refused); the notice goes away when sound runs again.
 function onAudioState(){
  const a=audio;if(!a)return;
- if(a.state==='running'){if(halted){halted=false;node?.port.postMessage({type:'flush'});}return;}
- halted=true;if(!document.hidden)resumeAudio();
+ if(a.state==='running'){if(halted){halted=false;node?.port.postMessage({type:'flush'});}soundRunning();return;}
+ halted=true;if(phase==='live')soundBlocked();if(!document.hidden)resumeAudio();
 }
 function onVisibility(){
  if(!document.hidden)resumeAudio();
@@ -215,6 +221,7 @@ document.addEventListener('visibilitychange',onVisibility);
 // Audible confirmation and output selection. The chime goes straight to the speakers (not through the
 // worklet), so it proves the output path without ever animating the orb or pretending to be ATLAS speaking.
 function chime(){try{if(!audio||audio.state!=='running'||!audio.createOscillator)return;const t=audio.currentTime+.03;[[659.25,0],[880,.15]].forEach(([f,d])=>{const o=audio.createOscillator(),g=audio.createGain();o.type='sine';o.frequency.value=f;g.gain.setValueAtTime(0,t+d);g.gain.linearRampToValueAtTime(.06,t+d+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d+.3);o.connect(g);g.connect(audio.destination);o.start(t+d);o.stop(t+d+.32);});}catch{}}
+function soundRunning(){if(!$('soundHelp')||$('soundHelp').hidden)return;$('soundHelp').hidden=true;$('soundHelpPanel').hidden=true;}
 function soundBlocked(){if(!$('soundHelp'))return;$('soundHelp').hidden=false;$('soundHelpPanel').hidden=false;$('soundHelpNote').textContent='Your browser paused sound for this page. Press “Play test sound” to turn it on.';listOutputs();}
 async function listOutputs(){const sel=$('soundOutput');if(!sel)return;sel.replaceChildren();let devs=[];try{devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput');}catch{}
  for(const d of devs){const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||(d.deviceId==='default'?'System default':'Speaker');sel.append(o);}
