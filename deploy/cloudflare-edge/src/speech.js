@@ -1,4 +1,6 @@
 // JavaScript port of atlas_voice/speech.py EnergyTurns, sentences, Phrases, speakable and wav_bytes (parity-tested).
+import { FIR, FIR_HALF } from './fir.js';
+import * as kernels from './kernels.js';
 export const SAMPLE_RATE = 24000;
 
 export function rms(bytes) {
@@ -50,21 +52,11 @@ export class EnergyTurns {
   }
 }
 
-// 24 kHz PCM16 -> 16 kHz PCM16, the rate turn-detection models expect. Band-limited: a windowed-sinc low-pass at 7.2 kHz
-// (below the new 8 kHz limit) evaluated at each output position, 1.5 input samples apart (so two kernel phases). Plain
-// interpolation would fold 8-12 kHz into the speech band.
-const FIR_HALF = 24, FIR_CUTOFF = 7200 / SAMPLE_RATE;
-function firPhase(frac) {
-  const taps = [];
-  for (let j = 1 - FIR_HALF; j <= FIR_HALF; j++) {
-    const t = j - frac, x = 2 * FIR_CUTOFF * t, window = 0.54 + 0.46 * Math.cos(Math.PI * t / FIR_HALF);
-    taps.push((x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x)) * window);
-  }
-  const sum = taps.reduce((a, b) => a + b, 0);
-  return Float64Array.from(taps, v => v / sum); // unity gain at DC
-}
-const FIR = [firPhase(0), firPhase(0.5)];
-export function to16k(pcm) {
+// 24 kHz PCM16 -> 16 kHz PCM16, the rate turn-detection models expect. Filter taps: fir.js.
+// ATL-82: the Rust kernel when the module loaded (measured 2.2x to 3.6x, bit-identical, docs: handoff/decisions/ATL-82-rust-kernels.md);
+// otherwise, and as the reference the tests compare against, the JavaScript below.
+export const to16k = pcm => kernels.ready ? kernels.to16k(pcm) : to16kJs(pcm);
+export function to16kJs(pcm) {
   const n = pcm.length >> 1, view = new DataView(pcm.buffer, pcm.byteOffset, n * 2), src = new Float64Array(n);
   for (let i = 0; i < n; i++) src[i] = view.getInt16(i * 2, true);
   const m = Math.floor(n * 2 / 3), out = new Uint8Array(m * 2), dst = new DataView(out.buffer);

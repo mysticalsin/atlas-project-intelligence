@@ -1,0 +1,1 @@
+7b39409e3bf91dde94a1894ab909dd9c5a2ca0471ea4f2175e9ec65ebbb88b4a  src/atlas_kernels.wasm  (rustc 1.100.1 (20ddd0171 2026-11-25))

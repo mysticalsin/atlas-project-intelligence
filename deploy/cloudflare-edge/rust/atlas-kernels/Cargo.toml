@@ -1,0 +1,18 @@
+[package]
+name = "atlas-kernels"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "ATLAS edge Worker WebAssembly kernels (ATL-82). Zero dependencies."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1

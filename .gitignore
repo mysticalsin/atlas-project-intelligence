@@ -44,3 +44,7 @@ __pycache__/
 node_modules/
 .wrangler/
 .npm/
+
+# Rust build output (ATL-82)
+deploy/cloudflare-edge/rust/target/
+deploy/cloudflare-edge/rust/atlas-kernels/target/
