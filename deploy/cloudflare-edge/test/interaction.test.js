@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { TALKER_POLICY, OPENING, TALKER_SECTIONS, OPENING_PARTS, FIELDS, TIME_PLAN } from '../src/policy.generated.js';
 import { GREETINGS, WELCOME_BACK, FILLERS } from '../src/languages.js';
 import * as S from '../src/session.js';
-import { DEFAULT_V0, VOICE_ALLOWLIST, TALKER_ALLOWLIST, SERVER_RULES, MAX_CONFIG_BYTES, validate, assemble, hashConfig, canonical } from '../src/interaction.js';
+import { DEFAULT_V0, VOICE_ALLOWLIST, TALKER_ALLOWLIST, PROVIDER_VOICES, HEARING_ALLOWLIST, SERVER_RULES, MAX_CONFIG_BYTES, validate, assemble, hashConfig, canonical } from '../src/interaction.js';
 
 const clone = x => JSON.parse(JSON.stringify(x));
 const paths = r => r.errors.map(e => e.path);
@@ -253,4 +253,39 @@ test('validate never throws on hostile input and returns well-formed entries', (
     for (const e of r.errors) assert.deepEqual(Object.keys(e).sort(), ['msg', 'path']);
     assert.ok(r.errors.length > 0);
   }
+});
+
+// ATL-74: provider voices (OpenAI, Google) and hearing models are admin-sandbox only and never publishable.
+test('provider voices and hearing models are sandbox only, name their processor, and the old voice lists are unchanged', () => {
+  assert.deepEqual(VOICE_ALLOWLIST.es, ['celeste', 'diana', 'carina', 'estrella', 'selena']);
+  assert.ok(PROVIDER_VOICES.length > 20);
+  for (const v of PROVIDER_VOICES) {
+    assert.equal(v.sandbox_only, true, v.id);
+    assert.ok(['openai', 'google', 'cloudflare-google'].includes(v.processor), v.id);
+    assert.ok(v.id.startsWith(v.provider + ':') && v.id.endsWith(':' + v.voice), v.id);
+  }
+  const by = id => PROVIDER_VOICES.find(v => v.id === id);
+  assert.equal(by('openai:marin').model, 'gpt-4o-mini-tts');
+  assert.equal(by('openai:marin').expires, '2027-01-06');
+  assert.equal(by('openai:marin').processor, 'openai');
+  assert.equal(by('workers-ai-google:Puck').processor, 'cloudflare-google');
+  assert.equal(by('workers-ai-google:Puck').expires, undefined);
+  assert.equal(by('google:Zephyr').processor, 'google');
+  assert.ok(HEARING_ALLOWLIST.every(h => h.sandbox_only === true && h.processor));
+  assert.ok(HEARING_ALLOWLIST.some(h => h.provider === 'openai' && h.model === 'gpt-transcribe'));
+  assert.ok(HEARING_ALLOWLIST.some(h => h.provider === 'google'));
+  assert.ok(Object.isFrozen(PROVIDER_VOICES) && Object.isFrozen(PROVIDER_VOICES[0]) && Object.isFrozen(HEARING_ALLOWLIST));
+});
+
+test('a provider voice validates for a sandbox run, with a warning, and is refused for publish', () => {
+  const c = edit(x => { x.voice.en = 'openai:marin'; });
+  const r = validate(c);
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some(w => w.path === 'voice.en' && /sandbox only/.test(w.msg)));
+  assert.ok(paths(validate(c, { forPublish: true })).includes('voice.en'));
+  const es = edit(x => { x.voice.es = 'google:Kore'; });
+  assert.ok(paths(validate(es, { forPublish: true })).includes('voice.es'));
+  bad(x => { x.voice.en = 'openai:zeus'; }, 'voice.en');
+  bad(x => { x.voice.en = 'elevenlabs:rachel'; }, 'voice.en');
+  assert.deepEqual(validate(DEFAULT_V0, { forPublish: true }).errors, []);
 });
