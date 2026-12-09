@@ -144,10 +144,12 @@ CREATE TABLE IF NOT EXISTS interaction_versions (version INTEGER PRIMARY KEY, da
 CREATE TABLE IF NOT EXISTS interaction_active (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL,
   set_by TEXT, set_at TEXT, reason TEXT);                                              -- no row = v0
 CREATE TABLE IF NOT EXISTS voice_runs (id TEXT PRIMARY KEY, at TEXT, tenant TEXT, persona TEXT, config_version INTEGER,
-  config_source TEXT, sandbox INTEGER, mode TEXT, stt_model TEXT, tts_voice TEXT, talker_model TEXT, duration_s INTEGER,
+  config_source TEXT, config_hash TEXT, sandbox INTEGER, mode TEXT, stt_model TEXT, tts_voice TEXT, talker_model TEXT, duration_s INTEGER,
   end_reason TEXT, stop_code TEXT, p50_gap_ms INTEGER, p95_gap_ms INTEGER, p50_first_audio_ms INTEGER, counters TEXT);
 CREATE INDEX IF NOT EXISTS voice_runs_at ON voice_runs(at);
 ```
+
+- ATL-61 deviation: `voice_runs.config_hash` (the draft hash, 64 hex or empty) was added so that `sandboxRunsFor` counts the clean sandbox runs of exactly one draft.
 
 - The triggers `interaction-versions-no-update` and `interaction-versions-no-delete` follow the `consent-no-*` pattern.
 - Audit lines: `interaction publish`, `interaction rollback`, `interaction eval`.

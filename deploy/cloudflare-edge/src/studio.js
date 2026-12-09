@@ -3,8 +3,9 @@
 // operate.js deny() (verified admin, verified tenant when enforced); the two runtime reads are for the system role (the Interview
 // Durable Object) and for an admin previewing a draft. Nothing here lets an agent approve or publish: a person calls publish.
 // Publishing is gated (409) on a passing replay evaluation of the exact draft hash, a note, and, for audio-path changes, three
-// sandbox runs. The replay evaluation is ATL-67 (simulate and eval below); the sandbox run table (ATL-61) does not exist yet: sandboxRunsFor() answers 0 until it lands, so an audio-path change cannot be published today.
+// sandbox runs. The replay evaluation is ATL-67 (simulate and eval below); sandbox runs are the clean sandbox rows of voice_runs for that draft hash (ATL-61).
 import { MIGRATIONS } from './library.js';
+import { runsReport, sandboxRunCount } from './voice-runs.js';
 import { fail, obj } from './util.js';
 import { sameTenant } from './authz.js';
 import { aiOff, aiOffError } from './kill-switches.js';
@@ -36,9 +37,8 @@ export function ensure(lib) {
   ensured.add(lib);
 }
 
-// The sandbox run table (voice_runs) belongs to ATL-61. Until it exists there are no runs to count: 0 means an audio-path change
-// cannot pass the publish gate yet. Tests replace the hook; ATL-61 replaces this function.
-export async function sandboxRunsFor(lib, hash) { void lib; void hash; return 0; }
+// Sandbox runs (voice_runs, ATL-61) of exactly this draft hash that ended without a failure. Tests replace the hook.
+export async function sandboxRunsFor(lib, hash) { return sandboxRunCount(lib, hash); }
 export const hooks = { sandboxRunsFor };
 
 const parse = (text, fallback = null) => { try { return JSON.parse(text) ?? fallback; } catch { return fallback; } };
@@ -336,6 +336,7 @@ export async function studioRoutes(ctx, rest = [], scope = 'admin') {
     if (method === 'POST' && b && c === 'discard' && rest.length === 3) return discardDraft(lib, user, b);
     if (method === 'GET' && b && c === 'runtime' && rest.length === 3) return draftRuntime(lib, user, b);
   }
+  if (method === 'GET' && a === 'runs' && !b) return { body: runsReport(lib, user, ctx.url) };
   if (method === 'POST' && a === 'rollback' && !b) return rollback(lib, user, body);
   throw fail(404, 'Not found.');
 }

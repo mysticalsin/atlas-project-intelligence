@@ -81,6 +81,12 @@ const HOUSEKEEPING = freezeMap({
   'telemetry-purge': [
     "DELETE FROM telemetry WHERE at < ? AND lower(COALESCE(tenant, '')) = ?",
   ],
+  'voice-runs': [
+    'INSERT INTO voice_runs (id, at, tenant, persona, config_version, config_source, config_hash, sandbox, mode, stt_model, tts_voice, talker_model, duration_s, end_reason, stop_code, p50_gap_ms, p95_gap_ms, p50_first_audio_ms, counters) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ],
+  'voice-runs-purge': [
+    "DELETE FROM voice_runs WHERE at < ? AND lower(COALESCE(tenant, '')) = ?",
+  ],
   'teams-seen': [
     'DELETE FROM teams_seen WHERE at < ?',
   ],
@@ -297,13 +303,13 @@ const KNOWN_TABLES = Object.freeze([
   'journey', 'journey_v2', 'consent_receipts', 'privacy_flags', 'erasure_log', 'erasure_holds', 'privacy_gate',
   'gap_requests', 'telemetry', 'claims', 'confirmation_requests', 'bids', 'bid_references',
   'profiles', 'profiles_v2', 'profile_collapsed', 'directory', 'directory_v2', 'directory_imports', 'directory_imports_v2',
-  'interaction_drafts', 'interaction_versions', 'interaction_active',
+  'interaction_drafts', 'interaction_versions', 'interaction_active', 'voice_runs',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
   'teams_conversations_email', 'journey_tenant_subject', 'consent_receipts_subject',
   'telemetry_at', 'claims_ref', 'claims_sentence', 'confirmation_requests_ref',
-  'confirmation_requests_to', 'bids_owner', 'interaction_drafts_tenant',
+  'confirmation_requests_to', 'bids_owner', 'interaction_drafts_tenant', 'voice_runs_at',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;

@@ -7,6 +7,7 @@ import * as outreach from './outreach.js';
 import * as profile from './profile.js';
 import { adminRoutes, journeyRoutes, privacyRoutes, deny } from './operate.js';
 import { studioRoutes } from './studio.js';
+import { insertRun } from './voice-runs.js';
 import { internalRoutes as privacyInternal } from './privacy-routes.js';
 import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
@@ -125,12 +126,14 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         return json(payload);
       }
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
+      if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
       const sys = await featureRoutes(ctx);
       if (sys) return json(sys.body, sys.status || 200);
       return json({ error: 'Not found.' }, 404);
     }
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
+    if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }

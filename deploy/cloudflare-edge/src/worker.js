@@ -15,6 +15,7 @@ import { openDurableLibrary } from './library-store.js';
 import { limitRoute } from './ratelimit.js';
 import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
+import { postRun } from './voice-runs.js';
 
 export default {
   fetch: (request, env, ctx) => handle(request, env, page, { waitUntil: p => ctx.waitUntil(p), log: line => console.log(line) }),
@@ -64,6 +65,8 @@ export class Interview extends DurableObject {
       metric: (name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })),
       gaps: this.env.LIBRARY ? id => resolveForInterview(this.env, identity, id) : null,
       winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
+      // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
+      sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
     });
     this.session = session;
     server.addEventListener('message', e => {

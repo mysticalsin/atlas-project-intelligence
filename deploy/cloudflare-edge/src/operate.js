@@ -1,6 +1,7 @@
 // Admin metrics, journey and privacy routes. Every handler checks the server role again.
 import { fail, str } from './util.js';
 import { sameTenant, TENANT_ID } from './authz.js';
+import { ensure as ensureVoiceRuns, eraseVoiceRunsFor, purgeVoiceRuns } from './voice-runs.js';
 import { queryMetrics, recordUsage, purgeTelemetry, ensureTelemetry, personaKey, personaKeySync } from './telemetry.js';
 import { toCsv } from './csvsafe.js';
 import { journeyView, saveJourney, mapDraft, ensureJourney, journeyMatches, journeyTenant, journeyExport, omittedRow, JOURNEY_COUNT_SQL, JOURNEY_DELETE_SQL } from './journey.js';
@@ -50,6 +51,7 @@ export function eraseTelemetryFor(lib, user) {
   const persona = personaKeySync(user);
   const n = lib.rows("SELECT COUNT(*) AS n FROM telemetry WHERE persona = ? AND lower(COALESCE(tenant, '')) = ?", persona, tenant)[0].n;
   if (n) lib.exec("DELETE FROM telemetry WHERE persona = ? AND lower(COALESCE(tenant, '')) = ?", persona, tenant);
+  eraseVoiceRunsFor(lib, user); // the persona's voice run summaries go with it
   return n;
 }
 function requireMode(ctx) {
@@ -302,6 +304,7 @@ export async function privacyRoutes(ctx) {
     if (typeof lib.transactionSync !== 'function') throw fail(500, 'Privacy delete cannot be made atomic on this store, so nothing was deleted.');
     ensureJourney(lib);
     ensureTelemetry(lib);
+    ensureVoiceRuns(lib);
     ensureProfile(lib);
     const aliases = [...new Set([user.email, user.mail].map(v => String(v || '').trim().toLowerCase()).filter(Boolean))];
     const count = (sql, ...params) => lib.rows(sql, ...params)[0].n;
@@ -311,6 +314,7 @@ export async function privacyRoutes(ctx) {
         const journey = eraseJourneyFor(lib, user);
         const telemetry = count("SELECT COUNT(*) AS n FROM telemetry WHERE persona = ? AND lower(COALESCE(tenant, '')) = ?", persona, tenant);
         if (telemetry) lib.exec("DELETE FROM telemetry WHERE persona = ? AND lower(COALESCE(tenant, '')) = ?", persona, tenant);
+        const voiceRuns = eraseVoiceRunsFor(lib, user);
         const profile = deleteOwnedProfile(lib, user);
         const trust = eraseManagerTrust(lib, tenant, aliases);
         const mail = String(user.mail || '').toLowerCase();
@@ -327,6 +331,7 @@ export async function privacyRoutes(ctx) {
         const outcomes = [
           { store: 'journey', removed: journey, error: null },
           { store: 'telemetry', removed: telemetry, error: null },
+          { store: 'voice-runs', removed: voiceRuns, error: null },
           { store: 'profile', removed: profile, error: null },
           { store: 'manager-trust', removed: trust, error: null },
           { store: 'directory', removed: directory, error: null },
@@ -342,7 +347,8 @@ export async function privacyRoutes(ctx) {
     return { body: { outcomes, ...dsarStores(), complete: false, vendorDeletion: 'not-asserted', note: 'Each store reports only what this request removed for this subject and tenant. A failure returns an error and removes nothing. Other tenants, other people, and blank-tenant rows are not counted. Stories, staffing, and audit history are not deleted. Quarantine is not deletion. Vendor deletion is not-asserted. This is not a GDPR certification.' } };  }
   if (method === 'POST' && user.role === 'admin' && parts[1] === 'purge-telemetry') {
     if (user.tenantEnforced === true && !TENANT_ID.test(String(user.tenant || ''))) throw fail(403, 'A verified tenant is required.');
-    return { body: purgeTelemetry(lib, Number(env.ATLAS_TELEMETRY_DAYS) || 180, user) };
+    const days = Number(env.ATLAS_TELEMETRY_DAYS) || 180;
+    return { body: { ...purgeTelemetry(lib, days, user), voiceRuns: purgeVoiceRuns(lib, days, user).purged } };
   }
   throw fail(404, 'Not found.');
 }

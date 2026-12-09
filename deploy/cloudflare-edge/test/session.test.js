@@ -1486,7 +1486,8 @@ test('gap: a still-thinking reply that asks the next item counts as asking it; a
 });
 
 // ---- Speaking well: phrasing, pipelined synthesis and diagnostics (numbers only) ----
-const named = (metrics, name) => metrics.filter(([n]) => n === name).map(([, v]) => v);
+// sid and cv ride on every metric line (ATL-61, voice-observability.test.js); these tests are about each metric's own fields.
+const named = (metrics, name) => metrics.filter(([n]) => n === name).map(([, { sid: _sid, cv: _cv, ...v }]) => v);
 
 test('phrasing: markup is never voiced but stays on screen; short sentences join the next piece; text travels with its audio', async () => {
   const h = harness([], calls => ({ async *chatStream(m) { calls.talker.push(m); yield* ['**Great.** ', 'That is clear. ', 'So it worked. ', 'Who measured the change before and after?', ' Ok.']; } }));

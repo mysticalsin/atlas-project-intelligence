@@ -6,6 +6,7 @@ import { Library, sqlOf } from './hold.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from './sqlite.js';
 import * as studio from '../src/studio.js';
+import * as voiceRuns from '../src/voice-runs.js';
 import { DEFAULT_V0, MAX_CONFIG_BYTES, hashConfig, validate, assemble } from '../src/interaction.js';
 import { limitRoute } from '../src/ratelimit.js';
 import { FakeStorage } from './reconnect-harness.js';
@@ -567,4 +568,17 @@ test('Worker: a person who is not an admin is not charged to the studio budget (
   const { env, lib } = workerWorld({ ATLAS_ADMIN_SUBJECTS: '', RL_STUDIO_HOUR: '1' }), me = await session(env);
   for (let i = 0; i < 3; i++) assert.notEqual((await me.go(SIM, { method: 'POST', body: '{}' })).status, 429);
   assert.equal(libCalls(lib), 3);
+});
+
+test('ATL-61: an audio-path change publishes after three clean sandbox runs of that exact draft (the real run table)', async () => {
+  const lib = fresh(), v = await draft(lib, who(), c => { c.voice.en = 'thalia'; });
+  passEval(lib, v);
+  const run = extra => voiceRuns.insertRun(lib, { email: 'tid:oid', role: 'system', tenant: TENANT, tenantEnforced: true },
+    { config_version: 0, config_source: 'draft', config_hash: v.hash, sandbox: 1, mode: 'full', duration_s: 60, end_reason: 'client_end', counters: {}, ...extra });
+  run(); run({ end_reason: 'mic_silence' }); run({ config_hash: 'e'.repeat(64) }); run({ sandbox: 0 });
+  const refused = await publish(lib, v);
+  assert.equal(refused.status, 409); assert.match(refused.body.error, /found 1\)/);
+  run(); run({ end_reason: 'wrap_up' });
+  const ok = await publish(lib, v);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
 });

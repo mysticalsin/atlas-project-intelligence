@@ -41,7 +41,8 @@ function frames(segments) {
 }
 async function interview({ browser = 'fr-FR', heard = [], speaks = l => ['en', 'es', 'fr', 'pt'].includes(l) } = {}) {
   const talker = [], tts = [], events = [], metrics = []; let n = 0, t = 1000;
-  const s = new Session({ io: { send: e => events.push(e), sendBytes: () => {}, close: () => {} }, csrf: 'tok', voice: 'atlas', now: () => t, sleep: () => new Promise(r => setImmediate(r)), metric: (k, v) => metrics.push([k, v]),
+  const s = new Session({ io: { send: e => events.push(e), sendBytes: () => {}, close: () => {} }, csrf: 'tok', voice: 'atlas', now: () => t, sleep: () => new Promise(r => setImmediate(r)), metric: (k, { sid: _sid, cv: _cv, ...v }) => metrics.push([k, v]), // sid and cv ride on every metric (ATL-61); these tests are about each metric's own fields
+   
     ai: { speaks, async *chatStream(m) { talker.push(m); yield `Reply ${talker.length}, parlons du projet. `; }, async synthesize(text, voice, lang) { tts.push(lang); return new Uint8Array(960); },
       async transcribe() { return heard[n++] || { text: '', language: null }; }, async analyst() { return []; } } });
   await s.onText(JSON.stringify({ type: 'start', consent: true, csrf: 'tok', project: { id: 'p', title: 'Claims', stage: 'Pilot', answers: [] }, voice: 'atlas', capture: true, memory: false, language: browser }));
