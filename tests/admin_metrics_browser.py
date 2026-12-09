@@ -20,6 +20,11 @@ METRICS = {
     'note': 'Synthetic counts for this browser check. Not a vendor invoice.',
 }
 CSV = 'day,events\n2026-11-01,4\n'
+# ATL-113: the Scale tab. Synthetic signals: one page, one ok, one not measured yet.
+SCALE = {'status': 'page', 'counts': {'ok': 1, 'warn': 0, 'page': 1, 'unmeasured': 1}, 'doc': 'handoff/decisions/ATL-113-scale-telemetry.md', 'signals': [
+    {'id': 'gate_leases', 'label': 'Voice gate: leases in use', 'unit': 'leases', 'value': 52, 'limit': 57, 'warnAt': 39.9, 'pageAt': 51.3, 'status': 'page', 'basis': 'plan', 'source': 'plan 6.3'},
+    {'id': 'store_chain', 'label': 'Library: audit chain damaged or checkpoint tampered', 'unit': 'flag', 'value': 0, 'limit': 1, 'warnAt': 1, 'pageAt': 1, 'status': 'ok', 'basis': 'plan', 'source': 'plan 5.3'},
+    {'id': 'store_maintenance_lag', 'label': 'Library: maintenance alarm lag', 'unit': 'ms', 'value': None, 'limit': None, 'status': 'unmeasured', 'basis': 'choice', 'source': 'ATL-105', 'note': 'No maintenance job records its lag yet (ATL-105 is not merged).'}]}
 def boot(role):
     return {'protocol': 'atlas-personaplex-pcm-v1', 'provider': 'workers', 'providerLabel': 'ATLAS voice', 'csrf': 'synthetic-csrf',
             'identity': {'name': 'synthetic@example.com', 'mode': 'access', 'subjectKey': 'synthetic'},
@@ -33,6 +38,7 @@ def route_for(role):
         if u == 'https://atlas.test/api/bootstrap': return r.fulfill(json=boot(role))
         if u == 'https://atlas.test/api/library/admin/metrics':
             HELD.append(r); return
+        if u == 'https://atlas.test/api/admin/scale': return r.fulfill(json=SCALE)
         if u == 'https://atlas.test/api/library/admin/export':
             if GATE['export'] == 'allow': return r.fulfill(json={'filename': 'atlas-admin-metrics.csv', 'csv': CSV})
             return r.fulfill(status=403, json={'error': 'Only a verified admin can export these counts.'})
@@ -115,6 +121,14 @@ with sync_playwright() as pw:
           p.locator('#admin .pill.warn').inner_text() == 'Only a verified admin can export these counts.'
           and cards(p)['Events'] == '4' and p.locator('#admin .metric-grid').count() == 1
           and p.locator('#admin button', has_text='Export CSV').count() == 1)
+    p.locator('#adminTab-scale').click()
+    p.locator('#scaleGrid').wait_for()
+    scale_text = p.locator('#adminPanel-scale').inner_text()
+    check('the Scale tab shows each signal with value, limit and status, and says not measured yet for an absent one',
+          p.locator('#scaleGrid .scale-signal').count() == 3
+          and p.locator('#scaleGrid [data-signal="gate_leases"]').get_attribute('data-status') == 'page'
+          and '52 leases' in scale_text and 'limit 57' in scale_text and 'not measured yet' in scale_text
+          and 'ATL-105 is not merged' in scale_text and p.locator('#scaleSummary').inner_text().startswith('Overall page.'))
     check('no page errors', not ERR)
     if ERR: print(ERR)
     b.close()

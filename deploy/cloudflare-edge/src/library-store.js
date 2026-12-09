@@ -24,3 +24,10 @@ export function openDurableLibrary(ctx, env, options = {}) {
   }
   return libraryFromStorage(ctx.storage, { ...options, dbId: id });
 }
+
+// ATL-113: the Durable Object's database size in bytes (storage.sql.databaseSize), or null where the platform does not report it. This is the one
+// module the write-door lint lets read the SQL handle, so the size read lives here.
+export function databaseSize(storage) {
+  const n = storage?.sql?.databaseSize;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}

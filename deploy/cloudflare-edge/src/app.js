@@ -29,6 +29,7 @@ import { renderNoticeHtml } from './privacy.js';
 import { timingSafe } from './timing-safe.js';
 import { auditKey } from './audit-chain.js';
 import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
+import { scaleReport } from './scale-telemetry.js';
 import { queuedFrame } from './voice-gate-core.js';
 
 const enc = new TextEncoder();
@@ -436,6 +437,22 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+    }
+    // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
+    // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
+    if (url.pathname === '/api/admin/scale') {
+      if (request.method !== 'GET') return json(env, { error: 'Not found.' }, 404);
+      if (role !== 'admin' || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'The scale panel is only for a verified admin.' }, 403); }
+      let gate = null, library = null;
+      if (env.VOICE_GATE) { try { const r = await env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/status?cap=' + gateCap(env))); if (r.ok) gate = await r.json(); } catch { gate = null; } }
+      if (env.LIBRARY) {
+        try {
+          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(signinClaims(request))) } });
+          const r = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwdScale);
+          if (r.ok) library = await r.json();
+        } catch { library = null; }
+      }
+      return json(env, scaleReport({ gate, library, env }), 200, { 'Cache-Control': 'no-store' });
     }
     if (url.pathname === '/api/library' || url.pathname.startsWith('/api/library/')) {
       if (!env.LIBRARY) return json(env, { error: 'The reference library is not configured on this deployment.' }, 404);

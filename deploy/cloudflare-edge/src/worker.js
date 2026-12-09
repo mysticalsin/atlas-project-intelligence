@@ -18,6 +18,8 @@ import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
 import { postRun } from './voice-runs.js';
 import { HEARTBEAT_MS } from './voice-gate-core.js';
+import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
+import { routeTemplate } from './security-log.js';
 export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
 
 export default {
@@ -99,8 +101,21 @@ export class LibraryStore extends DurableObject {
     super(ctx, env);
     this.env = env;
     const ai = workersAI(env);
+    this.meter = newMeter(); // ATL-113: statements and rows read by the current request
     this.lib = openDurableLibrary(ctx, env, { complete: messages => ai.complete(messages), embed: text => ai.embed(text),
       readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env) }); // JEV only with TYPESAFE_API_KEY
+    this.lib.observe(this.meter);
   }
-  fetch(request) { return libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage }); }
+  // ATL-113: every request lands in the in-memory ring (duration, rows read); a sampled one (TELEMETRY_SAMPLE, default 1%) also writes one metric line.
+  async fetch(request) {
+    const t0 = Date.now(); this.meter.statements = 0; this.meter.rows = 0;
+    try { return await libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage }); }
+    finally {
+      try {
+        const path = new URL(request.url).pathname, ms = Date.now() - t0;
+        REQUEST_RING.record(routeTemplate(path), ms, this.meter.rows);
+        if (sampled(this.env)) console.log(JSON.stringify(metricLine({ method: request.method, path, ms, rows: this.meter.rows, statements: this.meter.statements })));
+      } catch { /* telemetry never breaks a request */ }
+    }
+  }
 }

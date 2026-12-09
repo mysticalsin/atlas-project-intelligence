@@ -613,6 +613,7 @@ export class Library {
   // The driver is a private field. It is not stored in a WeakMap.
   #state = { open: 0, kind: '', reason: '', auditTx: 0, appended: false, receiptOnly: true, migration: '', chain: null, bad: null, snap: null, indexed: false, profiles: false };
   #sql;
+  #meter = null; // ATL-113: { statements, rows } counted by exec for the sampled request metric; null when not observed
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
   constructor(sql, { now = defaultNow, newId = () => crypto.randomUUID().replace(/-/g, ''), complete = null, embed = null, readyScore = READY_SCORE, model = '', services = {},
@@ -864,8 +865,13 @@ export class Library {
       else if (checkpoint.noCheckpoint) checkpoint = checkpointHead(this.#sql, this.auditKey, this.dbId);
       if (!checkpoint.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: checkpoint.reason || 'CHAIN_DAMAGED' });
     }
-    return result;
+    const m = this.#meter;
+    if (!m) return result;
+    m.statements++; // ATL-113: the cursor is returned as is apart from counting the rows toArray hands back (rowsRead when the platform reports it)
+    return { toArray: () => { const r = result.toArray(); m.rows += Number.isFinite(result.rowsRead) && result.rowsRead >= r.length ? result.rowsRead : r.length; return r; },
+      one: () => result.one(), next: () => result.next(), [Symbol.iterator]: () => result[Symbol.iterator](), rowsRead: result.rowsRead, rowsWritten: result.rowsWritten };
   }
+  observe(meter) { this.#meter = meter && typeof meter === 'object' ? meter : null; } // ATL-113
   schema(fn) {
     return this.#enter(fn, 'schema');
   }

@@ -8,6 +8,7 @@ export const QUEUE_TTL_MS = 2 * 60e3; // a waiting client asks again about this 
 export const SHARE = 0.6; // while another tenant waits, no tenant holds more than this part of the cap
 export const AVG_SESSION_MIN = 15; // the interview limit (INTERVIEW_LIMIT_S 900); an upper bound used for the estimate
 const KEY = 'gate';
+const MINUTE = 60e3, STATS_MINUTES = 60; // ATL-113: per-minute counters (queued, reclaimed), kept for the last hour only, so the state does not grow with traffic
 
 // The frame the browser reads before the socket closes. 1013 is "try again later".
 export const queuedFrame = ({ position, etaMinutes }) => ({ message: { type: 'queued', position, etaMinutes }, code: 1013, reason: 'queued' });
@@ -19,14 +20,20 @@ export class VoiceGateCore {
 
   async load() {
     const s = await this.storage.get(KEY);
-    return s && typeof s === 'object' ? { leases: s.leases || {}, queue: Array.isArray(s.queue) ? s.queue : [] } : { leases: {}, queue: [] };
+    return s && typeof s === 'object' ? { leases: s.leases || {}, queue: Array.isArray(s.queue) ? s.queue : [], stats: { m: s.stats?.m && typeof s.stats.m === 'object' ? s.stats.m : {} } } : { leases: {}, queue: [], stats: { m: {} } };
+  }
+  // key: 'q' (a person was put in the line) or 'r' (an expired lease was reclaimed).
+  bump(state, key, n = 1) {
+    const now = Math.floor(this.now() / MINUTE), m = state.stats.m, k = String(now);
+    (m[k] ||= { q: 0, r: 0 })[key] += n;
+    for (const old of Object.keys(m)) if (now - Number(old) >= STATS_MINUTES) delete m[old];
   }
   save(state) { return this.storage.put({ [KEY]: JSON.parse(JSON.stringify(state)) }); }
 
   // Drops expired leases and queue entries that stopped asking. Returns whether anything changed.
   reap(state) {
     const t = this.now(); let changed = false;
-    for (const [id, l] of Object.entries(state.leases)) if (t - l.beat >= LEASE_TTL_MS) { delete state.leases[id]; changed = true; }
+    for (const [id, l] of Object.entries(state.leases)) if (t - l.beat >= LEASE_TTL_MS) { delete state.leases[id]; this.bump(state, 'r'); changed = true; }
     const kept = state.queue.filter(q => t - q.seen < QUEUE_TTL_MS);
     if (kept.length !== state.queue.length) { state.queue = kept; changed = true; }
     return changed;
@@ -55,17 +62,18 @@ export class VoiceGateCore {
     this.reap(state);
     const held = state.leases[id];
     if (held) { state.leases[id] = { ...held, beat: t, token: token(), sandbox: !!sandbox }; await this.save(state); return { admitted: true, token: state.leases[id].token }; }
-    let entry = state.queue.find(q => q.id === id);
+    let entry = state.queue.find(q => q.id === id); const isNew = !entry;
     if (entry) entry.seen = t; else state.queue.push(entry = { id, tenant, at: t, seen: t, sandbox: !!sandbox });
     if (this.plan(state, cap).includes(id)) {
       state.queue = state.queue.filter(q => q.id !== id);
       state.leases[id] = { tenant, issuedAt: t, beat: t, token: token(), sandbox: !!sandbox };
       await this.save(state);
-      return { admitted: true, token: state.leases[id].token };
+      return { admitted: true, token: state.leases[id].token, leases: Object.keys(state.leases).length };
     }
+    if (isNew) this.bump(state, 'q'); // a first-time wait is a rejection; asking again is not
     await this.save(state);
     const position = state.queue.findIndex(q => q.id === id) + 1;
-    return { admitted: false, queued: true, position, etaMinutes: Math.max(1, Math.ceil(position * AVG_SESSION_MIN / Math.max(1, cap))) };
+    return { admitted: false, queued: true, leases: Object.keys(state.leases).length, queueLength: state.queue.length, position, etaMinutes: Math.max(1, Math.ceil(position * AVG_SESSION_MIN / Math.max(1, cap))) };
   }
 
   async heartbeat(id, tok) {
@@ -88,6 +96,22 @@ export class VoiceGateCore {
 
   async status(cap) {
     const state = await this.load(); if (this.reap(state)) await this.save(state);
-    return { leases: Object.keys(state.leases).length, queue: state.queue.length, cap };
+    // ATL-113: the read-only numbers behind the scale panel. All from the one stored state (no scan): the longest wait, the line's arrivals per
+    // minute over the last five minutes, arrivals and expired-lease reclaims over the last hour, and leases per tenant (raw ids; the caller hashes them).
+    const t = this.now(), minute = Math.floor(t / MINUTE), sum = (key, span) => Object.entries(state.stats.m).reduce((n, [k, v]) => (minute - Number(k) < span ? n + (v[key] || 0) : n), 0);
+    const tenants = {}; for (const l of Object.values(state.leases)) tenants[l.tenant] = (tenants[l.tenant] || 0) + 1;
+    return { leases: Object.keys(state.leases).length, queue: state.queue.length, cap, maxWaitMs: state.queue.reduce((m, q) => Math.max(m, t - q.at), 0),
+      queuedPerMin: sum('q', 5) / 5, queuedLastHour: sum('q', STATS_MINUTES), reclaimsLastHour: sum('r', STATS_MINUTES), tenants };
   }
+}
+
+// ATL-113: the one push signal the gate writes, for a Workers Logs alert. Numbers only (no id, no tenant, no token). A person was queued
+// (event 'queued'), or an admission took the leases to 70% of the cap or more (event 'busy'); otherwise null. At most one line per acquire.
+export function gateLine(result, cap, date = new Date()) {
+  if (!result || !(cap > 0) || !Number.isFinite(result.leases)) return null;
+  const event = result.queued ? 'queued' : result.admitted && result.leases * 10 >= cap * 7 ? 'busy' : null;
+  if (!event) return null;
+  const rec = { atlas_gate: 1, v: 1, ts: date.toISOString(), event, leases: result.leases, cap, pct: Math.round(100 * result.leases / cap) };
+  if (event === 'queued') { rec.position = result.position; rec.queue = result.queueLength; }
+  return rec;
 }
