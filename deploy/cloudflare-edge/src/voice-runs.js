@@ -25,6 +25,7 @@ export function ensure(lib) {
       config_source TEXT, config_hash TEXT, sandbox INTEGER, mode TEXT, stt_model TEXT, tts_voice TEXT, talker_model TEXT, duration_s INTEGER,
       end_reason TEXT, stop_code TEXT, p50_gap_ms INTEGER, p95_gap_ms INTEGER, p50_first_audio_ms INTEGER, counters TEXT)`);
     lib.exec('CREATE INDEX IF NOT EXISTS voice_runs_at ON voice_runs(at)');
+    lib.exec('CREATE INDEX IF NOT EXISTS voice_runs_persona ON voice_runs(persona)'); // ATL-106: erasure of one person
   });
   ensured.add(lib);
 }

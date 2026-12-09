@@ -231,6 +231,11 @@ function indexAuditId(sql) {
   try { sql.exec('CREATE INDEX IF NOT EXISTS audit_id_seq ON audit(id, seq)'); }
   catch { /* a racer is creating it; reads work without it */ }
 }
+// ATL-106: erasure of one person finds the rows they wrote by this index (the actor compare is lower case).
+function indexAuditActor(sql) {
+  try { sql.exec('CREATE INDEX IF NOT EXISTS audit_actor_lc ON audit(lower(actor))'); }
+  catch { /* a racer is creating it; reads work without it */ }
+}
 function indexChainStart(sql) {
   const partial = 'CREATE UNIQUE INDEX IF NOT EXISTS audit_one_chain_start ON audit(action) WHERE action = \'chain-start\' AND "commit" IS NOT NULL';
   let current = '';
@@ -255,7 +260,7 @@ export function ensureChain(sql, key = '', transactionSync = null, dbId = '') {
   const atomic = typeof transactionSync === 'function' ? transactionSync
     : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
   const kind = classifyChain(sql);
-  if (kind !== 'migrate') { if (kind === 'open') { indexChainStart(sql); indexAuditId(sql); } sealed.add(sql); return; }
+  if (kind !== 'migrate') { if (kind === 'open') { indexChainStart(sql); indexAuditId(sql); indexAuditActor(sql); } sealed.add(sql); return; }
   if (key == null) return;
   if (typeof atomic !== 'function') {
     const err = new Error('Audit migration cannot be made atomic on this store, so nothing was migrated.');
@@ -271,6 +276,7 @@ export function ensureChain(sql, key = '', transactionSync = null, dbId = '') {
     addColumn(sql, 'tombstone', 'ALTER TABLE audit ADD COLUMN tombstone TEXT');
     indexChainStart(sql);
     indexAuditId(sql);
+    indexAuditActor(sql);
     if (key != null && !chainStartSeqs(sql).length) {
       const rows = sql.exec('SELECT hash, prev_hash, "commit" FROM audit').toArray();
       const marked = some(rows, (r) => r.hash || r.prev_hash || r.commit);
@@ -393,14 +399,19 @@ export function extendVerified(sql, key, base, dbId = '') {
 // A legacy row is only overwritten with the tombstone text. It was never signed, so erasure does not sign it
 // and does not refuse because of it. A broken keyed chain still refuses keyed rows.
 // `known` is a verifyChain-shaped result for the chain as it stands now, computed earlier in the same transaction.
-export function rewriteRows(sql, edit, key = '', dbId = '', known = null) {
+// ATL-106: `only` (row numbers) reads just those rows, by primary key, instead of the whole table.
+export function rewriteRows(sql, edit, key = '', dbId = '', known = null, only = null) {
   if (key == null) return { refused: true, reason: 'LOG_SALT', brokenSeq: null, changed: 0, head: null, previousHead: null };
   const before = known || verifyChain(sql, key, dbId);
   const starts = chainStartSeqs(sql);
   const startSeq = starts.length === 1 ? starts[0] : null;
   const withTenant = hasColumn(sql, 'tenant');
   let changed = 0, keyedSkipped = false, rows = [];
-  try { rows = sql.exec(`SELECT ${withTenant ? ROW + ', tenant' : ROW} FROM audit ORDER BY seq`).toArray(); } catch { rows = []; }
+  const cols = withTenant ? ROW + ', tenant' : ROW;
+  try {
+    if (Array.isArray(only)) for (const seq of [...new Set(only)].sort((a, b) => a - b)) rows.push(...sql.exec(`SELECT ${cols} FROM audit WHERE seq = ?`, seq).toArray());
+    else rows = sql.exec(`SELECT ${cols} FROM audit ORDER BY seq`).toArray();
+  } catch { rows = []; }
   for (const r of rows) {
     const patch = edit(r);
     if (!patch) continue;

@@ -11,6 +11,7 @@ import { sweep as retentionSweep, sweepConsent } from './retention.js';
 import * as outreach from './outreach.js';
 import * as profile from './profile.js';
 import { readOnly } from './kill-switches.js';
+import { ERASE_AUDIT_JOB } from './audit-scrub.js';
 
 export const DAY_MS = 86400000;
 export const DEFAULTS = Object.freeze({ rows: 2000, ms: 200, gapMs: 1000, errorBackoffMs: 300000, blockedBackoffMs: 3600000 });
@@ -55,22 +56,25 @@ export const JOBS = Object.freeze({
     const r = retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', consent: false, budget: budget.rows, cursor });
     return { done: r.done !== false, rows: r.rows ?? 1, cursor: r.done === false ? r.cursor : {}, out: { retention: r.counts ?? r } };
   } },
+  // ATL-106: fills ref_people (who is listed or named on which story) on a database that predates it, so erasure can stop scanning stories.
+  'ref-people': { every: DAY_MS, step: ({ lib, budget }) => {
+    const r = lib.backfillPeople(Math.max(1, Math.min(budget.rows, 2000)));
+    return { done: r.complete === true, rows: Math.max(1, r.done), cursor: {}, out: { people: r.done } };
+  } },
   'consent-retention': { every: DAY_MS, step: ({ lib, user, budget, cursor }) => {
     const r = sweepConsent(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', budget: budget.rows, cursor });
     return { done: r.done !== false, rows: r.rows ?? 1, cursor: r.done === false ? r.cursor : {}, out: { consent: r.counts ?? r } };
   } },
 });
 // The order a full pass runs in (the old scan-stale route's order, the chain check last).
-export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'retention', 'consent-retention', 'chain-verify']);
+export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'retention', 'consent-retention', 'ref-people', 'chain-verify']);
 
 const iso = ms => new Date(ms).toISOString();
 const msOf = s => { const t = Date.parse(s); return Number.isFinite(t) ? t : 0; };
 const jobRows = lib => lib.rows('SELECT name, cursor, next_at, last_ok, last_error, runs, scope FROM maintenance_jobs ORDER BY name');
 const known = name => Object.hasOwn(JOBS, name) || /^erase-audit:/.test(name);
-const def = name => Object.hasOwn(JOBS, name) ? JOBS[name] : (extraJobs.get(name.split(':')[0] + ':') || null);
-// Registered by other modules (ATL-106 erasure scrub jobs are named 'erase-audit:<id>').
-const extraJobs = new Map();
-export const registerJobFamily = (prefix, definition) => extraJobs.set(prefix, definition);
+// ATL-106: the pseudonymisation of one erased person in the audit trail continues as 'erase-audit:<token>' (audit-scrub.js).
+const def = name => Object.hasOwn(JOBS, name) ? JOBS[name] : (/^erase-audit:/.test(name) ? ERASE_AUDIT_JOB : null);
 
 // ---- the job table ----
 const INSERT = "INSERT OR IGNORE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, '', ?, NULL, '', 0, ?)";
@@ -78,6 +82,7 @@ const SCOPE = 'UPDATE maintenance_jobs SET scope = ? WHERE name = ? AND scope !=
 const DUE = 'UPDATE maintenance_jobs SET next_at = ? WHERE name = ?';
 const SAVE = 'UPDATE maintenance_jobs SET cursor = ?, next_at = ?, last_ok = ?, last_error = ?, runs = runs + 1 WHERE name = ?';
 const DROP = 'DELETE FROM maintenance_jobs WHERE name = ?';
+const PUT = "INSERT OR REPLACE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, ?, ?, NULL, '', 0, ?)";
 // Creates the row when it is missing (due at once) and records the scope. Never moves next_at of an existing row: the cron calls this daily.
 export function ensureJob(lib, name, user, now = lib.now()) {
   if (!known(name)) throw new Error('Unknown maintenance job.');
@@ -91,6 +96,11 @@ export function ensureAll(lib, user, { readOnlyMode = false, now = lib.now() } =
 export function kick(lib, name, user, now = lib.now()) {
   ensureJob(lib, name, user, now);
   lib.housekeeping('maintenance', () => lib.exec(DUE, now, name));
+}
+// A one-off job with its own cursor (an erasure's audit scrub). Due at once.
+export function enqueue(lib, name, cursor, user, now = lib.now()) {
+  if (!known(name)) throw new Error('Unknown maintenance job.');
+  lib.housekeeping('maintenance', () => lib.exec(PUT, name, JSON.stringify(cursor), now, scopeOf(user)));
 }
 export function dropJob(lib, name) { lib.housekeeping('maintenance', () => lib.exec(DROP, name)); }
 export function status(lib) {

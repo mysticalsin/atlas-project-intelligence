@@ -1941,3 +1941,10 @@ winloop.js:68 1
 - Security change: chain damage is sticky (`clean_pending_ack`), `POST /api/library/admin/chain/acknowledge` (admin, reason, audit line, numbers-only security line). Amended `test/audit-checkpoint.test.js` (10).
 - Tests: `test/maintenance.test.js` (9), `test/maintenance-chain.test.js` (4). Edge suite 1538 tests, 1534 pass, 4 skip.
 - Not verified: a real Durable Object alarm (fake storage only); `outreach-daily` and `profile-daily` are moved but not row-sliced.
+
+## ATL-106 Bounded erasure, retention and DSAR export (2026-12-09, builder, local only)
+
+- Implemented: erasure of one subject by index (`ref_people`, `audit_actor_lc` and others), chain rewrites that read only their rows, the audit part of an erasure as a resumable job, a sliced retention sweep with an audit watermark, sliced consent retention, a paged DSAR export. Decision and residual risk: `handoff/decisions/ATL-105-106-maintenance.md`.
+- Touched: `deploy/cloudflare-edge/src/{library,library-index,audit-chain,audit-scrub,subject-rights,retention,maintenance,privacy-routes,app,ratelimit,security-log,telemetry,voice-runs}.js`, `test/bounded-*.{js,json}`, `test/maintenance-ack-worker.test.js`, `test/ratelimit.test.js` (one list gained `me-export-page`), `dev/scale-bench.mjs` (ops `dsar`, `erase`, sliced `retention`; re-anchors the audit checkpoint after raw seeding), docs.
+- Verified locally: edge suite, root suite and pytest (numbers in the report), golden equivalence against the baseline code, `EXPLAIN QUERY PLAN` guard, budget tests at 200/300 versus 2000/3000.
+- Not verified: a real Durable Object, Chromium (not touched).

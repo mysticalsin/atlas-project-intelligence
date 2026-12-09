@@ -58,6 +58,23 @@ export function storyTerms(data, modelView) {
   }
   return [...seen];
 }
+// ATL-106: every address a story carries, lower case, so erasure and the data export find "the stories that name this person"
+// by an index instead of reading every story. members, manager_email and updated_by are address columns; the quoted address
+// strings in the story data and state cover the listed consultants, the N+1 and the validator. A prefilter only: the caller still
+// applies its exact test to each candidate.
+const ADDRESS = /"([^"\\\s]{1,200}@[^"\\\s]{1,200})"/g;
+export function storyPeople(row) {
+  const seen = new Set();
+  const add = v => { const t = String(v || '').trim().toLowerCase(); if (t.includes('@') && t.length <= 200) seen.add(t); };
+  for (const m of String(row?.members || '').split(',')) add(m);
+  add(row?.manager_email); add(row?.updated_by);
+  for (const part of [row?.data, row?.state]) {
+    let text = '';
+    try { text = JSON.stringify(part ?? null); } catch { text = ''; }
+    for (const m of text.matchAll(ADDRESS)) { add(m[1]); if (seen.size >= 200) return [...seen]; }
+  }
+  return [...seen];
+}
 // A q token matches a stored term by prefix. Returns the [low, high) range of one token.
 export function prefixRange(token) {
   const t = token.length > TERM_LEN ? token.slice(0, TERM_LEN) : token;

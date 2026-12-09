@@ -2,6 +2,8 @@
 // Run from deploy/cloudflare-edge. SQLITE_PATH=/some/file.db keeps the database on disk (test/sqlite.js), which 50k+ stories need.
 // Env: S (stories), A (audit rows), P (profiles), DIM (embedding dims, 0 = none), REVS (revisions per story),
 // SINGLE=1 (all stories in one tenant = Mantu case), OPS (comma list), DUE (stale stories for scanStale)
+// ATL-106 ops: dsar (export of one person), erase (erasure of that person), retention (slice by slice when the code supports a budget:
+// reports the slices, the worst slice and the total). Run dsar and erase before retention: retention deletes. RET_BUDGET sets the slice size.
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -12,9 +14,11 @@ const { Library } = await imp('library.js');
 const chain = await imp('audit-chain.js');
 const profile = await imp('profile.js');
 const retention = await imp('retention.js');
+const rights = await imp('subject-rights.js');
 const N_S = Number(process.env.S || 2000), N_A = Number(process.env.A || 20000), N_P = Number(process.env.P || 1000);
 const DIM = Number(process.env.DIM || 0), REVS = Number(process.env.REVS || 0), SINGLE = process.env.SINGLE === '1', DUE = Number(process.env.DUE || 5);
 const OPS = (process.env.OPS || 'verify,upsert,get,list,listAdmin,analytics,recommend,index,scanStale,retention,size').split(',');
+const RET_BUDGET = Number(process.env.RET_BUDGET || 2000);
 const KEY = 'bench-key';
 const T1 = '11111111-1111-4111-8111-111111111111', T2 = '22222222-2222-4222-8222-222222222222', T3 = '33333333-3333-4333-8333-333333333333';
 const TENANTS = SINGLE ? [T1] : [T1, T1, T2, T3];
@@ -82,13 +86,14 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
     prev = hash;
   }
 });
+try { raw.exec('DELETE FROM audit_checkpoint'); await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') }); } catch { /* a store from before ATL-101 has no checkpoint */ } // raw audit rows: re-anchor the checkpoint with one write
 const seedAuditMs = performance.now() - t1;
 const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), seedAuditMs: Math.round(seedAuditMs), results: {} };
 const log = () => console.log(JSON.stringify(out));
 async function m(name, fn) {
   const before = statements, ts = performance.now();
   let r; try { r = await fn(); } catch (e) { r = 'ERR ' + e.message; }
-  out.results[name] = { ms: Math.round((performance.now() - ts) * 10) / 10, sql: statements - before, ...(typeof r === 'object' && r && 'n' in r ? { n: r.n } : {}), ...(typeof r === 'string' ? { r } : {}) };
+  out.results[name] = { ms: Math.round((performance.now() - ts) * 10) / 10, sql: statements - before, ...(typeof r === 'object' && r && 'n' in r ? r : {}), ...(typeof r === 'string' ? { r } : {}) };
   console.error(name, JSON.stringify(out.results[name]));
 }
 if (OPS.includes('verify')) await m('verifyChain', () => { const r = chain.verifyChain(raw, KEY, ''); return { n: r.checked }; });
@@ -100,7 +105,25 @@ if (OPS.includes('analytics')) await m('analytics', () => { const r = lib.analyt
 if (OPS.includes('recommend')) await m('recommend', () => lib.recommend(ADMIN, { query: 'An insurer with slow claims triage across teams' }).then(r => ({ n: r.results.length })));
 if (OPS.includes('index')) await m('indexDedupe', () => lib.index('story1').then(() => ({})));
 if (OPS.includes('scanStale')) await m('scanStale', () => ({ n: lib.scanStale({ email: 'atlas-cron', role: 'system', tenant: T1, tenantEnforced: true }) }));
-if (OPS.includes('retention')) await m('retention', () => { retention.sweep(lib, { tenant: T1 }); return {}; });
+// ATL-106: one person who owns three stories, is the actor of about A/80 audit rows and is named in some (the data subject of the next two ops).
+const SUBJECT = user('person7@mantu.com');
+if (OPS.includes('dsar') || OPS.includes('erase')) for (let i = 0; i < 3; i++) await lib.upsert(SUBJECT, { localId: 'subj' + i, reference: REF('Subject story ' + i) });
+if (OPS.includes('dsar')) await m('dsar', () => { const r = rights.exportMine(lib, SUBJECT, 'b'.repeat(64)); return { n: r.references.length + r.audit.length, pages: r.nextCursor ? 'more' : 'one' }; });
+if (OPS.includes('dsar') && typeof rights.exportMine === 'function' && rights.exportMine.length >= 0) await m('dsarPages', () => {
+  let r = rights.exportMine(lib, SUBJECT, 'b'.repeat(64), { pageSize: 2000 }), pages = 1, worst = 0, rows = (r.references?.length || 0) + (r.audit?.length || 0);
+  while (r.nextCursor && pages < 400) { const t = performance.now(); r = rights.exportMine(lib, SUBJECT, 'b'.repeat(64), { cursor: r.nextCursor, pageSize: 2000 }); worst = Math.max(worst, performance.now() - t); pages++; rows += (r.references?.length || 0) + (r.audit?.length || 0); }
+  return { n: rows, r: undefined, pages, worstPageMs: Math.round(worst) };
+});
+if (OPS.includes('erase')) await m('erase', () => { const r = rights.eraseMine(lib, SUBJECT, 'b'.repeat(64)); return { n: r.counts?.auditRows ?? 0, pending: r.auditPending === true }; });
+if (OPS.includes('retention')) await m('retention', () => {
+  let r = retention.sweep(lib, { tenant: T1, consent: false, budget: RET_BUDGET }), slices = 1, worst = 0;
+  if (r && typeof r.done === 'boolean') {
+    let t = performance.now();
+    for (let guard = 0; !r.done && guard < 100000; guard++) { t = performance.now(); r = retention.sweep(lib, { tenant: T1, consent: false, budget: RET_BUDGET, cursor: r.cursor }); worst = Math.max(worst, performance.now() - t); slices++; }
+    return { n: slices, worstSliceMs: Math.round(worst), sliced: true };
+  }
+  return { n: 1, sliced: false };
+});
 if (OPS.includes('size')) {
   const pc = raw.exec('PRAGMA page_count').toArray()[0].page_count, ps = raw.exec('PRAGMA page_size').toArray()[0].page_size;
   out.dbBytes = pc * ps;

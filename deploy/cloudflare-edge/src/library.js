@@ -21,7 +21,7 @@ import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATI
 import { bareSemicolon, explainThenMore, hasCreateAsSelect, hiddenWrite, isMutatingStatement, leadingWords, namedVariable, pragmaClass, pragmaSetter, pragmaSetterName, provenRead, remainderIsNoise, splitStatements, sqlShape, unclosedLexeme, unparsedTail, writableAssignment } from './sql-text.js';
 import { sqliteRemainder } from './sql-tail.js';
 import { clockIso, find, includes, isoFrom, parseDate, some, trim } from './primordials.js';
-import { pageSize, encodeCursor, decodeCursor, mergeStreams, storyTags, storyTerms, words, prefixRange, isAscii, FACET_TTL_MS } from './library-index.js';
+import { pageSize, encodeCursor, decodeCursor, mergeStreams, storyTags, storyTerms, storyPeople, words, prefixRange, isAscii, FACET_TTL_MS } from './library-index.js';
 import { RETENTION } from './policy.generated.js';
 function receiptInsert(sql) {
   const words = leadingWords(sql);
@@ -56,11 +56,20 @@ const HOUSEKEEPING = freezeMap({
     "DELETE FROM outreach WHERE created_at < ? AND lower(COALESCE(tenant, '')) = ?",
     "DELETE FROM invitations WHERE status IN ('done', 'dismissed') AND created_at < ? AND lower(COALESCE(tenant, '')) = ?",
     "DELETE FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND ((end_date != '' AND end_date < ?) OR (end_date = '' AND updated_at < ?))",
+    // ATL-106: the same deletes, at most ? rows a slice (the last parameter), and the audit sweep's watermark.
+    "DELETE FROM confirmation_requests WHERE rowid IN (SELECT rowid FROM confirmation_requests WHERE expires_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM gap_requests WHERE rowid IN (SELECT rowid FROM gap_requests WHERE status != 'open' AND created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM outreach WHERE rowid IN (SELECT rowid FROM outreach WHERE created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM invitations WHERE rowid IN (SELECT rowid FROM invitations WHERE status IN ('done', 'dismissed') AND created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)",
+    "DELETE FROM staffing WHERE rowid IN (SELECT rowid FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND ((end_date != '' AND end_date < ?) OR (end_date = '' AND updated_at < ?)) LIMIT ?)",
+    'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
   ],
   'consent-retention': [
     "INSERT OR REPLACE INTO privacy_gate (name, open) VALUES ('receipts', 1)",
     "INSERT OR REPLACE INTO privacy_gate (name, open) VALUES ('receipts', 0)",
     'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)',
+    // ATL-106: one slice of that sweep: the next ? subjects after the cursor (a text compare), those whose newest receipt is older than the cutoff.
+    'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts WHERE subject IN (SELECT DISTINCT subject FROM consent_receipts WHERE subject > ? ORDER BY subject LIMIT ?) GROUP BY subject HAVING MAX(at) < ?)',
   ],
   'dna-cache': [
     `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
@@ -98,6 +107,7 @@ const HOUSEKEEPING = freezeMap({
     'UPDATE maintenance_jobs SET next_at = ? WHERE name = ?',
     'UPDATE maintenance_jobs SET cursor = ?, next_at = ?, last_ok = ?, last_error = ?, runs = runs + 1 WHERE name = ?',
     'DELETE FROM maintenance_jobs WHERE name = ?',
+    "INSERT OR REPLACE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, ?, ?, NULL, '', 0, ?)",
   ],
   // ATL-103: the search terms and tag counts of one story, rewritten on every write and by the backfill.
   'ref-index': [
@@ -108,10 +118,13 @@ const HOUSEKEEPING = freezeMap({
     'INSERT OR REPLACE INTO ref_index (id, terms) VALUES (?, ?)',
     'DELETE FROM ref_index WHERE id = ?',
     'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
+    'DELETE FROM ref_people WHERE id = ?',
+    'INSERT OR REPLACE INTO ref_people (email, id) SELECT value, ? FROM json_each(?)',
   ],
 });
 const IDX = Object.freeze({ delTerms: HOUSEKEEPING['ref-index'][0], delTags: HOUSEKEEPING['ref-index'][1], addTerms: HOUSEKEEPING['ref-index'][2], addTags: HOUSEKEEPING['ref-index'][3],
-  put: HOUSEKEEPING['ref-index'][4], del: HOUSEKEEPING['ref-index'][5], mark: HOUSEKEEPING['ref-index'][6] });
+  put: HOUSEKEEPING['ref-index'][4], del: HOUSEKEEPING['ref-index'][5], mark: HOUSEKEEPING['ref-index'][6],
+  delPeople: HOUSEKEEPING['ref-index'][7], addPeople: HOUSEKEEPING['ref-index'][8] });
 const HOUSE_KEYS = Object.freeze(Object.keys(HOUSEKEEPING));
 // The only triggers the library will install or run as a multi-statement text. Each is a named entry in MIGRATIONS.
 const NAMED_TRIGGERS = Object.freeze(['consent-no-update', 'consent-no-delete', 'consent-no-replace',
@@ -305,6 +318,7 @@ function housekeepingAllowed(reason, sql) {
 // The consent-retention delete's only parameter is the cutoff. It is this clock minus the policy period.
 // A date supplied by the caller is not bound. Other housekeeping statements still carry their own row values.
 const CONSENT_DELETE = 'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)';
+const CONSENT_SLICE = 'DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts WHERE subject IN (SELECT DISTINCT subject FROM consent_receipts WHERE subject > ? ORDER BY subject LIMIT ?) GROUP BY subject HAVING MAX(at) < ?)';
 function consentCutoff(now) {
   const category = find(RETENTION.categories, (item) => item.id === 'consent_receipts');
   if (category === null) throw Object.assign(fail(500, 'The consent cutoff is not a finite time.'), { code: 'SQL_DOOR' });
@@ -328,6 +342,8 @@ const KNOWN_TABLES = Object.freeze([
   // ATL-103: derived search terms and tag counts (rebuilt from refs, never a source of truth)
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
   'maintenance_jobs',
+  // ATL-106: which stories name an address (erasure and export read it instead of every story)
+  'ref_people',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -356,6 +372,15 @@ const KNOWN_INDEXES = Object.freeze([
   'profiles_subject_lc',
   // ATL-105: the stale scan pages the live stories by next_review
   'refs_next_review',
+  // ATL-106: erasure, export and retention reach one person's rows by these
+  'ref_people_id',
+  'revisions_author',
+  'invitations_email_lc',
+  'invitations_source_lc',
+  'invitations_created',
+  'refs_t_upd_asc',
+  'telemetry_persona',
+  'voice_runs_persona',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -726,9 +751,17 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_terms (term TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (term, id)) WITHOUT ROWID');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
+      // ATL-106: derived, rebuilt from refs like the other ref_ tables. Erasure and the export read it; retention pages refs by updated_at.
+      this.exec('CREATE TABLE IF NOT EXISTS ref_people (email TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (email, id)) WITHOUT ROWID');
+      this.exec('CREATE INDEX IF NOT EXISTS ref_people_id ON ref_people(id)');
+      this.exec('CREATE INDEX IF NOT EXISTS revisions_author ON revisions(author)');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_email_lc ON invitations(lower(email))');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_source_lc ON invitations(lower(source))');
+      this.exec('CREATE INDEX IF NOT EXISTS invitations_created ON invitations(created_at)');
+      this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_asc ON refs(lower(COALESCE(tenant, '')), updated_at, id)");
     });
     // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
-    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => this.exec(IDX.mark, 'complete', '1'));
+    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); });
   }
 
   // A mutating statement needs one of the three doors. Reads do not. The one raw exec is below.
@@ -752,7 +785,7 @@ export class Library {
     const want = new Set(rows);
     return this.recorded(() => {
       const known = this.#state.chain ? verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false }) : null;
-      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known);
+      const result = rewriteRows(this.#sql, row => want.has(Number(row.seq)) ? { actor: pseudonym, detail: '' } : null, this.auditKey, this.dbId, known, [...want]);
       if (result.changed && !result.refused) this.log('audit', 'privacy', 'audit erasure', String(result.changed));
       return result;
     });
@@ -885,7 +918,9 @@ export class Library {
       if (!receiptInsert(sql)) state.receiptOnly = false;
     }
     const _sql = this.#sql;
-    const consentSweep = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
+    const consentFull = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
+    const consentSlice = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_SLICE);
+    const consentSweep = consentFull || consentSlice;
     if (consentSweep) {
       const verdict = this.chainVerdict();
       if (!verdict.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
@@ -893,12 +928,14 @@ export class Library {
       const tipSeq = verdict.seq ?? verdict.verifiedSeqs?.[verdict.checked - 1];
       if (!this.#state.chain && tipSeq != null && verdict.checked > 0) this.#state.chain = { tip: { seq: Number(tipSeq), hash: verdict.head } };
     }
-    const bound = consentSweep ? [consentCutoff(this.now())] : params;
-    const prior = consentSweep ? Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n) : 0;
+    // The cutoff is always this clock minus the policy period. A slice takes only its cursor and its page size from the caller (1 to 5000).
+    const page = Math.min(5000, Math.max(1, Math.trunc(Number(params[1])) || 1));
+    const bound = consentSlice ? [String(params[0] ?? ''), page, consentCutoff(this.now())] : (consentFull ? [consentCutoff(this.now())] : params);
+    const prior = consentFull ? Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n) : 0;
     const result = _sql.exec(sql, ...bound);
     if (consentSweep) {
-      const left = Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n);
-      this.log('privacy', 'atlas', 'consent retention', String(prior - left));
+      const gone = consentSlice ? Number(this.rows('SELECT changes() AS n')[0].n) : prior - Number(this.rows('SELECT COUNT(*) AS n FROM consent_receipts')[0].n);
+      this.log('privacy', 'atlas', 'consent retention', String(gone));
       let checkpoint = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false });
       if (checkpoint.ok) moveCheckpoint(this.#sql, this.auditKey, this.dbId, checkpoint);
       else if (checkpoint.noCheckpoint) checkpoint = checkpointHead(this.#sql, this.auditKey, this.dbId);
@@ -1283,9 +1320,12 @@ export class Library {
       const prior = this.rows('SELECT terms FROM ref_index WHERE id = ?', id)[0];
       if (prior) this.exec(IDX.delTerms, id, prior.terms);
       this.exec(IDX.delTags, id);
+      this.exec(IDX.delPeople, id);
       const row = this.row(id);
       if (!row || row.merged_into) { if (prior) this.exec(IDX.del, id); }
       else {
+        const people = JSON.stringify(storyPeople(row));
+        if (people !== '[]') this.exec(IDX.addPeople, id, people);
         const terms = JSON.stringify(storyTerms(row.data, withConsultant(forModel(row.data), row.data)));
         if (terms !== '[]') this.exec(IDX.addTerms, id, terms);
         this.exec(IDX.put, id, terms);
@@ -1297,7 +1337,7 @@ export class Library {
   }
   // Rebuilds the whole index from refs. Tests and the bench call it after seeding rows with raw SQL.
   reindexAll() {
-    this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '0'); this.exec(IDX.mark, 'cursor', ''); });
+    this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '0'); this.exec(IDX.mark, 'cursor', ''); this.exec(IDX.mark, 'people', '0'); });
     this.#state.indexed = false;
     while (!this.backfillIndex(500).complete);
     return true;
@@ -1313,9 +1353,25 @@ export class Library {
     const complete = ids.length < limit;
     this.housekeeping('ref-index', () => {
       this.exec(IDX.mark, 'cursor', complete ? '' : ids[ids.length - 1]);
-      if (complete) this.exec(IDX.mark, 'complete', '1');
+      if (complete) { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); } // every story went through reindex, which writes ref_people
     });
     if (complete) state.indexed = true;
+    return { done: ids.length, complete };
+  }
+  // ATL-106: a database indexed before ref_people existed has 'complete' = 1 and no 'people' flag. This fills ref_people in resumable
+  // chunks (the maintenance job 'ref-people'); until the flag is '1' erasure reads the stories the old way.
+  peopleReady() { return this.rows("SELECT value FROM ref_index_state WHERE name = 'people'")[0]?.value === '1'; }
+  backfillPeople(limit = 200) {
+    if (this.peopleReady()) return { done: 0, complete: true };
+    const after = this.rows("SELECT value FROM ref_index_state WHERE name = 'people_cursor'")[0]?.value || '';
+    const ids = this.rows('SELECT id FROM refs WHERE id > ? ORDER BY id LIMIT ?', after, limit).map(r => r.id);
+    const work = () => { for (const id of ids) this.reindex(id); };
+    if (typeof this._atomic === 'function' && !this.#state.auditTx) this._atomic(() => this.housekeeping('ref-index', work)); else this.housekeeping('ref-index', work);
+    const complete = ids.length < limit;
+    this.housekeeping('ref-index', () => {
+      this.exec(IDX.mark, 'people_cursor', complete ? '' : ids[ids.length - 1]);
+      if (complete) this.exec(IDX.mark, 'people', '1');
+    });
     return { done: ids.length, complete };
   }
   #indexReady() {

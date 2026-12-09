@@ -18,7 +18,7 @@ export const LIBRARY_LIMITS = Object.freeze({
   slides: { max: 30, windowMs: HOUR }, export: { max: 5, windowMs: HOUR }, import: { max: 5, windowMs: HOUR },
   inbound: { max: 60, windowMs: 6e4 }, // triggers, directory push, Teams: per minute, one shared counter
   // G2: data subject rights and consent changes (per person)
-  'me-export': { max: 5, windowMs: HOUR }, 'me-erase': { max: 3, windowMs: HOUR }, flags: { max: 30, windowMs: HOUR }, consent: { max: 60, windowMs: HOUR },
+  'me-export': { max: 5, windowMs: HOUR }, 'me-export-page': { max: 200, windowMs: HOUR }, 'me-erase': { max: 3, windowMs: HOUR }, flags: { max: 30, windowMs: HOUR }, consent: { max: 60, windowMs: HOUR },
   submit: { max: 60, windowMs: HOUR },
   // X1 (red L1): the model-calling and lookup routes of the feature modules (library-routes.js persistentLimit)
   onepager: { max: 30, windowMs: HOUR }, ask: { max: 60, windowMs: HOUR }, 'bid-create': { max: 30, windowMs: DAY }, 'bid-edit': { max: 60, windowMs: HOUR }, 'bid-match': { max: 60, windowMs: HOUR },
