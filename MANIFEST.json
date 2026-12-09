@@ -1186,6 +1186,11 @@
       "sha256": "3cdfbfd79dfd2c1973f1ce23c837c95f862a6cefdf4abdd2dd7f2a231be59f65"
     },
     {
+      "path": "deploy/cloudflare-edge/src/s2s-engines.js",
+      "bytes": 13743,
+      "sha256": "d4ad4dcbc968c8c01e80ca5965733f9d8286fb153a373b0d9d6f540e0dd3cac4"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/scrub.js",
       "bytes": 12589,
       "sha256": "b54e0cb6eabe7c9b6df8f69229eba110cecda069e9732c23a2970aa0606d5b62"
@@ -1729,6 +1734,11 @@
       "path": "deploy/cloudflare-edge/test/s1-sentinel.test.js",
       "bytes": 3533,
       "sha256": "3e5f006f412b4435dfc648d5c10359abea6aad5fc310b41b4e8f46c2212f91c2"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/s2s-engines.test.js",
+      "bytes": 19260,
+      "sha256": "76abb3206d10c3b387982b0028fc7dcb3e2175c38ce6d7c73d69df2fe57fda73"
     },
     {
       "path": "deploy/cloudflare-edge/test/scrub.test.js",
@@ -2397,8 +2407,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 365035,
-      "sha256": "83b10c069d02824ec3742d5b349bc691e716cd455c7f5a1e9c68a264c4ad3b73"
+      "bytes": 366747,
+      "sha256": "87162efbc35c0ac18dda42777644e12c2663827eca688cd380cd3724f61d99ea"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2452,8 +2462,8 @@
     },
     {
       "path": "handoff/decisions/ATL-74-openai-google-voices.md",
-      "bytes": 9138,
-      "sha256": "28a07bbfd8ff33b45f8f203c9488417021193c6879a7e1b0fff65065ceea58f0"
+      "bytes": 10962,
+      "sha256": "8c4f90942180c600cdf69a6f766d5b9544f3590e8c962769bc74b3d52a0ce1e3"
     },
     {
       "path": "handoff/decisions/M-1-wiki-export-csp.md",

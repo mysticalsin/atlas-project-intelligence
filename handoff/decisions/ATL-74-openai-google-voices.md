@@ -58,3 +58,12 @@ Marked **UNVERIFIED** where the request or event shape could not be read offline
 ## Verification
 
 Fake fetch and fake WebSocket only. See `deploy/cloudflare-edge/test/voice-providers.test.js`, `test/s2s-engines.test.js` and `test/interaction.test.js`. Provider verified: nothing. Next, after ATL-68: the sandbox run wiring, then one live smoke per provider with a real key held as a Worker secret, run by a person.
+
+## ATL-75 engine notes
+
+- Interface: `createEngine(kind, env, {instructions, voice, language, model, connect, maxSessionMs, onAudio, onTranscript, onInterrupt, onError, onClose})` returns `{start(), sendAudio(pcm24k), interrupt(playedMs), close()}`. `start()` resolves true when the provider is ready (OpenAI `session.created`, Gemini `setupComplete`) and false on any failure; it never rejects. Audio sent before that is dropped, not queued. Models: `gpt-realtime-2.1`, `gpt-realtime-2.1-mini`, `gemini-4-live`, `gemini-3.8-live`. Kind `openai-live` (GPT-Live) is a named stub that throws `not_implemented`.
+- `connect(url, headers)` is injected; the default `connectWebSocket` uses a Worker upgrade fetch and `accept()`. It is untested live.
+- Interruption. OpenAI: `input_audio_buffer.speech_started` calls `onInterrupt()` and the engine drops further audio of that reply; the host stops playback and calls `interrupt(playedMs)`, which sends one `conversation.item.truncate` with the last reply's item id and the played milliseconds. Gemini: `serverContent.interrupted` calls `onInterrupt()` so the host drops its queue; Gemini has no truncate, so `interrupt()` sends nothing.
+- The 24 kHz to 16 kHz conversion for Gemini carries the leftover samples between chunks (3 samples to 2), so none are lost; chunk edges use the clamped filter of `speech.js` `to16k`.
+- A session closes itself after 60 minutes with reason `session_limit`. Close reasons: `client`, `session_limit`, `server_closed`, `error`. Error codes to the host: `auth`, `rate_limited`, `bad_request`, `provider_unavailable`, `provider_error`, `network`, `bad_response`, `handshake_failed`, `timeout`; never a provider message.
+- `Session` wiring, the admin route that starts an engine and the transcript hand-off to the ledger are follow-ups after ATL-68.
