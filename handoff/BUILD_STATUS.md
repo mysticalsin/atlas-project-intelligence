@@ -1,6 +1,26 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — property-based regression tests for the day-1 fixes (`worktree-agent-ac6be8ffff57afa39`, on `day1/atl-00-03-05-foundations` bbff3d1)
+
+Test files only; no `src` file changed. A dependency-free helper (`deploy/cloudflare-edge/test/prop.js`, copy at `tests/prop.js`): seeded PRNG, generators, `forAll(name, gen, check, {seed, runs})`, no shrinking. A failure prints the seed, the case number and the failing input. Edge files `test/prop-*.test.js` (about 11 s together), root `tests/prop-studio-machine.test.js` (about 0.1 s).
+
+| file | property | cases |
+|---|---|---|
+| prop-voice-stops (ec161b0, 5dc855a) | a real Session on a virtual clock with random synth outcomes (ok, fail, fail-once, slow, hung) and ack patterns (normal, none, halted): keeps going, or ends as `voice_unavailable` only after TTS_FAIL_LIMIT failed phrases in a row (exact model on the order phrases reach their final outcome); composed audio equals the voiced phrases; played never exceeds sent; virtual time bounded; history marks every unvoiced phrase; not vacuous (stats asserted) | 120 exact + 120 mixed |
+| prop-security-log (6b67def) | never throws for any thrown value (throwing getters, Proxy, huge stacks); fingerprint is 8 hex; reason on the allowlist; message text never reaches the fingerprint | 400, 300, 300, 200, 300 todo |
+| prop-studio-scenarios (456d9bd) | more than one "?" always fails one-question; asking for contact data or price always fails no-contact; never throws on random unicode | 400, 400, 300, 500, 200 todo |
+| prop-interaction (8488b71) | random valid edits validate and keep SERVER RULES last and byte-identical; unknown key, missing key, wrong schema, server marker, bad value, control character always rejected; sandbox-only voice or talker rejected with forPublish; hashConfig stable under key reordering | 300, 300, 300, 100, 300, 400+200, 300, 200 |
+| prop-audit-chain (ATL-77 b3ee402) | chain verifies after any random interleaving of appends (with and without tip), verifies and extends; editing the detail (or actor, action, at, id) of any one row fails verification at that row | 200, 200, 150 |
+| prop-audio (ATL-74/75) | chunked makeDownsampler equals one-shot to16k for random chunking and signals; wavDecode throws only typed bad_audio on random, mutated and truncated bytes | 300, 200, 600, 250 |
+| tests/prop-studio-machine (17f680d) | model-based walk against a reference table: published only through publishing and publishable, edit clears evaluation, illegal pairs rejected untouched | 400, 600, 300, 100 todo |
+
+Sensitivity: the voice-stops property run against the code before ec161b0 (`git archive ec161b0^`) fails on its first case (the session stalls).
+
+Findings (todo, not fixed, src untouched): (1) `studioTransition` throws a TypeError for an event type named like an Object.prototype member (`constructor`, `__proto__`, `toString`) because `FROM[type].includes` is not a function; `{type:["edit"]}` is also coerced to `edit`. (2) `errorFingerprint` lets frame-looking lines from the stack header influence the fingerprint when the message field no longer equals the header text. (3) GAP, product call: `checkReply` flags asking for a contact word, not a literal email address or phone number in a reply. Harness note: the node:sqlite stand-in reads a text back only up to a NUL, so NUL is removed from audit details in the property.
+
+Gates: `deploy/cloudflare-edge`: `node --test test/*.test.js` 1381 tests, 1375 pass, 0 fail, 2 todo (about 175 s). Root `node --test tests/*.test.js` 457 tests, 456 pass, 0 fail, 1 todo.
+
 ## 2026-12-09 — ATL-77 library query performance (`worktree-agent-af564afd2cd0a82ee`, on `day1/atl-00-03-05-foundations` 20642fc)
 
 Benchmark first, fail first, no behaviour change. Local, synthetic, in-memory SQLite (the edge test harness). Not a Durable Object timing and not a production claim.

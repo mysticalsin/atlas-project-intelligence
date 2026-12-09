@@ -1626,6 +1626,41 @@
       "sha256": "df8b9c65cc7d20a99ae4f7d46ba497c3f75f92240419ba21b92bddcd85354d7a"
     },
     {
+      "path": "deploy/cloudflare-edge/test/prop-audio.test.js",
+      "bytes": 6041,
+      "sha256": "28ebb2ec9aae777b835c8975126913299dfe0506affda42025605cc4a6d515c9"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop-audit-chain.test.js",
+      "bytes": 5055,
+      "sha256": "0e0be66085f8fd8f81762e18c2e008ea08ea8d34719b1ebfc59de368b7911e1d"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop-interaction.test.js",
+      "bytes": 12285,
+      "sha256": "9307daa72755ae1cd7641c507abbc17d342b26c3707e57a7338145ed72a854a4"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop-security-log.test.js",
+      "bytes": 6564,
+      "sha256": "0e8489298337c22eb3af64da15672b9fc7b71b4dfd8241c8f69d44ad29682936"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop-studio-scenarios.test.js",
+      "bytes": 5386,
+      "sha256": "7cd6189d1574bbb1fa151c625598207e49a46844f48660c12ac02b5fd780da79"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop-voice-stops.test.js",
+      "bytes": 12736,
+      "sha256": "61532bd0333f7dbfe34b9984268cab82a17dc5377b590c0a4d7093d18d20ebfb"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/prop.js",
+      "bytes": 3492,
+      "sha256": "e0ae5456c3db6e73eb84c3ee23221b45191b92ae30a04e96e366b49c1924cefd"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/publication-golden.test.js",
       "bytes": 17508,
       "sha256": "6df5fba2bc520a36af9fb9c7d62d81cf6f6ae153f2bc08674a1c4b2642e5cf8e"
@@ -2452,8 +2487,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 387772,
-      "sha256": "cc5dabef5d5a2cbbe673c1f8cecae91431c662764c379086cdeb53d9bdfd04db"
+      "bytes": 391347,
+      "sha256": "8a9d455f7dfb769b6b79b3b9f1196de017a55fa773a0dae6a43e3a8d0d1fa698"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3434,6 +3469,16 @@
       "path": "tests/profile-core.test.js",
       "bytes": 7687,
       "sha256": "733d8322199904034e848867907dd011e7a648125428963cc657b92ad3163e87"
+    },
+    {
+      "path": "tests/prop-studio-machine.test.js",
+      "bytes": 8558,
+      "sha256": "5024cc4e35b110b06d20433e6cffdb8fbbc633fa6f69839ea54418d02b3ad99b"
+    },
+    {
+      "path": "tests/prop.js",
+      "bytes": 3492,
+      "sha256": "e0ae5456c3db6e73eb84c3ee23221b45191b92ae30a04e96e366b49c1924cefd"
     },
     {
       "path": "tests/record_dialog_quality_browser.py",
