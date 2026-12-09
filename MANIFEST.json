@@ -3692,8 +3692,8 @@
     },
     {
       "path": "tests/interaction_studio_browser.py",
-      "bytes": 31603,
-      "sha256": "27bac23bd050e3d5e48c5b7bbce9c9664746e8ba6d1b98a688b0511e7af98d74"
+      "bytes": 31667,
+      "sha256": "63c496264f8fee7c89e92b468fb453c0a93d0af7a04f60cc4cb8e77991c9cb86"
     },
     {
       "path": "tests/jev_rating_browser.py",
