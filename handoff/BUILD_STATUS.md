@@ -1856,3 +1856,10 @@ winloop.js:68 1
 - UNVERIFIED (no Cloudflare docs tool in this run): the `reasoning_effort` field name and value on this model, its stream shape, its 429 error form. No live call was made.
 - Must be checked live: first-token latency, quality on the 8 Studio scenarios, the 20 requests per minute account limit under concurrent interviews.
 - Not done (session.js is out of scope): the metric carries `code 429, name rate_limited`; a string code `rate_limited` needs a session.js change to `errorCode`.
+
+## ATL-83 scoring backend (TypeSafe JEV or Kev) and offline comparison harness (2026-12-09, builder, stubs only)
+- Changed: new `deploy/cloudflare-edge/src/scoring-backend.js` (URL, key, model, headers, processor gate, `SCORING_THRESHOLDS`); call sites `jev.js`, `customer-jev.js`, `classify.js`, `memory.js`, `memory-routes.js`, `rating.js`; flags in `features.js`, `app.js` (bootstrap `jev`/`jevClassify` only), `bids.js`. New `dev/scoring-compare.mjs` and `dev/fixtures/scoring-synthetic.json`; tests `scoring-sites`, `scoring-backend`, `scoring-compare`. Docs: `handoff/decisions/ATL-83-scoring-backend.md`, `handoff/CONFIGURATION.md`, `docs/privacy/PROCESSORS.md` (Kev pending row, not approved).
+- Default (SCORING_BACKEND unset) is byte-identical: all existing edge tests and the jev-customer parity vectors pass unchanged. Fail-first: 6 of 12 `scoring-sites` tests failed before the helper existed (the kev ones).
+- Gates: edge 1444 tests, 1437 pass, 4 skipped, 3 fail in the full run; root `node --test tests/*.test.js` 457/457; pytest test_edge + test_privacy_config 31 passed.
+- Not mine: `page-guard.test.js` "verify_page_build.sh" cmp tests (2 fail persistently, a third flaked once under load and passes alone). They build a `git archive HEAD` copy, so they do not read this diff; `build.py` on HEAD produces a page that differs from the committed one in this environment (ATLAS_HOME from wrangler ORIGIN).
+- Not done: `atlas_voice/jev.py` base-URL config (frozen, parity vectors pin the request). No network, TypeSafe, Kev or Modal call was made; the comparison harness was exercised only against loopback stub servers.

@@ -3,6 +3,7 @@
 // transcript text, quotes or project names. Guard rails: JEV only chooses when the ledger's rules leave a
 // free choice, and only overrides the default when clearly better and confident. No key or bad answer = no change.
 import { FIELDS } from './policy.generated.js';
+import { scoringConfigured, scoringTarget, SCORING_THRESHOLDS, thresholdStatusOf } from './scoring-backend.js';
 
 export const LEVELS = ['Adds nothing useful now', 'Minor value', 'Useful, not the priority', 'Strong next step', 'The single most valuable next question'];
 const FREE_CHOICE = 'Find the most decision-useful detail, not a bigger claim.';
@@ -40,24 +41,25 @@ export function parse(data, fields) {
 }
 
 // Returns replacement guidance, or null to keep the ledger's own choice.
-export function choose(plan, guidance, scores) {
+export function choose(plan, guidance, scores, thresholds = SCORING_THRESHOLDS.typesafe, status = null) {
   const current = scores[plan.next_field];
   let best = plan.next_field;
   for (const [f, s] of Object.entries(scores)) if (s.score > scores[best].score) best = f;
-  if (best === plan.next_field || scores[best].score < current.score + 0.5 || scores[best].confidence < 0.6) return null;
+  if (best === plan.next_field || scores[best].score < current.score + thresholds.rankerMargin || scores[best].confidence < thresholds.rankerConfidence) return null;
   return { ...guidance, field: best, label: FIELDS[best][0], question: FIELDS[best][1], ranked_by: 'jev',
-    why: `JEV ranked this the most valuable next question (${scores[best].score.toFixed(1)}/4, confidence ${scores[best].confidence.toFixed(2)}).` };
+    why: `JEV ranked this the most valuable next question (${scores[best].score.toFixed(1)}/4, confidence ${scores[best].confidence.toFixed(2)}).`,
+    ...(status ? { thresholdStatus: status } : {}) };
 }
 
 export function jevRanker(env, fetcher = fetch) {
-  if (!env.TYPESAFE_API_KEY) return null;
+  if (!scoringConfigured(env)) return null;
   return async (plan, guidance) => {
     const fields = candidates(plan);
     if (fields.length < 2) return null;
-    const r = await fetcher('https://api.typesafe.ai/v1/systemone', { method: 'POST', redirect: 'manual',
-      headers: { 'Authorization': 'Bearer ' + env.TYPESAFE_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody(env.JEV_MODEL || 'jev-latest', plan, fields)), signal: AbortSignal.timeout(2500) });
+    const t = scoringTarget(env, { model: 'jev-latest' });
+    const r = await fetcher(t.url, { method: 'POST', redirect: 'manual', headers: t.headers,
+      body: JSON.stringify(requestBody(t.model, plan, fields)), signal: AbortSignal.timeout(2500) });
     if (!r.ok) throw new Error('JEV HTTP ' + r.status);
-    return choose(plan, guidance, parse(await r.json(), fields));
+    return choose(plan, guidance, parse(await r.json(), fields), t.thresholds, thresholdStatusOf(env));
   };
 }

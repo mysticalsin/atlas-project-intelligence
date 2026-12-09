@@ -4,6 +4,7 @@
 import { CHAT_TOOLS, SPEAKING_LIMIT_S } from './policy.generated.js';
 import { Session, MAX_SECONDS } from './session.js';
 import { wav, to16k } from './speech.js';
+import { scoringConfigured } from './scoring-backend.js';
 import { classify, projectState } from './classify.js';
 import { bankId, memoryConfigured } from './memory.js';
 import { sheetRoutes } from './sheet.js';
@@ -328,7 +329,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       return json(env, { provider: 'workers', providerLabel: 'ATLAS voice', protocol: 'atlas-personaplex-pcm-v1', csrf,
         identity, model: 'ATLAS conversational voice', admin,
         voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: MAX_SECONDS, speakingSeconds: SPEAKING_LIMIT_S,
-        memory: memoryConfigured(env), wiki: false, jev: !!env.TYPESAFE_API_KEY, jevClassify: !!env.TYPESAFE_API_KEY, library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
+        memory: memoryConfigured(env), wiki: false, jev: scoringConfigured(env), jevClassify: scoringConfigured(env), library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
         ...(readOnly(env) ? { readOnly: true } : {}), ...(aiOff(env) ? { aiOff: true } : {}),
         readiness: env.DATA_MODE === 'production' ? 'production' : 'edge-deployment-test-data-only', privilege: privilegeReadiness(env), email: mail, features: flagsOf(env) });
     }

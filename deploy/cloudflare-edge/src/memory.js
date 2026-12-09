@@ -4,6 +4,7 @@
 // Memory is self-reported continuity, never evidence. Confidential client details are scrubbed before retention.
 // API contract checked against @vectorize-io/hindsight-client 0.10.1: /v1/default/banks/{bank_id}/..., Bearer key.
 import { TENANT_ID, tenantEnforced } from './authz.js';
+import { scoringConfigured, scoringTarget } from './scoring-backend.js';
 import { maskOwnClient } from './name-match.js';
 import { contactLead } from './review.js';
 
@@ -126,12 +127,13 @@ export function memoryNote(memories) {
 export async function jevRelevant(env, memories, project, fetcher = fetch) {
   const current = 'project:' + safeId(project?.id);
   const own = memories.filter(m => m.tags.includes(current)), other = memories.filter(m => !m.tags.includes(current));
-  if (!env.TYPESAFE_API_KEY || !other.length) return { memories, checked: 0 };
+  if (!scoringConfigured(env) || !other.length) return { memories, checked: 0 };
+  const target = scoringTarget(env, { model: 'jev-latest' });
   const questions = Object.fromEntries(other.map((m, i) => ['m' + i, { type: 'noul',
     instructions: `Would \`memories[${i}]\` help an interviewer talking with this consultant about the project in \`project\`, either as a preference about how they like to be interviewed or as information about this same project, rather than about a different project?` }]));
-  const r = await fetcher('https://api.typesafe.ai/v1/systemone', { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(2500),
-    headers: { Authorization: 'Bearer ' + env.TYPESAFE_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: env.JEV_MODEL || 'jev-latest', state: { project: { title: str(project?.title, 140), stage: str(project?.stage, 40), sector: str(project?.sector, 80) }, memories: other.map(m => m.text) }, questions }) });
+  const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(2500),
+    headers: target.headers,
+    body: JSON.stringify({ model: target.model, state: { project: { title: str(project?.title, 140), stage: str(project?.stage, 40), sector: str(project?.sector, 80) }, memories: other.map(m => m.text) }, questions }) });
   if (!r.ok) throw new Error('JEV HTTP ' + r.status);
   const a = (await r.json())?.answers || {};
   const keep = other.filter((_, i) => typeof a['m' + i]?.noul === 'number' && a['m' + i].noul >= 0.5);
