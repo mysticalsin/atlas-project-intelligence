@@ -6,7 +6,7 @@
 const enc = new TextEncoder();
 export const EVENTS = Object.freeze(['authn_fail', 'csrf_fail', 'origin_fail', 'external_denied', 'bearer_fail', 'access_denied', 'rate_limited', 'body_too_large',
   'header_spoof', 'kill_switch', 'subject_blocked', 'flag_state', 'audit_chain_break', 'audit_chain_ok', 'internal_error', 'inbound_off', 'privacy_export', 'privacy_erase', 'privacy_flags', 'consent_change', 'csp_violation', 'voice_settings']);
-const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked'];
+const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked', 'fp'];
 // Limiter names only. A free-text bucket was stored with the punctuation stripped, so an email became a log field.
 const BUCKETS = new Set(['upsert', 'review', 'insights', 'recommend', 'slides', 'export', 'import', 'inbound', 'me-export', 'me-erase', 'flags', 'consent', 'submit', 'onepager', 'ask', 'bid-create', 'bid-edit', 'bid-match', 'people', 'sheet', 'classify', 'transcribe', 'translate', 'csp-report', 'interview-hour', 'interview-day']);
 const FLAG = '(?:READ_ONLY|AI_OFF|EXTERNAL_OFF|INBOUND_OFF|BLOCKED_SUBS|CSP:report-only|CSRF_BIND:sub|REPLY_GUARD:off|ADAPTERS:live|ADAPTERS:mock)';
@@ -20,6 +20,34 @@ export function routeTemplate(pathname) {
   return '/' + segs.map(s => (/^[a-z][a-z-]{0,23}$/.test(s) ? s : ':id')).join('/');
 }
 const code = v => (/^[A-Z0-9_:.-]{1,48}$/.test(String(v ?? '')) ? String(v) : 'UNSPECIFIED');
+// Uncaught exceptions (ATL-03). The MESSAGE can hold client or personal data, so it never reaches the log and never influences the
+// fingerprint. The reason is the error class only (UNCAUGHT:TYPEERROR, from an allowlist of known names, else OTHER). The fingerprint
+// hashes the class plus the first 12 stack FRAMES (function and file:line, no column, no absolute path). The stack header
+// ("Name: message") is sliced off first when it matches the error's own name and message, then only short lines that start with "at "
+// count, so a multi-line message cannot add frames, and the regex never sees a huge line. Limits: the fp is stable per deployed
+// version (bundle line numbers change between deploys), and one throw site reached by two call paths gives two fingerprints.
+const NAMES = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError', 'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'DOMException', 'AbortError', 'TimeoutError', 'RatingError']);
+export const errorReason = e => {
+  try {
+    if (typeof e?.name !== 'string') return 'UNCAUGHT:UNKNOWN';
+    return NAMES.has(e.name) ? 'UNCAUGHT:' + e.name.toUpperCase() : 'UNCAUGHT:OTHER';
+  } catch { return 'UNCAUGHT:UNKNOWN'; }
+};
+export function errorFingerprint(e) {
+  let h = 0x811c9dc5; // FNV-1a 32-bit, synchronous so the catch-all needs no async crypto
+  try {
+    let stack = typeof e?.stack === 'string' ? e.stack : '';
+    const name = String(e?.name), message = String(e?.message ?? '');
+    const header = message ? name + ': ' + message : name;
+    if (stack.startsWith(header)) stack = stack.slice(header.length);
+    const frames = stack.split('\n').filter(l => l.length < 300 && /^\s*at /.test(l)).slice(0, 12).map(l => {
+      const m = /^\s*at (?:async )?(?:(.*?) \()?(.*?):(\d+):\d+\)?$/.exec(l);
+      return m ? (m[1] || '') + '@' + m[2].replace(/^.*\/src\//, 'src/').replace(/^.*\//, '') + ':' + m[3] : '';
+    });
+    for (const ch of errorReason(e) + '|' + frames.join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193); }
+  } catch { /* fall through to the hash of what was read */ }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 async function keyedHash(secret, value) {
   const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -50,6 +78,7 @@ export async function secEvent(env, event, f = {}, write = line => console.log(l
     else if (k === 'status' || k === 'n' || k === 'legacy') v = Number.isFinite(Number(v)) ? Math.trunc(Number(v)) : undefined;
     else if (k === 'directive') v = /^[a-z-]{3,40}$/.test(String(v)) ? String(v) : 'unknown';
     else if (k === 'blocked') v = String(v).toLowerCase().replace(/[^a-z0-9.:/-]/g, '').slice(0, 80); // an origin: scheme and host, never a path
+    else if (k === 'fp') v = /^[0-9a-f]{8}$/.test(String(v)) ? String(v) : undefined;
     else if (k === 'role') v = ['user', 'reviewer', 'admin', 'external', 'system'].includes(v) ? v : undefined;
     else if (k === 'method') v = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(String(v).toUpperCase()) ? String(v).toUpperCase() : undefined;
     else if (k === 'bucket') v = bucketOf(v);

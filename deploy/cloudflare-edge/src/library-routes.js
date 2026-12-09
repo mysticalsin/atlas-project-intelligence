@@ -9,7 +9,7 @@ import { adminRoutes, journeyRoutes, privacyRoutes } from './operate.js';
 import { internalRoutes as privacyInternal } from './privacy-routes.js';
 import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
-import { secEvent } from './security-log.js';
+import { secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { productionDemoConflict, resolveTenantEnforcement } from './authz.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
@@ -44,7 +44,14 @@ export function acceptedSubjectDelete(method, pathname) {
   return parts[0] === 'profile' && parts[1] === 'delete' && parts.length === 2;
 }
 
-export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null } = {}) {
+// Errors with a status are the caller's refusals (answered as is). Anything else is logged as internal_error: its class and a stack
+// fingerprint only, never the message (it can hold client data). `e` may be null or undefined (`throw null`).
+async function failed(e, request, url, env, log) {
+  if (e?.status) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
+  await secEvent(env, 'internal_error', { route: url.pathname, method: request.method, status: 500, reason: errorReason(e), fp: errorFingerprint(e), ray: request.headers.get('cf-ray') || '' }, log);
+  return json({ error: 'The library could not complete that request.' }, 500);
+}
+export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line) } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
@@ -59,7 +66,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
       if (r?.response) return r.response;
       return json(r.body, r.status || 200);
     } catch (e) {
-      return e.status ? json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status) : json({ error: 'The library could not complete that request.' }, 500);
+      return failed(e, request, url, env, log);
     }
   }
   // idp: the sign-in name claims (x-atlas-idp, always written by the Worker from the verified token; WOW_ZERO_CONFIG §5.5).
@@ -147,6 +154,6 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (method === 'POST' && action === 'reinstate') return json(lib.reinstate(user, id));
     return json({ error: 'Not found.' }, 404);
   } catch (e) {
-    return e.status ? json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status) : json({ error: 'The library could not complete that request.' }, 500);
+    return failed(e, request, url, env, log);
   }
 }

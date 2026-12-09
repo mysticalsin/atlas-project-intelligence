@@ -2,6 +2,8 @@
 **Handoff 12.1, application baseline v12.** This is an implementation handoff, not a new feature release.
 
 ## Baseline
+**Measured 2026-12-09 on `main` at `ee2a1e2` (macOS, Node 22.22, Python 3.14):** `node --test tests/*.test.js` 427 pass, 0 fail. `deploy/cloudflare-edge`: `node --test test/*.test.js` 1135 tests, 1131 pass, 4 skipped, 0 fail (`test/s1-09ada7d.test.js` "served page meta has no header-only CSP directives" failed once and passed on rerun; watch for flakiness). `pytest tests/test_*.py` 423 pass, 2 fail; both are `.GIT` casefold tests that cannot pass on a case-insensitive macOS volume and are expected to pass on Linux CI. `scripts/check_handoff.py . --dev-git-index` 15/15. Browser suites were not rerun in that measurement. The counts below are the 12.1 handoff snapshot and are kept for history only; rerun the commands rather than trusting any recorded count.
+
 The supplied application was rebuilt and its existing suites rerun for this handoff: **104 Node unit checks, 120 Python tests, and 151 browser assertions: 375 in total, with zero failures.** Python reports 81 existing aiohttp warnings. Provider/audio/identity fixtures are explicit test doubles; no real account, microphone or GPU evaluation was performed. New handoff-tool tests are listed separately in `verification/RESULTS.json`.
 
 The compiled primary HTML and its three aliases still match the v12 application byte-for-byte. Runtime `src/`, `atlas_voice/` and `assets/Mantu.svg` are preserved. Handoff changes are documentation, build/test entry points, dependency examples, packaging hygiene and offline diagnostics.

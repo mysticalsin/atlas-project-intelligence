@@ -20,7 +20,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
-import { announceFlags, ipHash, requestLog, secEvent } from './security-log.js';
+import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
 import { renderNoticeHtml } from './privacy.js';
@@ -191,7 +191,9 @@ export async function handle(request, env, page, opts = {}) {
   if (opts.log) await announceFlags(env, securityFlags(env), opts.log);
   try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog })); }
   catch (e) {
-    if (e?.status === 503 && e?.code === 'LOG_SALT') return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
+    let salt = false; try { salt = e?.status === 503 && e?.code === 'LOG_SALT'; } catch { /* a hostile thrown object */ }
+    if (salt) return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
+    slog.log('internal_error', errorReason(e), 500, { fp: errorFingerprint(e) }); // class and fingerprint only, never the message
     return secure(new Response('Something went wrong.', { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8' } }));
   }
   finally { await slog.flush(); }

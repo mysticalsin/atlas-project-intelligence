@@ -947,8 +947,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 50068,
-      "sha256": "fa20ad29bd91256d42feb5a300592ebb9d2a9403a72dd79ea54c771e970cc838"
+      "bytes": 50313,
+      "sha256": "ae8c8ec3b5b54842451073bfdacc976ab39922ad910640c27169c1646e9b44b0"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1067,8 +1067,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 11115,
-      "sha256": "1678a87c96e32d42d384c53020d71164784d183731816551faff3282a87ede2b"
+      "bytes": 11609,
+      "sha256": "e86e109ef039ed1944ea6de74f63a16a57154a47c59e488218561f54935319af"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1182,8 +1182,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/security-log.js",
-      "bytes": 6556,
-      "sha256": "d30293703140d6e01ec30e0fb6b393426984970b2cc66a2a8f6aa9c33a414f82"
+      "bytes": 8801,
+      "sha256": "040acce0e6be10a5b1cbb8b02c580da3f5920c740562a23aa5bf449f9e38315a"
     },
     {
       "path": "deploy/cloudflare-edge/src/session.js",
@@ -1712,8 +1712,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/security-log.test.js",
-      "bytes": 6886,
-      "sha256": "1cf83d6efc701f3b6f37e96b2e23125c6febffc9a261bd4a04e3e9d4a609089f"
+      "bytes": 13842,
+      "sha256": "c903f6715877311f4448e5a11a2c7a157e4aa7dc03c546c0b405d61ec23aba7b"
     },
     {
       "path": "deploy/cloudflare-edge/test/session.test.js",
@@ -2332,8 +2332,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 348712,
-      "sha256": "b590a4c7485a18f3c77c0217ac591bb33905097d2623fb8dc55f6d3a795100a1"
+      "bytes": 351762,
+      "sha256": "75ecb23b321255b56fa809ad6e6f9fcc53a869fde9668e37e2752d0fd27e9a59"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2357,8 +2357,8 @@
     },
     {
       "path": "handoff/CURRENT_STATUS.md",
-      "bytes": 8432,
-      "sha256": "8d578b505af4664ce7d8e914b6e7482b86784ea67af32738372930c58c76a0d7"
+      "bytes": 9198,
+      "sha256": "745122a477864240ce235d5ce090402408e348343e207ff4c94ffad145fbaf34"
     },
     {
       "path": "handoff/PLAN_REFERENCE_PLATFORM.md",
@@ -2374,6 +2374,11 @@
       "path": "handoff/SECURITY_RUNBOOK.md",
       "bytes": 30329,
       "sha256": "f20687975a3b0fc96cc9d6f2db07bc33915b3b69d66e2bf9057831ff96c51a2c"
+    },
+    {
+      "path": "handoff/decisions/ATL-00-platform-and-scope.md",
+      "bytes": 3992,
+      "sha256": "7b164ad459c2b2587e80f567550879b733117d357be8ea0e82697806f2aac0bc"
     },
     {
       "path": "handoff/decisions/M-1-wiki-export-csp.md",
