@@ -982,8 +982,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-bench.mjs",
-      "bytes": 15218,
-      "sha256": "551ea066213a3f92f6b0a66349219325302c5e2db5df3239acddb20a41183a85"
+      "bytes": 16739,
+      "sha256": "5d9f29b71c07d1a3f06467f746bee74d2745665150d759b6a5f1f3faa6af2638"
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-target-bench.mjs",
@@ -1082,8 +1082,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/audit-scrub.js",
-      "bytes": 4212,
-      "sha256": "1d780baa940faefa7a1c440342fe60fe7b0c07a19cc279ad74f8087439aca9f9"
+      "bytes": 5406,
+      "sha256": "69775fee08ef7937cda71d8d79d76dcff685b589c6b604a8fc75027d4783bf1d"
     },
     {
       "path": "deploy/cloudflare-edge/src/authz.js",
@@ -1442,8 +1442,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/subject-rights.js",
-      "bytes": 36348,
-      "sha256": "d060a720b5804cffd26c9bd597fd42aaa9fb03cf0b896851e8bf35740c5a8b90"
+      "bytes": 36820,
+      "sha256": "cd19b6dfa568b6c9cbdcde6a081e19eade324bab833bfdfb45a8d59f1bdeaf46"
     },
     {
       "path": "deploy/cloudflare-edge/src/talker-capacity.js",
@@ -1669,6 +1669,11 @@
       "path": "deploy/cloudflare-edge/test/dsar-sealed-store.test.js",
       "bytes": 8938,
       "sha256": "a70290ee72df23aba1f36837854b3a31daaa01db985a32f7ffc88e5bf47552cc"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/erasure-actor-slices.test.js",
+      "bytes": 6640,
+      "sha256": "4a90b45bdadb352c084ba829fb981931b324a5cbe4d9699ec53c6b3ce397023e"
     },
     {
       "path": "deploy/cloudflare-edge/test/erasure-atomic.test.js",
@@ -2912,8 +2917,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 434631,
-      "sha256": "d48b0d8771603dca81031cbb62b13f8481798545a79fef1584be9e930fc688b8"
+      "bytes": 436198,
+      "sha256": "37b4bd3e6549aeeb5c0419c7da46cd44ad96ef4b7b141f2e2a65c941e5bc2169"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2977,8 +2982,8 @@
     },
     {
       "path": "handoff/decisions/ATL-105-106-maintenance.md",
-      "bytes": 12469,
-      "sha256": "a696a4011948c3a7b35ed904a5d616f75426be025acaccd847feda6df1072423"
+      "bytes": 16090,
+      "sha256": "1e663d2b3e1438c02fe8baf84b2b8b2aa9b40a31c96bffd26d73d25eb0a9cac5"
     },
     {
       "path": "handoff/decisions/ATL-107-108-tenant-stores.md",

@@ -23,6 +23,10 @@ const N_S = Number(process.env.S || 2000), N_A = Number(process.env.A || 20000),
 const DIM = Number(process.env.DIM || 0), REVS = Number(process.env.REVS || 0), SINGLE = process.env.SINGLE === '1', DUE = Number(process.env.DUE || 5);
 const OPS = (process.env.OPS || 'verify,upsert,get,list,listAdmin,analytics,recommend,index,scanStale,retention,size').split(',');
 const RET_BUDGET = Number(process.env.RET_BUDGET || 2000);
+// SUBJ_ROWS (ATL-106 follow-up): make the erase subject (person7@mantu.com) the actor of about this many audit rows (default A/80), i.e. a heavy actor.
+// ERASE_BUDGET: rows per slice of the erase-audit job (the alarm budget, ATLAS_MAINT_ROWS).
+const SUBJ_ROWS = Number(process.env.SUBJ_ROWS || 0), SUBJ_STEP = SUBJ_ROWS > 0 ? Math.max(1, Math.floor(N_A / SUBJ_ROWS)) : 0;
+const ERASE_BUDGET = Number(process.env.ERASE_BUDGET || 2000);
 const KEY = 'bench-key';
 const T1 = '11111111-1111-4111-8111-111111111111', T2 = '22222222-2222-4222-8222-222222222222', T3 = '33333333-3333-4333-8333-333333333333';
 const TENANTS = SINGLE ? [T1] : [T1, T1, T2, T3];
@@ -85,7 +89,7 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
   for (let i = c; i < Math.min(N_A, c + CH); i++) {
     seq++;
     const id = i % 3 === 0 ? 'library' : 'story' + (i % N_S), at = i % 2 ? '2019-01-01T00:00:00Z' : '2026-06-01T00:00:00Z';
-    const row = { seq, id, actor: i % 2 ? 'person' + (i % 40) + '@mantu.com' : 'atlas', action: 'edit', at, detail: 'd' + i, tenant: TENANTS[i % TENANTS.length], prev_hash: prev };
+    const row = { seq, id, actor: SUBJ_STEP && i % SUBJ_STEP === 1 ? 'person7@mantu.com' : i % 2 ? 'person' + (i % 40) + '@mantu.com' : 'atlas', action: 'edit', at, detail: 'd' + i, tenant: TENANTS[i % TENANTS.length], prev_hash: prev };
     const commit = chain.contentCommit(KEY, row, withTenant);
     const hash = chain.rowHash(prev, { id, action: 'edit', at, commit });
     if (withTenant) raw.exec('INSERT INTO audit (seq, id, actor, action, at, detail, tenant, prev_hash, hash, "commit", tombstone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', seq, id, row.actor, 'edit', at, row.detail, row.tenant, prev, hash, commit, '');
@@ -135,6 +139,21 @@ if (OPS.includes('dsar') && typeof rights.exportMine === 'function' && rights.ex
   return { n: rows, r: undefined, pages, worstPageMs: Math.round(worst) };
 });
 if (OPS.includes('erase')) await m('erase', () => { const r = rights.eraseMine(lib, SUBJECT, 'b'.repeat(64)); return { n: r.counts?.auditRows ?? 0, pending: r.auditPending === true }; });
+// the rest of the erasure: the erase-audit job, one slice per alarm, until it is gone (reports the slices and the worst one)
+if (OPS.includes('erase')) await m('eraseJob', async () => {
+  const maintenance = await imp('maintenance.js');
+  const left = () => maintenance.status(lib).filter(j => j.name.startsWith('erase-audit:')).length;
+  let t = Date.parse('2026-12-10T00:00:00Z'), slices = 0, worst = 0, worstSql = 0;
+  const budget = { rows: ERASE_BUDGET, ms: 1e9, gapMs: 1000 };
+  while (left() && slices < 100000) {
+    t += 5000; slices++;
+    const s0 = statements, t0 = performance.now();
+    await maintenance.runDue(lib, { env: {}, budget, now: t });
+    worst = Math.max(worst, performance.now() - t0); worstSql = Math.max(worstSql, statements - s0);
+  }
+  const subjectRowsLeft = raw.exec('SELECT COUNT(*) AS n FROM audit WHERE lower(actor) = ?', SUBJECT.email).toArray()[0].n;
+  return { n: slices, slices, worstSliceMs: Math.round(worst), worstSliceSql: worstSql, subjectRowsLeft: Number(subjectRowsLeft) };
+});
 if (OPS.includes('retention')) await m('retention', () => {
   let r = retention.sweep(lib, { tenant: T1, consent: false, budget: RET_BUDGET }), slices = 1, worst = 0;
   if (r && typeof r.done === 'boolean') {
