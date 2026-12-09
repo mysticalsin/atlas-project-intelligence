@@ -404,24 +404,24 @@ function createHealth(){
  const root=h('div',{class:'health'});
  const range=h('select',{id:'healthRange','aria-label':'Date range'},[['7','Last 7 days'],['30','Last 30 days'],['90','Last 90 days']].map(([v,t])=>h('option',{value:v,text:t}))),sandbox=h('input',{type:'checkbox',id:'healthSandbox'}),go=h('button',{type:'button',class:'btn',id:'healthGo',text:'Update'}),out=h('div',{id:'healthOut',role:'status','aria-live':'polite'});
  range.value='30';
- const rowsOf=r=>Array.isArray(r)?r:Array.isArray(r&&r.versions)?r.versions:Array.isArray(r&&r.rows)?r.rows:r&&typeof r==='object'?Object.entries(r.versions||r).filter(([,v])=>v&&typeof v==='object').map(([k,v])=>({config_version:Number(k),...v})):[];
+ const rowsOf=r=>Array.isArray(r&&r.versions)?r.versions:[];
  const top=(o,n)=>Object.entries(o&&typeof o==='object'?o:{}).filter(([,v])=>Number(v)>0).sort((a,b)=>b[1]-a[1]).slice(0,n).map(([k,v])=>k+' '+v).join(', ')||'none';
+ const reasons=(list,n)=>(Array.isArray(list)?list:[]).filter(x=>x&&Number(x.count)>0).slice(0,n).map(x=>String(x.reason)+' '+x.count).join(', ')||'none';
  const num=(v,unit)=>v==null||Number.isNaN(Number(v))?'n/a':fmt(v)+(unit||'');
- function spark(series){if(!Array.isArray(series)||!series.length)return h('span',{class:'tiny muted',text:'n/a'});const max=Math.max(1,...series.map(Number));
-  const fig=h('div',{class:'chart spark',role:'img','aria-label':'Trend, one bar per day'});for(const n of series){const i=h('i');i.style.height=Math.round((Number(n)/max)*100)+'%';fig.append(h('div',{},[i]));}return fig;}
+
  async function load(){
   out.replaceChildren(h('p',{text:'Loading…'}));
   const to=new Date(),from=new Date(to.getTime()-Number(range.value)*864e5);
   try{const r=await api('/admin/studio/runs?from='+encodeURIComponent(from.toISOString())+'&to='+encodeURIComponent(to.toISOString())+'&sandbox='+(sandbox.checked?'1':'0'));
-   const rows=rowsOf(r).sort((a,b)=>Number(b.config_version)-Number(a.config_version));
+   const rows=rowsOf(r).sort((a,b)=>Number(b.configVersion)-Number(a.configVersion));
    if(!rows.length){out.replaceChildren(h('p',{text:'No voice runs in this range.'}));return;}
-   const head=['Version','Runs','Completed','Median reply gap','p95 reply gap','Stalls by stage','Top end reasons','Trend'];
+   const head=['Version','Runs','Completed','Median reply gap','p95 reply gap','Stalls by stage','Top end reasons'];
    out.replaceChildren(h('table',{class:'record-table'},[h('thead',{},[h('tr',{},head.map(t=>h('th',{scope:'col',text:t})))]),h('tbody',{},rows.map(x=>h('tr',{},[
-    h('th',{scope:'row',text:x.config_version==null?'unknown':'v'+x.config_version}),h('td',{text:num(x.runs)}),h('td',{text:num(x.completed_pct,'%')}),h('td',{text:num(x.p50_gap_ms,' ms')}),h('td',{text:num(x.p95_gap_ms,' ms')}),h('td',{text:top(x.stalls,3)}),h('td',{text:top(x.end_reasons,3)}),h('td',{},[spark(x.trend)])])))]));
+    h('th',{scope:'row',text:x.configVersion==null?'unknown':'v'+x.configVersion}),h('td',{text:num(x.runs)}),h('td',{text:num(x.completedPct,'%')}),h('td',{text:num(x.p50GapMs,' ms')}),h('td',{text:num(x.p95GapMs,' ms')}),h('td',{text:top(x.stalls,3)}),h('td',{text:reasons(x.topEndReasons,3)})])))]),...(r&&r.truncated?[h('p',{class:'tiny muted',text:'Only the first runs in this range are counted; narrow the range for exact figures.'})]:[]));
   }catch(e){out.replaceChildren(h('p',{class:'pill warn',text:e.status===404?'Voice health data is not available on this deployment yet.':(e.message||'Voice health could not be loaded.')}));}
  }
  go.addEventListener('click',load);
- root.append(h('div',{class:'filters'},[h('label',{for:'healthRange',class:'tiny',text:'Date range'}),range,h('label',{class:'tiny'},[sandbox,document.createTextNode(' include sandbox runs')]),go]),out,h('p',{class:'tiny muted',text:'Numbers only; no transcripts.'}));
+ root.append(h('div',{class:'filters'},[h('label',{for:'healthRange',class:'tiny',text:'Date range'}),range,h('label',{class:'tiny'},[sandbox,document.createTextNode(' Sandbox runs only')]),go]),out,h('p',{class:'tiny muted',text:'Numbers only; no transcripts.'}));
  return {el:root,show(b){boot=b||boot;void boot;load();}};
 }
 

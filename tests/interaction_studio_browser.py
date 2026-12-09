@@ -15,6 +15,8 @@ EXTRA = json.loads(subprocess.run(
     ['node', '-e', "import('./deploy/cloudflare-edge/src/interaction.js').then(m=>console.log(JSON.stringify({v0:m.DEFAULT_V0,voices:m.VOICE_ALLOWLIST,talkers:m.TALKER_ALLOWLIST,engines:m.TURN_ENGINES})))"],
     cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 V0 = EXTRA['v0']
+# The real server answer for synthetic runs (deploy/cloudflare-edge/dev/runs-fixture.mjs), so the mock cannot drift from runsReport.
+RUNS = json.loads(subprocess.run(['node', 'deploy/cloudflare-edge/dev/runs-fixture.mjs'], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 ALLOW = {'voices': EXTRA['voices'], 'talkers': EXTRA['talkers'], 'turnEngines': EXTRA['engines']}
 ACTIVE_HASH = 'a' * 64
 DID = 'd' * 32
@@ -66,8 +68,7 @@ def route_for(role, **bootextra):
             v = int(path.rsplit('/', 1)[1]); return r.fulfill(json={'version': v, 'hash': ACTIVE_HASH, 'data': V0, 'note': 'n', 'author': 'a', 'createdAt': 'x', 'eval': None})
         if m == 'GET' and path == '/runs':
             if STATE['runs'] == 'missing': return r.fulfill(status=404, json={'error': 'Not found.'})
-            return r.fulfill(json={'versions': [{'config_version': 7, 'runs': 12, 'completed_pct': 91.7, 'p50_gap_ms': 850, 'p95_gap_ms': 2100,
-                                                 'stalls': {'tts': 2, 'talker': 1}, 'end_reasons': {'complete': 11, 'idle': 1}}]})
+            return r.fulfill(json=RUNS)
         if m == 'POST' and path == '/drafts':
             STATE['draft'] = V0; return r.fulfill(status=201, json=draft_view(V0))
         if m == 'POST' and path == f'/drafts/{DID}':
@@ -242,7 +243,7 @@ with sync_playwright() as pw:
     hv.locator('#healthGo').click(); hv.locator('#healthOut table').wait_for()
     row = hv.locator('#healthOut tbody tr').first.inner_text()
     check('Voice health shows one row per config version with runs, completed %, gaps, stalls and end reasons',
-          'v7' in row and '12' in row and '91.7' in row and '850' in row and '2,100' in row and 'tts 2' in row and 'complete 11' in row)
+          'v7' in row and '12' in row and '92%' in row and '850 ms' in row and '2,100 ms' in row and 'synthesizing 2' in row and 'client_end 11' in row)
     check('Voice health has the filters and the numbers-only footnote', hv.locator('#healthSandbox').count() == 1 and hv.locator('#healthRange').count() == 1 and 'Numbers only; no transcripts.' in hv.locator('#admin').inner_text())
     check('no page errors', not ERR)
     if ERR: print(ERR)
