@@ -30,7 +30,7 @@ function lead(text) {
 // Cloudflare Durable Object SQL rejects a statement with more than 100 bound parameters.
 const BOUND_MAX = 100;
 export function memorySql() {
-  const db = new DatabaseSync(':memory:');
+  const db = new DatabaseSync(process.env.SQLITE_PATH || ':memory:'); // SQLITE_PATH: file-backed run for dev/scale-bench.mjs; tests leave it unset
   // Durable Object sql.exec runs every statement in the string. prepare().all() does not.
   // Cloudflare sql.exec prepares one statement with sqlite3_prepare_v2 and runs the tail.
   // The product splitter is not used here: a tail it fails to see still runs.

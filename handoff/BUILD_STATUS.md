@@ -1856,3 +1856,9 @@ winloop.js:68 1
 - UNVERIFIED (no Cloudflare docs tool in this run): the `reasoning_effort` field name and value on this model, its stream shape, its 429 error form. No live call was made.
 - Must be checked live: first-token latency, quality on the 8 Studio scenarios, the 20 requests per minute account limit under concurrent interviews.
 - Not done (session.js is out of scope): the metric carries `code 429, name rate_limited`; a string code `rate_limited` needs a session.js change to `errorCode`.
+
+## ATL-100 scale budget harness (2026-12-09, builder, worktree branch worktree-agent-a084ba382b597320a, from day1/atl-00-03-05-foundations)
+- Added: `deploy/cloudflare-edge/dev/scale-bench.mjs` and `dev/scale-target-bench.mjs` (from the planner's scratch copies, now committed), `test/scale-budget.test.js`; `test/sqlite.js` takes an optional `SQLITE_PATH` (file-backed database); unset keeps `:memory:`.
+- Budgets (counts, not ms; 200 vs 2000 stories, 300 vs 3000 audit rows; about 4 s): list for owner, manager, admin; analytics for admin and manager; non-audit rows of get and upsert. Count at the larger size must not exceed the smaller, plus an absolute ceiling.
+- Todo, `ATL-101 (needs Tony approval)`: upsert and get read O(audit) rows and statements. Measured today: upsert audit rows 627 to 6027, get 309 to 3009.
+- Red on today's code (expected until ATL-103): 5 failing (list x3, analytics x2: manager list 92 statements, admin list rows 181 to 1801). The get and upsert non-audit budgets pass today: they were already bounded.
