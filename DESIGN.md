@@ -47,7 +47,7 @@ History: v7 · v6 · v5 … author, date, note, eval summary, [View] [Roll back 
 - **Publish.** Uses the existing confirm dialog (`app().confirm`). It shows a diff summary against the active version and requires a note.
   - The Publish button stays disabled until the gate is green: valid, the evaluation passed for this exact draft, and, for audio-path changes, 3 sandbox runs.
 - **Rollback.** Uses the same confirm dialog and requires a reason. It states: "takes effect on the next interview; interviews in progress keep their version".
-- **Try live.** Stores the draft id in `sessionStorage` and switches to the voice view.
+- **Try live.** Stores the draft id in `sessionStorage` (`atlas.studio.testDraft`, plus `atlas.studio.testConsultant` = `1` or `0`) and switches to the voice view.
   - A persistent banner reads **"STUDIO TEST · draft d-3f2a · not saved to any project"**.
   - Studio test notes show the transcript and checks only, with no save or add action.
 - **Audition.** Plays server PCM only after a click, labelled "Sample, synthetic text". Nothing autoplays.
