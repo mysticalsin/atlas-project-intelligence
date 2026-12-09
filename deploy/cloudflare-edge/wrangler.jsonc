@@ -6,8 +6,8 @@
   "workers_dev": true,
   "preview_urls": false,
   "ai": { "binding": "AI" },
-  "durable_objects": { "bindings": [{ "name": "INTERVIEW", "class_name": "Interview" }, { "name": "LIBRARY", "class_name": "LibraryStore" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Interview"] }, { "tag": "v2", "new_sqlite_classes": ["LibraryStore"] }],
+  "durable_objects": { "bindings": [{ "name": "INTERVIEW", "class_name": "Interview" }, { "name": "LIBRARY", "class_name": "LibraryStore" }, { "name": "VOICE_GATE", "class_name": "VoiceGate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Interview"] }, { "tag": "v2", "new_sqlite_classes": ["LibraryStore"] }, { "tag": "v3", "new_sqlite_classes": ["VoiceGate"] }],
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   "observability": { "enabled": true },
   "triggers": { "crons": ["17 6 * * *"] },
@@ -18,8 +18,9 @@
     "STT_MODEL": "@cf/deepgram/nova-3",
     "TTS_MODEL": "@cf/deepgram/aura-2-en",
     "TTS_VOICE": "harmonia",
-    // ATL-72 (Tony, 2026-12-09): DeepSeek V4.1 Flash. Rollback: set TALKER_MODEL to @cf/meta/llama-3.3-70b-instruct-fp8-fast (handoff/CONFIGURATION.md).
-    "TALKER_MODEL": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+    // ATL-110 (Tony, 2026-12-09): Llama 3.3 70B (300 requests a minute). DeepSeek V4.1 Flash is paid and capped at 20 a minute per account, so it is Studio sandbox only.
+    // To compare it live anyway: set TALKER_MODEL to @cf/deepseek-ai/deepseek-v4.1-flash-1017 with a lower VOICE_GATE_CAP (handoff/CONFIGURATION.md).
+    "TALKER_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "ANALYST_MODEL": "@cf/openai/gpt-oss-120b",
     "REVIEWER_EMAILS": "",
     // ATLAS_ADMIN_ROLES, ATLAS_ADMIN_SUBJECTS, ATLAS_PRESALES_ROLES and ATLAS_REVIEWER_ROLES are intentionally

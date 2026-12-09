@@ -136,7 +136,7 @@ export class Session {
     Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sttModel, onRun });
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
     this.replyStage = 'listening'; this.stageSeen = 'listening'; this.stageSince = 0; this.transcribing = 0; this.stalled = new Set(); this.synthing = 0; this.stopCode = ''; this.runDone = false;
-    this.tallies = { barge_ins: 0, withdrawals: 0, echo_ignored: 0, stt_error: 0, reply_error: 0, reply_timeout: 0, underruns: 0, ack_timeout: 0, language_switches: 0, stalls: {} };
+    this.tallies = { barge_ins: 0, withdrawals: 0, echo_ignored: 0, stt_error: 0, reply_error: 0, reply_timeout: 0, underruns: 0, ack_timeout: 0, language_switches: 0, rate_limited: 0, stalls: {} };
     this.gapMs = []; this.firstAudioMs = [];
     this.metric = (name, values = {}) => { this.tally(name, values); metric(name, { ...values, sid: this.affinity, cv: this.configVersion }); };
     // Interview mode. Gap mode keeps its own answer windows: askByItem (reply item -> the ask it carried, set when the reply
@@ -451,6 +451,7 @@ export class Session {
   }
   tally(name, v) {
     const t = this.tallies, keep = (list, n) => { if (Number.isFinite(n) && list.length < 500) list.push(n); };
+    if ((name === 'reply_error' || name === 'stt_error') && (v?.code === 429 || v?.name === 'rate_limited')) t.rate_limited++; // ATL-109: a Workers AI account limit, counted next to the error
     if (name === 'barge_in') t.barge_ins++; else if (name === 'reply_withdrawn') t.withdrawals++; else if (name === 'echo_ignored') t.echo_ignored++;
     else if (name === 'stt_error') t.stt_error++; else if (name === 'reply_error') t.reply_error++; else if (name === 'reply_timeout') t.reply_timeout++;
     else if (name === 'underrun') t.underruns++; else if (name === 'ack_timeout') t.ack_timeout++; else if (name === 'language_switch') t.language_switches++;
@@ -541,7 +542,7 @@ export class Session {
       this.metric('stt', { ms: Math.round((this.now() - t0) * 1000), audio_ms: Math.round(pcm.length / 48), words: text ? text.split(/\s+/).length : 0 });
     } catch (e) {
       // A failed (or hung) transcription counts as no words: whatever was waiting on it (a held answer, a re-ask) still happens.
-      this.metric('stt_error', { name: e?.name || 'Error' }); this.event('quality_warning', { message: 'A speech segment could not be transcribed. Please repeat it or add it to your notes.' }); text = ''; heardIn = null;
+      this.metric('stt_error', { code: errorCode(e), name: e?.name || 'Error' }); this.event('quality_warning', { message: 'A speech segment could not be transcribed. Please repeat it or add it to your notes.' }); text = ''; heardIn = null;
     } finally { clearTimeout(timer); if (!blip) { this.transcribing -= 1; this.syncStage(); } }
     if (this.finished) return;
     // Echo reference: what the consultant could have heard, including a reply still playing or just withdrawn.

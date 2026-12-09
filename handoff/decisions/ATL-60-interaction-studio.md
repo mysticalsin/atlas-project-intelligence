@@ -112,7 +112,7 @@ The workflow is draft, validate, simulate and evaluate, try live, publish, roll 
 |---|---|
 | TTS | Stay on `aura-2-en` and `aura-2-es`. The voice is chosen by an admin from a curated list with an audition button. English: harmonia (current), thalia, andromeda, helena, luna, asteria, athena, cora, iris, theia. Spanish: celeste (current), diana, carina, estrella, selena. Then stream the synthesis incrementally (ATL-71). ElevenLabs stays the fixed route for French and other languages. |
 | STT and turns | Keep nova-3 with energy VAD and smart-turn as `classic`. Add `flux-en` as a switchable turn engine for English sessions, tested in the sandbox first (Tony, 2026-12-09: English test first). Production use is a later decision based on the ATL-61 numbers. If a Flux socket fails mid-session, the session continues on classic and records `turn_engine_switch`. This stays inside Workers AI. |
-| Talker | **Default: `@cf/deepseek-ai/deepseek-v4.1-flash-1017` with `reasoning_effort: none`** (Tony, 2026-12-09). The adapter never speaks reasoning deltas. Llama 3.3 70B fp8-fast stays on the allowlist for rollback. Gemma 4 26B is a candidate. phonellm-mini (alpha) is sandbox only. |
+| Talker | **Default: `@cf/meta/llama-3.3-70b-instruct-fp8-fast`** (Tony, 2026-12-09, reversing the earlier DeepSeek default in ATL-110: DeepSeek V4.1 Flash is a paid model capped at 20 requests a minute per account, about 7 concurrent interviews). DeepSeek (`reasoning_effort: none`, reasoning deltas never spoken) stays selectable in the Studio sandbox only and cannot be published. Gemma 4 26B is a candidate with no documented limit, so it cannot be published until one is added to `src/talker-capacity.js`. phonellm-mini (alpha) is sandbox only. |
 | `agents/voice` | Not adopted now: it is beta, uses 16 kHz up and MP3 down, which would mean an orb and worklet rewrite, and would drop the parity-tested echo, barge-in and ledger logic. Revisit at GA. |
 
 **Provider (Tony, 2026-12-09).** Workers AI is the selected voice provider for the Cloudflare app. ElevenLabs is the fixed per-language route for French and other languages that Workers AI does not speak. It is not a fallback. `CLAUDE.md` is updated to match. Kyutai, OpenAI and PersonaPlex remain Python-gateway alternatives only.
@@ -194,7 +194,7 @@ Worker changes:
 | ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |
 | ATL-70 | Voice and talker allowlists in the UI, and audition |
 | ATL-71 | Streaming aura-2 synthesis |
-| ATL-72 | Talker default to DeepSeek V4.1 Flash (effort none), with a reasoning-delta filter; Llama and Gemma as alternatives |
+| ATL-72 | Talker adapter for DeepSeek V4.1 Flash (effort none) with a reasoning-delta filter; the default was reversed to Llama by ATL-110 (rate limit) |
 | ATL-73 | `flux-en` turn engine, sandbox first |
 
 The first milestone Tony can use comes after ATL-69.

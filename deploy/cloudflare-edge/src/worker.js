@@ -17,6 +17,8 @@ import { limitRoute } from './ratelimit.js';
 import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
 import { postRun } from './voice-runs.js';
+import { HEARTBEAT_MS } from './voice-gate-core.js';
+export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
 
 export default {
   fetch: (request, env, ctx) => handle(request, env, page, { waitUntil: p => ctx.waitUntil(p), log: line => console.log(line) }),
@@ -57,6 +59,12 @@ export class Interview extends DurableObject {
     // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a stale session must never block
     // the person from starting again. Replacement is serialised (session-slot.js): two connects can never both install a session.
     const REPLACED = 'This interview continued in another window. Nothing was approved.';
+    // ATL-109: the lease the Worker took from the voice gate. Heartbeat every HEARTBEAT_MS while the session lives; give it back once
+    // when the session ends or the socket closes. A replaced window holds a stale token, so its release and heartbeats change nothing.
+    const lease = request.headers.get('x-atlas-lease') || '', leaseId = request.headers.get('x-atlas-lease-id') || '';
+    const gateCall = op => this.env.VOICE_GATE.get(this.env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/' + op, { method: 'POST', body: JSON.stringify({ id: leaseId, token: lease }), headers: { 'content-type': 'application/json' } }));
+    let beat = null, given = false;
+    const giveBack = () => { clearInterval(beat); if (given || !lease || !this.env.VOICE_GATE) return; given = true; this.ctx.waitUntil(gateCall('release').catch(() => {})); };
     const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
@@ -68,6 +76,7 @@ export class Interview extends DurableObject {
       sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
     }), REPLACED);
     if (!session) { // a newer window connected while this one waited: this one is refused, never a second live interview
+      giveBack();
       try { server.send(JSON.stringify({ type: 'error', message: REPLACED, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }
       return new Response(null, { status: 101, webSocket: client });
     }
@@ -77,8 +86,9 @@ export class Interview extends DurableObject {
         else session.onBinary(new Uint8Array(e.data));
       } catch { session.fail('The session stopped safely. No story was approved.', 'voice-failed', 'exception'); }
     });
-    server.addEventListener('close', () => { if (!session.finished) session.end(false, 'socket_close'); });
-    server.addEventListener('error', () => { if (!session.finished) session.end(false, 'socket_error'); });
+    if (lease && this.env.VOICE_GATE) beat = setInterval(() => { if (session.finished) giveBack(); else this.ctx.waitUntil(gateCall('heartbeat').catch(() => {})); }, HEARTBEAT_MS);
+    server.addEventListener('close', () => { giveBack(); if (!session.finished) session.end(false, 'socket_close'); });
+    server.addEventListener('error', () => { giveBack(); if (!session.finished) session.end(false, 'socket_error'); });
     return new Response(null, { status: 101, webSocket: client });
   }
 }

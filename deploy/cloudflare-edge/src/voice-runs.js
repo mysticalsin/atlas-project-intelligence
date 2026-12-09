@@ -13,7 +13,7 @@ export const END_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_
 export const CLEAN_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_up', 'time_up', 'socket_close', 'newest_window']);
 const STOP_CODES = ['voice-contract', 'voice-unavailable', 'voice-failed'], SOURCES = ['default', 'published', 'draft'], MODES = ['full', 'gap'];
 const STAGES = ['listening', 'transcribing', 'composing', 'synthesizing', 'waiting_floor', 'playing', 'wrapping'];
-const COUNTERS = ['turns', 'replies', 'barge_ins', 'withdrawals', 'echo_ignored', 'stt_error', 'reply_error', 'reply_timeout', 'underruns', 'ack_timeout', 'language_switches'];
+const COUNTERS = ['turns', 'replies', 'barge_ins', 'withdrawals', 'echo_ignored', 'stt_error', 'reply_error', 'reply_timeout', 'underruns', 'ack_timeout', 'language_switches', 'rate_limited'];
 const LABEL = /^[A-Za-z0-9@._:\/-]{1,80}$/, HASH = /^[0-9a-f]{64}$/;
 
 const ensured = new WeakSet();

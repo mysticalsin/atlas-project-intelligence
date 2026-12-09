@@ -12,6 +12,7 @@ import { aiOff, aiOffError } from './kill-switches.js';
 import { normalize, languageNote } from './languages.js';
 import { talkerMessages } from './session.js';
 import { SCENARIOS, checkReply } from './studio-scenarios.js';
+import { assertTalkerCanCarry } from './talker-capacity.js';
 import { DEFAULT_V0, MAX_CONFIG_BYTES, VOICE_ALLOWLIST, TALKER_ALLOWLIST, TURN_ENGINES, validate, hashConfig, canonical, assembleParts, assembleOpeningParts, assemble } from './interaction.js';
 
 export const NOTE_CHARS = 200, SANDBOX_RUNS_NEEDED = 3, EVAL_BYTES = 8192, SIM_TURNS = 20, SIM_TURN_CHARS = 1000, EVAL_PARALLEL = 4, TALKER_TIMEOUT_MS = 30000;
@@ -152,7 +153,7 @@ function validateDraft(lib, user, id, body) {
   return { body: { hash: row.hash, errors: r.errors, warnings: r.warnings, preview } };
 }
 const EVAL_NEEDED = 'Publishing needs a passing replay evaluation of this exact draft. Run the evaluation, and run it again after any edit.';
-async function publishDraft(lib, user, id, body) {
+async function publishDraft(lib, user, id, body, env = {}) {
   const row = draftRow(lib, user, id);
   const want = expected(body), note = clean(body.note, NOTE_CHARS);
   if (!note) throw fail(400, 'A note is required.');
@@ -163,6 +164,8 @@ async function publishDraft(lib, user, id, body) {
   if (!data || await hashConfig(data) !== row.hash) throw fail(409, 'The stored draft does not match its hash.');
   const r = validate(data, { forPublish: true });
   if (r.errors.length) return rejected('The config cannot be published.', r);
+  // ATL-110: the published talker serves every interview the voice gate admits, so its account rate limit must carry the gate cap.
+  try { if (data.talker?.model) assertTalkerCanCarry(data.talker.model, env); } catch (e) { throw Object.assign(fail(409, e.message + ' Pick a talker whose limit can carry it, or lower VOICE_GATE_CAP.'), { code: e.code || 'talker_capacity' }); }
   if (row.eval_hash !== row.hash || parse(row.eval)?.passed !== true) throw fail(409, EVAL_NEEDED); // checked again in the transaction below
   const current = activeOf(lib), live = await configOf(lib, current.version);
   if (audioPathChanged((live || { data: DEFAULT_V0 }).data, data)) {
@@ -338,7 +341,7 @@ export async function studioRoutes(ctx, rest = [], scope = 'admin') {
     if (method === 'POST' && b && c === 'validate' && rest.length === 3) return validateDraft(lib, user, b, body);
     if (method === 'POST' && b && c === 'simulate' && rest.length === 3) return simulate(ctx, b);
     if (method === 'POST' && b && c === 'eval' && rest.length === 3) return evaluate(ctx, b);
-    if (method === 'POST' && b && c === 'publish' && rest.length === 3) return publishDraft(lib, user, b, body);
+    if (method === 'POST' && b && c === 'publish' && rest.length === 3) return publishDraft(lib, user, b, body, ctx.env);
     if (method === 'POST' && b && c === 'discard' && rest.length === 3) return discardDraft(lib, user, b);
     if (method === 'GET' && b && c === 'runtime' && rest.length === 3) return draftRuntime(lib, user, b);
   }

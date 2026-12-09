@@ -28,6 +28,8 @@ import { cspReport } from './csp-report.js';
 import { renderNoticeHtml } from './privacy.js';
 import { timingSafe } from './timing-safe.js';
 import { auditKey } from './audit-chain.js';
+import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
+import { queuedFrame } from './voice-gate-core.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -107,6 +109,17 @@ function headers(env, extra = {}) {
   return { ...baseSecurityHeaders(), 'Content-Security-Policy': DATA_CSP, ...extra };
 }
 const json = (env, body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: headers(env, { 'Content-Type': 'application/json', ...extra }) });
+// ATL-109: the person-derived lease id (never an email or a subject) and the queued reply. Over a WebSocket the browser gets one typed
+// frame and a 1013 close reason 'queued'; where no socket can be made, a JSON 429 with the same fields.
+const gateId = async name => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('voice-gate:' + name))), b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+function queuedResponse(env, { position, etaMinutes }) {
+  if (typeof WebSocketPair === 'function') {
+    const f = queuedFrame({ position, etaMinutes }), [client, server] = Object.values(new WebSocketPair());
+    server.accept(); server.send(JSON.stringify(f.message)); server.close(f.code, f.reason);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  return json(env, { error: 'All interview lines are busy.', code: 'queued', queued: true, position, etaMinutes }, 429, { 'Retry-After': '30' });
+}
 const VOICE_PAGE = { scriptBlob: true, workerBlob: true, mediaBlob: true, fontSelf: true, trustedTypes: 'atlas-html', connectSelf: true };
 const QUIET_PAGE = { connectSelf: false, scriptBlob: false, imgSrc: false, fontSelf: false, workerBlob: false, mediaBlob: false, trustedTypes: 'none', formAction: "'none'" };
 async function htmlResponse(env, body, opts = {}) {
@@ -373,8 +386,23 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before this interview can open. The subject-only object was not read.' }, 403);
+      // ATL-110: with the voice gate bound, a default talker whose account limit cannot carry the gate cap is refused before any object is touched.
+      if (env.VOICE_GATE) { try { assertTalkerCanCarry(env.TALKER_MODEL, env); } catch (e) { return json(env, { error: 'Interviews cannot start: the configured talker model cannot carry the configured number of interviews. Nothing you wrote has been lost.', code: 'TALKER_CAPACITY', model: e.model }, 503); } }
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); // server-derived; the browser never picks a bank
       forward.headers.set('x-atlas-csrf', csrf); // set by the Worker only; the DO is not reachable otherwise
+      // ATL-109: the gate is asked BEFORE the socket is upgraded. Above the cap the person waits (honest position and estimate); no
+      // interview is started that the account limits cannot serve. Sandbox sessions count too: they use the same account limits.
+      if (env.VOICE_GATE) {
+        const gate = body => env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/' + body.op, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }));
+        const leaseId = await gateId(scope.objectName);
+        let lease; try { const r = await gate({ op: 'acquire', id: leaseId, tenant: tenant || '', sandbox: !!admin, cap: gateCap(env) }); if (!r.ok) throw new Error('gate'); lease = await r.json(); }
+        catch { return json(env, { error: 'Interview lines cannot be checked right now, so no interview was started. Nothing you wrote has been lost. Please try again in a minute.', code: 'GATE_UNAVAILABLE' }, 503); }
+        if (!lease.admitted) return queuedResponse(env, lease);
+        forward.headers.set('x-atlas-lease', lease.token); forward.headers.set('x-atlas-lease-id', leaseId);
+        const giveBack = () => gate({ op: 'release', id: leaseId, token: lease.token }).catch(() => {});
+        try { const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward); if (res.status !== 101) await giveBack(); return res; }
+        catch (e) { await giveBack(); throw e; }
+      }
       return env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
     }
     if (url.pathname.startsWith('/api/sheet/') && request.method === 'POST') {
