@@ -1,6 +1,13 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — ATL-108 global to tenant migration tool (on `worktree-agent-a8c757ae95c299487`, after ATL-107)
+- New `src/migration-plan.js` (27 copied tables, fixed-arity import statements, reasons for every table not copied), `src/tenant-migration.js` (resumable copy on the alarm job `tenant-migration`, seal and read-only flag, verification report), `src/migration-routes.js` (admin start, inspect, restart, unfreeze; system import, digest, finish, status). Wired minimally into `library.js` (table list, housekeeping door, DDL), `maintenance.js`, `library-routes.js`, `tenant-registry.js` (`touchRegistry`) and `app.js` (erase also reaches the global object in tenant routing, response field `sealedStoreErased`).
+- Source goes read-only (writes 503 `LIBRARY_READ_ONLY`, reads work) from `start`; rollback is routing plus the audited `unfreeze`. No deletion in code anywhere; the fresh-start path is documented only.
+- `dev/migrate-local.mjs [--rollback]` runs the whole move on a synthetic fixture. Output: equal report, tenant chain `chain-start`, `chain-provenance`.
+- Tests: `test/tenant-migration.test.js` (12). Edge suite 1646 tests, 1642 pass, 0 fail, 4 skip. Root 457, pytest 31, voice bench unchanged (no voice file touched).
+- Not verified: real Durable Objects, real Vectorize, real data volume and timing. See `handoff/decisions/ATL-107-108-tenant-stores.md`.
+
 ## 2026-12-09 — ATL-107 tenant-keyed LibraryStore (on `worktree-agent-a8c757ae95c299487`, from 13bbedc)
 - New `src/library-stub.js`: `libraryStub(env, tenant)` is the only place that names a LibraryStore object. `LIBRARY_ROUTING` = `global` (default, unchanged behaviour) or `tenant` (`tenant:<verified tid>`); unknown value refused 503 `LIBRARY_ROUTING` with a config log line. All 12 call sites moved (app.js x7 incl. the cron, gaps.js, privacy.js, teams-routes.js, voice-runs.js, winloop.js). Truth table and spoofing tests in `test/library-stub.test.js` (11 tests; 8 failed before the call sites moved).
 - Registry: `src/tenant-registry.js`, `src/registry-routes.js`, table `tenant_registry` on a `registry` object of the same class (no wrangler migration). Tenant objects register at most once a day; the cron in `tenant` routing asks the registry to walk its list in alarm slices (`registry-walk`, `ATLAS_REGISTRY_SLICE`). `test/tenant-registry.test.js` (9 tests). `test/library-routing-flows.test.js`: the same save, list, read, export and cross-tenant flows through the real Worker in unset, `global` and `tenant` routing (3 tests).

@@ -60,6 +60,17 @@ export async function walkStep({ lib, env, cursor }) {
   return { done, rows: Math.max(1, rows.length), cursor: done ? {} : { after: rows[rows.length - 1].tenant }, error: failed ? 'WALK_PARTIAL' : '', out: { walked: rows.length, failed } };
 }
 
+// Tells the registry about a tenant now (the migration calls it when a tenant object is complete). Never throws; true when the registry answered.
+export async function touchRegistry(env, tenant) {
+  const tid = verified(tenant);
+  if (!tid) return false;
+  try {
+    const res = await registryStub(env).fetch(new Request('https://atlas.internal/api/library/registry/touch', { method: 'POST', body: JSON.stringify({ tenant: tid }),
+      headers: { 'Content-Type': 'application/json', 'x-atlas-user': 'atlas-registry', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': tid, 'x-atlas-tenant-enforced': '1' } }));
+    return !!res?.ok;
+  } catch { return false; }
+}
+
 // The LibraryStore object calls this for each request it serves. In tenant routing, a tenant object registers itself: once per object lifetime
 // per UTC day (memo.day), after the response (waitUntil), best effort and never throwing. The registry object and non-tenant requests do nothing.
 export function maybeRegister(env, request, memo, waitUntil, now = new Date().toISOString()) {

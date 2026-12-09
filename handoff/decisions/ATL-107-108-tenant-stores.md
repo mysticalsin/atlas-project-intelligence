@@ -48,3 +48,48 @@ None exist at this commit: `GET /api/admin/scale`, the admin metrics and the voi
 - Durable Object behaviour of `idFromName('tenant:<uuid>')` (name length, first-use cost) and the registry subrequest cost: written from the documented API, run only against fakes.
 - `ATLAS_REGISTRY_SLICE` of 10 subrequests per alarm is assumed well under the platform limits.
 - The alarm retry behaviour of the registry object (a failing alarm is retried by the platform; the job stores errors instead of throwing).
+
+## 3. ATL-108 the migration tool
+
+Decision (Tony, 2026-12-09): the tool is built and staging goes first. At deploy Tony chooses between moving existing data and a fresh start. Production migration needs his approval. Nothing here changes what a user sees until `LIBRARY_ROUTING=tenant` is set.
+
+### How it works
+
+1. `POST /api/library/admin/migration/start {tenant}` (admin of that tenant, CSRF, only while routing is `global`): appends one `chain-sealed` audit row `{sealedN, sealedHead}` to the global chain, sets the read-only flag, creates a run row, queues the alarm job `tenant-migration`.
+2. The job collects the tenant's people (subjects), then copies 27 tables page by page by internal authenticated fetches to the object `tenant:<tid>` (`migration/import`). A slice stops at `ATLAS_MAINT_ROWS` rows or 8 s and stores its cursor. Import is idempotent (`INSERT OR REPLACE`; append-only tables use plain insert and skip existing ids), so a retried page never duplicates.
+3. The target refuses a row of another tenant, a table outside the plan, a wrong column count, a child row whose parent is missing, and a target that already holds its own stories.
+4. `finish` (target side): rebuilds the derived index, inserts a not-ready `vector_backfill` row, creates its maintenance jobs, writes `chain-provenance {sourceDb, sealedN, sealedHead, tenant}` once, tells the registry.
+5. `verify`: per table, row count and content hash on both sides. Result `verified` or `mismatch` with the names of the differing tables. `GET .../migration/<tenant>` shows the report, including rows deliberately not moved (blank-tenant rows, consent receipts not attributable to a migrated person).
+
+### Tables copied (27)
+migration_subjects, profiles, directory, directory_imports, profile_collapsed, manager_trust, staffing, refs, revisions, claims, vector_ids, confirmation_requests, invitations, bids, bid_references, gap_requests, outreach, teams_conversations, journey, telemetry, voice_runs, erasure_holds, privacy_flags, consent_receipts, interaction_drafts, interaction_versions, interaction_active.
+
+### Not copied (reason in `NOT_COPIED`, enforced by a test that every live table is in one list or the other)
+audit, audit_anchor, audit_checkpoint (per chain), maintenance_jobs, the ref_* derived tables and ref_index_state (rebuilt by reindex), vector_outbox, vector_state, vector_backfill (re-run), privacy_gate, teams_seen, erasure_log, tenant_registry, migration_state, migration_runs.
+
+### Audit
+Seal once at start for the whole move, not once per tenant: one `chain-sealed` row on the global chain. The tenant chain starts fresh and its second row is `chain-provenance` carrying the sealed length and head. Deviation from a per-row copy: old audit rows are not copied, they stay in the sealed global object, so global stays the evidence store. Both chains verify (tested). Erasure: in tenant routing `/api/me/erase` goes to the tenant object and then also to the global object (allowed while frozen); response carries `sealedStoreErased`. Tested: audit rows of the erased person are pseudonymised in the sealed global and its chain still verifies. DSAR export in tenant routing reads the tenant object only and does not include pre-migration audit rows: a known gap, to close before production if Tony chooses migration.
+
+### Vectorize
+Namespaces are already per tenant and keyed by story id, so no vector is copied. The target gets a not-ready backfill row and re-queues every story; an upsert of the same id is idempotent.
+
+### Runbook: staging, existing data (exact steps)
+1. Deploy this commit to staging with `LIBRARY_ROUTING` unset. Check `GET /api/admin/scale` and a story list as before.
+2. As a tenant admin on staging: `POST /api/library/admin/migration/start {"tenant":"<tid>"}` (browser console with the CSRF header, or the admin tool). Staging is now read-only for writes.
+3. Wait for alarm slices. Poll `GET /api/library/admin/migration/<tid>` until `phase` is `verified` and `report.equal` is true. If `mismatch`: read `differing`, fix, `POST .../restart {"tenant":..., "from":"verify"}` (or without `from` to recopy).
+4. Set `LIBRARY_ROUTING=tenant` on staging and redeploy. Check the story list, a save, an erase, the admin scale tab.
+5. Repeat for each staging tenant. Ensure the registry shows them (`GET /api/library/registry`).
+6. Production only with Tony's approval, same steps.
+
+### Rollback
+Set `LIBRARY_ROUTING=global` and redeploy: reads and writes go to the sealed global object again. Then `POST .../admin/migration/unfreeze {"reason":"..."}` lifts read-only and appends `chain-unsealed`. Caveat: writes made in tenant routing are not copied back; they stay in the tenant object. Nothing is deleted.
+
+### Fresh start (no migration)
+Leave global data as is, set `LIBRARY_ROUTING=tenant`. Tenants begin with empty objects. Old data stays in `global`, untouched; erasure still reaches it. If Tony wants it gone, deletion is a separate decision and a manual step; no code deletes anything.
+
+### UNVERIFIED (ATL-108)
+- Behaviour on real Durable Objects: eviction mid-slice, subrequest cost per slice (about 2 fetches per page), 8 s budget against real storage speed.
+- Time and cost on real data volumes; only tens of rows tested.
+- Real Vectorize backfill after the move.
+- Concurrent in-flight writes at the instant of `start` on a live Worker (the flag is checked per request in the object; in-flight ones finish).
+- The DSAR export gap above.

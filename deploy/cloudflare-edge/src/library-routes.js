@@ -19,6 +19,8 @@ import { obj } from './util.js';
 import * as maintenance from './maintenance.js';
 import { reportChain } from './maintenance.js';
 import { registryRoutes } from './registry-routes.js';
+import { migrationAdminRoutes, migrationSystemRoutes } from './migration-routes.js';
+import { frozen } from './migration-plan.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
   return { email: 'atlas', role: 'admin', tenant: String(user.tenant || '').toLowerCase(), tenantEnforced: user.tenantEnforced === true };
@@ -59,6 +61,11 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
+  // ATL-108: a source object frozen by the migration refuses every write (reads still work). Exempt: the migration's own routes, the lift of the flag,
+  // and an erasure (the subject's right reaches the sealed copy too).
+  if (request.method !== 'GET' && request.method !== 'HEAD' && frozen(lib) && !/^\/api\/(library\/(admin\/)?migration(\/|$)|privacy\/erase$)/.test(url.pathname)) {
+    return json({ error: 'The library is read-only while it moves to its tenant store. Nothing was saved.', code: 'LIBRARY_READ_ONLY' }, 503);
+  }
   if (url.pathname.startsWith('/api/privacy/')) {
     const user = { email: request.headers.get('x-atlas-user') || '', mail: (request.headers.get('x-atlas-email') || '').toLowerCase(), role: request.headers.get('x-atlas-role') || 'user',
       tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: resolveTenantEnforcement(env, request.headers.get('x-atlas-tenant-enforced')), subj: request.headers.get('x-atlas-subj') || '' };
@@ -137,6 +144,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
         if (failed) throw failed.thrown ?? new Error('profile daily failed');
         return json(payload);
       }
+      if (id === 'migration') { const r = await migrationSystemRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: the tenant object's side of the copy
       if (id === 'registry') { const r = await registryRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-107: tenant list, self registration, the daily walk
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
       if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
@@ -157,6 +165,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
     }
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
+    if (id === 'admin' && action === 'migration') { const r = await migrationAdminRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: start, inspect, restart, lift read-only
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }

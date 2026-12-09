@@ -31,7 +31,7 @@ import { auditKey } from './audit-chain.js';
 import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
 import { scaleReport } from './scale-telemetry.js';
 import { queuedFrame } from './voice-gate-core.js';
-import { libraryStub, libraryRouting, registryStub, LibraryRoutingError } from './library-stub.js';
+import { libraryStub, libraryRouting, registryStub, globalStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -384,12 +384,19 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
       const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      const fwd = new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      const forwardOnce = () => new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      const fwd = forwardOnce();
       const res = await libraryFetch(env, tenant, fwd, slog);
       let payload = {};
       try { payload = await res.json(); } catch { payload = {}; }
       if (!res.ok) return json(env, payload, res.status);
-      if (action === 'erase') return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, notCovered: NOT_COVERED });
+      if (action === 'erase') {
+        // ATL-108: in tenant routing the global object may still hold this person's rows (a migrated copy it keeps, or a fresh start's pilot data). The same
+        // erasure is sent to it, so the subject's right reaches the sealed copy too. A failure is reported, never hidden.
+        let sealedStoreErased = null;
+        if (libraryRouting(env) === 'tenant') { try { const g = await globalStub(env).fetch(forwardOnce()); sealedStoreErased = g.ok; } catch { sealedStoreErased = false; } }
+        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...(sealedStoreErased === null ? {} : { sealedStoreErased }), notCovered: NOT_COVERED });
+      }
       return json(env, { ...payload, complete: false, notCovered: NOT_COVERED });
     }
     if (url.pathname === '/api/voice') {
