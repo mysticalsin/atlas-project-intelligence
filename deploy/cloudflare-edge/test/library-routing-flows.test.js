@@ -42,9 +42,10 @@ for (const routing of [undefined, 'global', 'tenant']) {
     const theirs = await (await bob.go('/api/library')).json();
     assert.deepEqual(theirs.items, [], 'tenant B sees none of tenant A');
     assert.notEqual((await bob.go('/api/library/' + id)).status, 200, "tenant B cannot read tenant A's story by id");
-    const expected = routing === 'tenant' ? ['tenant:' + A, 'tenant:' + B] : ['global'];
+    const expected = routing === 'tenant' ? ['tenant:' + A, 'tenant:' + B, 'global'] : ['global']; // tenant routing: the subject export also reads the sealed global object (ATL-108)
     assert.deepEqual([...w.opened].sort(), expected.sort());
     if (routing === 'tenant') {
+      assert.equal(w.libs.get('global').rows('SELECT COUNT(*) AS n FROM refs')[0].n, 0, 'the global object holds no story of this flow');
       assert.equal(w.libs.get('tenant:' + A).rows('SELECT COUNT(*) AS n FROM refs')[0].n, 1);
       assert.equal(w.libs.get('tenant:' + B).rows('SELECT COUNT(*) AS n FROM refs')[0].n, 0, "tenant B's object holds no row of tenant A");
     }

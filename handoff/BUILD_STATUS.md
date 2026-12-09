@@ -1989,3 +1989,7 @@ winloop.js:68 1
 - B: the SQL text guard in `Library.exec` is now `guardOf` (same checks, verdict as data) cached per (door, statement), 2,000 entries, cleared when full. `dev/exec-bench.mjs`, ns per exec, constant read: 107,000 to 188,000 before, 5,150 to 5,370 after (join-shaped read 180,000 to 331,000 before, 11,700 to 12,300 after). The micro-bench includes SQLite itself in the test harness; the load-profile share (15% of CPU in Go) is not re-measured here.
 - Fail-first: `scale-budget.test.js` cold-after-write budgets failed (`otherRows grew from 350 to 2150`, `241 to 2041`); `client-names.test.js` failed (`no such table: client_names`); `sql-guard-cache.test.js` failed (no `guardOf` export). All pass after.
 - Gates: edge 1591 tests, 1587 pass, 0 fail, 4 skipped (baseline at `1fddc36` 1579 / 1575 / 0 / 4); root 457/457; pytest edge + privacy 31. The page was not touched. Decision and numbers: `handoff/decisions/ATL-114-hot-paths.md`.
+
+## ATL-108 follow-up: DSAR export reads the sealed global object in tenant routing (2026-12-09, builder, local only)
+- Added a tenant-then-global paged export in `deploy/cloudflare-edge/src/app.js` (cursor `t:`/`g:`, `source`, `sealedStore`, `sealedStoreIncluded`, `sealedStoreReason`); global routing unchanged. Tests: `deploy/cloudflare-edge/test/dsar-sealed-store.test.js` (6). Decision note updated, gap removed from open items.
+- Not verified: a real Durable Object; Chromium (page not touched).

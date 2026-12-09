@@ -68,7 +68,7 @@ migration_subjects, profiles, directory, directory_imports, profile_collapsed, m
 audit, audit_anchor, audit_checkpoint (per chain), maintenance_jobs, the ref_* derived tables and ref_index_state (rebuilt by reindex), vector_outbox, vector_state, vector_backfill (re-run), privacy_gate, teams_seen, erasure_log, tenant_registry, migration_state, migration_runs.
 
 ### Audit
-Seal once at start for the whole move, not once per tenant: one `chain-sealed` row on the global chain. The tenant chain starts fresh and its second row is `chain-provenance` carrying the sealed length and head. Deviation from a per-row copy: old audit rows are not copied, they stay in the sealed global object, so global stays the evidence store. Both chains verify (tested). Erasure: in tenant routing `/api/me/erase` goes to the tenant object and then also to the global object (allowed while frozen); response carries `sealedStoreErased`. Tested: audit rows of the erased person are pseudonymised in the sealed global and its chain still verifies. DSAR export in tenant routing reads the tenant object only and does not include pre-migration audit rows: a known gap, to close before production if Tony chooses migration.
+Seal once at start for the whole move, not once per tenant: one `chain-sealed` row on the global chain. The tenant chain starts fresh and its second row is `chain-provenance` carrying the sealed length and head. Deviation from a per-row copy: old audit rows are not copied, they stay in the sealed global object, so global stays the evidence store. Both chains verify (tested). Erasure: in tenant routing `/api/me/erase` goes to the tenant object and then also to the global object (allowed while frozen); response carries `sealedStoreErased`. Tested: audit rows of the erased person are pseudonymised in the sealed global and its chain still verifies. DSAR export in tenant routing also reads the sealed global object (closed 2026-12-09, see "DSAR export across both objects" below), so the pre-migration audit rows and any rows a fresh start left in global are included.
 
 ### Vectorize
 Namespaces are already per tenant and keyed by story id, so no vector is copied. The target gets a not-ready backfill row and re-queues every story; an upsert of the same id is idempotent.
@@ -92,4 +92,12 @@ Leave global data as is, set `LIBRARY_ROUTING=tenant`. Tenants begin with empty 
 - Time and cost on real data volumes; only tens of rows tested.
 - Real Vectorize backfill after the move.
 - Concurrent in-flight writes at the instant of `start` on a live Worker (the flag is checked per request in the object; in-flight ones finish).
-- The DSAR export gap above.
+- DSAR export across both objects on a real Durable Object (tested with real Library objects and scripted stubs only).
+
+### DSAR export across both objects (tenant routing)
+`GET /api/me/export` in `LIBRARY_ROUTING=tenant` pages through the tenant object first, then the sealed `global` object, using the same verified identity headers on both (`x-atlas-user`, `x-atlas-subj`, tenant). Global routing is byte-identical to before (golden test).
+- Cursor: `t:<store cursor>` while in the tenant object, `g:<store cursor>` once in the global object. At most 4000 characters, charset `[A-Za-z0-9_-]`, anything else is a 400. The store validates its own part; the cursor carries no subject, so editing it can only move inside the caller's own data.
+- Shape: the tenant answer keeps its top-level keys and gains `source: 'tenant'`. When the tenant object has no more pages, the global object's first page rides in the same answer under `sealedStore` (with `source: 'sealedStore'`), never merged with tenant rows. Later global pages are `{ schema, exportedAt, subject, continued: true, source: 'sealedStore', sealedStoreIncluded, sealedStore: {...}, nextCursor? }`. `sealedStoreIncluded` is absent on tenant pages that still have a `nextCursor` (the global part is not reached yet).
+- Failure: if the global read fails the answer says `sealedStoreIncluded: false` and `sealedStoreReason` (`SEALED_STORE_UNREACHABLE`, `SEALED_STORE_RATE_LIMITED`, `SEALED_STORE_ERROR`), with `complete: false` as always. A global 400 on a `g:` cursor is returned as a 400.
+- Allowances: unchanged at the Worker (`me-export` for a first call, `me-export-page` for any call with a cursor). The global object applies its own per-person allowance too, so one full export spends one `me-export` there plus pages.
+- Reads are page by page, not one snapshot (as ATL-106). The UI does not call this route, so no page change.

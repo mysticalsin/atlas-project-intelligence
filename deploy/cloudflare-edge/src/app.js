@@ -384,12 +384,47 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
       const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      const forwardOnce = () => new Request('https://atlas.internal/api/privacy/' + action + (cursor ? '?cursor=' + encodeURIComponent(cursor.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      // ATL-108: in tenant routing the export pages through the tenant object first, then the sealed global object. The cursor is 't:<store cursor>' or
+      // 'g:<store cursor>' (opaque, at most 4000 characters); the store validates its own part, and the identity headers are always the verified ones.
+      const sealedSplit = action === 'export' && libraryRouting(env) === 'tenant';
+      let source = 'tenant', inner = cursor;
+      if (sealedSplit && cursor) {
+        const m = /^([tg]):([A-Za-z0-9_-]{0,3990})$/.exec(cursor);
+        if (!m) return json(env, { error: 'That export cursor is not valid.' }, 400);
+        source = m[1] === 'g' ? 'sealedStore' : 'tenant'; inner = m[2];
+      }
+      const forwardOnce = (c = inner) => new Request('https://atlas.internal/api/privacy/' + action + (c ? '?cursor=' + encodeURIComponent(c.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
       const fwd = forwardOnce();
+      // ATL-108: one read of the sealed global object for this same person. Never throws; a failure becomes an explicit flag with a reason code.
+      const readSealed = async c => {
+        try {
+          const g = await globalStub(env).fetch(forwardOnce(c));
+          let body = {}; try { body = await g.json(); } catch { body = {}; }
+          if (g.ok) return { ok: true, body };
+          return { ok: false, status: g.status, reason: g.status === 429 ? 'SEALED_STORE_RATE_LIMITED' : 'SEALED_STORE_ERROR', body };
+        } catch { return { ok: false, status: 502, reason: 'SEALED_STORE_UNREACHABLE', body: {} }; }
+      };
+      const sealedPart = r => {
+        if (!r.ok) return { sealedStoreIncluded: false, sealedStoreReason: r.reason };
+        const { nextCursor, ...rest } = r.body;
+        return { sealedStoreIncluded: true, sealedStore: { ...rest, source: 'sealedStore' }, ...(nextCursor ? { nextCursor: 'g:' + nextCursor } : {}) };
+      };
+      if (sealedSplit && source === 'sealedStore') {
+        const r = await readSealed(inner);
+        if (!r.ok && r.status === 400) return json(env, r.body, 400); // a cursor the store refuses is refused to the caller
+        const head = r.ok ? { schema: r.body.schema, exportedAt: r.body.exportedAt, subject: r.body.subject } : { schema: 'atlas.subject-export.v1' };
+        return json(env, { ...head, continued: true, source: 'sealedStore', ...sealedPart(r), complete: false, notCovered: NOT_COVERED });
+      }
       const res = await libraryFetch(env, tenant, fwd, slog);
       let payload = {};
       try { payload = await res.json(); } catch { payload = {}; }
       if (!res.ok) return json(env, payload, res.status);
+      if (sealedSplit) {
+        const { nextCursor, ...tenantPart } = payload;
+        // Tenant pages first; when the tenant object is done the sealed object's first page rides in the same answer, in its own section.
+        const tail = nextCursor ? { nextCursor: 't:' + nextCursor } : sealedPart(await readSealed(''));
+        return json(env, { ...tenantPart, source: 'tenant', ...tail, complete: false, notCovered: NOT_COVERED });
+      }
       if (action === 'erase') {
         // ATL-108: in tenant routing the global object may still hold this person's rows (a migrated copy it keeps, or a fresh start's pilot data). The same
         // erasure is sent to it, so the subject's right reaches the sealed copy too. A failure is reported, never hidden.
