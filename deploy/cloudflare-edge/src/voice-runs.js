@@ -12,7 +12,7 @@ const DAY = 864e5, MAX_COUNTERS_BYTES = 4096, ROWS = 5000;
 export const END_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_up', 'time_up', 'socket_close', 'newest_window',
   'socket_error', 'mic_silence', 'frame_budget', 'invalid_frame', 'voice_unavailable', 'reply_internal', 'exception', 'error_voice-contract', 'error_voice-unavailable', 'error_voice-failed', 'other']);
 export const CLEAN_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_up', 'time_up', 'socket_close', 'newest_window']);
-const STOP_CODES = ['voice-contract', 'voice-unavailable', 'voice-failed'], SOURCES = ['default', 'published', 'draft'], MODES = ['full', 'gap'];
+const STOP_CODES = ['voice-contract', 'voice-unavailable', 'voice-failed'], SOURCES = ['default', 'published', 'last-known-good', 'v0', 'draft'], MODES = ['full', 'gap'];
 const STAGES = ['listening', 'transcribing', 'composing', 'synthesizing', 'waiting_floor', 'playing', 'wrapping'];
 const COUNTERS = ['turns', 'replies', 'barge_ins', 'withdrawals', 'echo_ignored', 'stt_error', 'reply_error', 'reply_timeout', 'underruns', 'ack_timeout', 'language_switches', 'rate_limited'];
 const LABEL = /^[A-Za-z0-9@._:\/-]{1,80}$/, HASH = /^[0-9a-f]{64}$/;

@@ -146,3 +146,9 @@ test('voice_runs holds the config_hash column (a documented deviation from the d
   assert.ok(lib.rows("SELECT name FROM pragma_table_info('voice_runs')").some(c => c.name === 'config_hash'));
   void sqlOf;
 });
+
+test('ATL-66: the sources the resolver reports (published, last-known-good, v0) are recorded as sent; anything else is default', () => {
+  const lib = fresh();
+  for (const src of ['published', 'last-known-good', 'v0', 'draft', 'hacker']) runs.insertRun(lib, system(), summary({ config_source: src }));
+  assert.deepEqual(lib.rows('SELECT config_source FROM voice_runs ORDER BY rowid').map(r => r.config_source), ['published', 'last-known-good', 'v0', 'draft', 'default']);
+});

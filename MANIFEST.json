@@ -1062,8 +1062,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 69220,
-      "sha256": "2446316a9ac4a4c3c222733db0417f23262bf38f72c6ca3dda15a3e44d9608b0"
+      "bytes": 69612,
+      "sha256": "b01ad02979a0a72b7f43dea21411bd060b061567edf65f5972719a9761df9479"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1162,8 +1162,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/gap-policy.js",
-      "bytes": 4388,
-      "sha256": "65eeb96e5255587a42d01015121b0b415a05048dc074b5723475aef1e5683f69"
+      "bytes": 4396,
+      "sha256": "edd83e4477001eb348530c9f7cfe2e4611d4c122bb95ce2c9755287bf20df690"
     },
     {
       "path": "deploy/cloudflare-edge/src/gaps.js",
@@ -1171,9 +1171,14 @@
       "sha256": "59ddb75614154ff343380871e8b10994d850831408affa6496bda0133f02bc08"
     },
     {
+      "path": "deploy/cloudflare-edge/src/interaction-runtime.js",
+      "bytes": 5103,
+      "sha256": "c606910cabed922d398e69e91027964788091279d27692c17be6b7f165521a6f"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/interaction.js",
-      "bytes": 23630,
-      "sha256": "1ad966f906530cf9369549ecd92edc422a9cbe922b4d486cf67e7fd4765445e4"
+      "bytes": 24434,
+      "sha256": "8e48df832034c5d0977b44f68e36d7e6191a7daf89308a122f15e212c1eba669"
     },
     {
       "path": "deploy/cloudflare-edge/src/invitation.js",
@@ -1392,8 +1397,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/session.js",
-      "bytes": 78657,
-      "sha256": "4b12218838ddd188909c375dc73e9f458e76daa98644e15facf650632b20faee"
+      "bytes": 84920,
+      "sha256": "ac9b9eefb399efde0a74486da3e635ac787121c381c0e241418694328c2f21b3"
     },
     {
       "path": "deploy/cloudflare-edge/src/sheet.js",
@@ -1502,8 +1507,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/voice-runs.js",
-      "bytes": 10065,
-      "sha256": "5c9dd9fead4a698e4431ee8e86c86672b7ed66c7681b7803f7a1cff62d380c79"
+      "bytes": 10090,
+      "sha256": "163ce50f10e4133f495404e83a0e290bd2466bd6d2628fd59ad8880863947dbe"
     },
     {
       "path": "deploy/cloudflare-edge/src/wasm.js",
@@ -1517,8 +1522,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/worker.js",
-      "bytes": 10425,
-      "sha256": "5ca64551f9b82d577fc571cf8ec5400de00691fec8a286ae5334c9522278ade0"
+      "bytes": 10918,
+      "sha256": "ecdfb7997f09a4b28835fe08bc6d5c91f5a457d01b85de755f777b7faf57673d"
     },
     {
       "path": "deploy/cloudflare-edge/teams/.gitignore",
@@ -1739,6 +1744,16 @@
       "path": "deploy/cloudflare-edge/test/hold.js",
       "bytes": 532,
       "sha256": "215875b52702ab9cb98a0a30eb157c9504bca0f73a41a701795756a96734e456"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/interaction-harness.js",
+      "bytes": 3407,
+      "sha256": "a35fb6f7a4088244882c7ba9d21b3675d16ea51fd6601aad1f4ec7649d164c78"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/interaction-runtime.test.js",
+      "bytes": 11815,
+      "sha256": "053ddbe143665b39f6260fbc5124ee8d51ac4e4e0f778b242212a615bb3d9fbd"
     },
     {
       "path": "deploy/cloudflare-edge/test/interaction.test.js",
@@ -2156,6 +2171,16 @@
       "sha256": "c903f6715877311f4448e5a11a2c7a157e4aa7dc03c546c0b405d61ec23aba7b"
     },
     {
+      "path": "deploy/cloudflare-edge/test/session-consumes-config.test.js",
+      "bytes": 20456,
+      "sha256": "44eff6a34b6bcc65e4bf3743e50a859b3bd3c6611cdfff4ea9424117e095725c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/session-interaction.test.js",
+      "bytes": 4783,
+      "sha256": "cc9aac8785c52be0eae1fc6b68791e5dfd778f9d3ce245b8f677fc31087ea520"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/session-machines.test.js",
       "bytes": 8958,
       "sha256": "a406c12711df8ab1227cc25c1faff7aee4bd0ac0cc1d95d8931d4ffa4d95ff8c"
@@ -2327,8 +2352,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-runs.test.js",
-      "bytes": 11540,
-      "sha256": "6cb3f4fe4466eb67efe0b05e16fe58bfb63dcf07ffbc886c31d547f4c667420b"
+      "bytes": 12019,
+      "sha256": "fa19f32ae101374cb0ba196a9629029cb935d91b17c669d34193ee957b8e6090"
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-stops-review.test.js",
@@ -2887,8 +2912,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 429458,
-      "sha256": "7f940a3a10e0fee5e64756dcf1b8aa4239264fa372e658105b334fbcfe4317b6"
+      "bytes": 432851,
+      "sha256": "86239e6b39be5815ae4fc7332898d2533721a5cab0a54197c6ab4c21985bcbc3"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2972,8 +2997,8 @@
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
-      "bytes": 17984,
-      "sha256": "e9161605b1e71dc598eff3568ff30b5561638fddaeccbb4632447902abf96a86"
+      "bytes": 22379,
+      "sha256": "9d04aa61d20c79e3879b678bb1454738279318a5a35ba1c3815b0e05a8662f9a"
     },
     {
       "path": "handoff/decisions/ATL-74-openai-google-voices.md",

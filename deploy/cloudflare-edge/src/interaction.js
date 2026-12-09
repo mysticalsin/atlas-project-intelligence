@@ -321,6 +321,17 @@ export function assembleOpeningParts(config) {
 export function assembleOpening(config) {
   return assembleOpeningParts(config).map(p => p.text).join('');
 }
+// The talker options a consultant's interview may use (ATL-64): the model must be on the allowlist and not sandbox only (so DeepSeek and
+// phonellm can never be a production talker, whatever a stored row says), the numbers inside their bounds. Anything else is null: the
+// adapter then keeps its own environment model and defaults.
+export function productionTalker(t) {
+  const entry = t && TALKER_ALLOWLIST.find(m => m.id === t.model);
+  if (!entry || entry.status === 'sandbox_only') return null;
+  const ok = (v, lo, hi, int) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi && (!int || Number.isInteger(v));
+  if (!ok(t.temperature, 0.2, 0.9) || !ok(t.maxTokens, 120, 400, true)) return null;
+  return { model: t.model, temperature: t.temperature, maxTokens: t.maxTokens };
+}
+
 export function assemble(config, opts = {}) {
   return {
     talkerPolicy: assembleParts(config, opts).map(p => p.text).join(''),

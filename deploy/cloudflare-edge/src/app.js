@@ -21,7 +21,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
-import { VOICE_ALLOWLIST } from './interaction.js';
+import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
@@ -758,15 +758,18 @@ export function workersAI(env) {
       const work = (async () => {
         if (lang !== 'en' && lang !== 'es' && env.ELEVENLABS_API_KEY) return elevenLabs(env, text, lang, signal);
         const es = lang === 'es';
-        const pcm = await bytesOf(await env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }));
+        const pcm = await bytesOf(await env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (VOICE_ALLOWLIST.es.includes(speaker) ? speaker : env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }));
         return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
       })();
       return abortable(work, signal);
     },
     // Session affinity keeps one interview on the same model instance, so the cached prompt prefix is reused.
     // signal: aborting it cancels a read that is hung. onFinish(reason): the talker's finish_reason, when the stream has one.
-    async *chatStream(messages, { affinity, signal, onFinish } = {}) {
+    async *chatStream(messages, { affinity, signal, onFinish, talker } = {}) {
       assertAiOn(env);
+      // ATL-64: a stored interaction version may name the model and its options, but only allowlisted, non-sandbox values count (productionTalker);
+      // anything else keeps the environment model and the defaults below.
+      const pick = productionTalker(talker), model = pick?.model || env.TALKER_MODEL;
       // The call itself can hang before it returns the stream: race it against the signal, and cancel a stream that arrives late.
       const options = { ...(affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : {}), ...(signal ? { signal } : {}) };
       // After a rate limit the Session's one retry must not hammer the provider: wait out what is left of a short backoff first.
@@ -776,12 +779,12 @@ export function workersAI(env) {
       }
       let stream;
       try {
-        stream = await abortable(Promise.resolve(env.AI.run(env.TALKER_MODEL, { messages, stream: true, max_tokens: 300, temperature: 0.7, ...talkerOptions(env.TALKER_MODEL) }, Object.keys(options).length ? options : undefined)), signal, s => { s?.cancel?.().catch?.(() => {}); });
+        stream = await abortable(Promise.resolve(env.AI.run(model, { messages, stream: true, max_tokens: pick?.maxTokens ?? 300, temperature: pick?.temperature ?? 0.7, ...talkerOptions(model) }, Object.keys(options).length ? options : undefined)), signal, s => { s?.cancel?.().catch?.(() => {}); });
       } catch (e) {
         if (e?.name !== 'AbortError' && isRateLimit(e)) { if (env.AI && typeof env.AI === 'object') cooldowns.set(env.AI, Date.now() + (Number(env.TALKER_RATE_BACKOFF_MS) || 1500)); throw rateLimited(); } // typed; the provider's text stays out
         throw e;
       }
-      const think = isReasoningTalker(env.TALKER_MODEL) ? new ThinkFilter() : null;
+      const think = isReasoningTalker(model) ? new ThinkFilter() : null;
       const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
       const stop = () => { reader.cancel().catch(() => {}); };
       if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
