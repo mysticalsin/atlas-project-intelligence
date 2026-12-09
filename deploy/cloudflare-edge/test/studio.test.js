@@ -513,7 +513,7 @@ test('simulate and eval: only a verified admin; the model is never called for an
 });
 
 test('without an injected chat the default talker call uses env.AI with the draft model, ignores reasoning fields and sets reasoning_effort none for DeepSeek', async () => {
-  const lib = fresh(), d = await draft(lib, who(), c => { c.talker.model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; }), calls = []; // v0 is DeepSeek since ATL-72; this half pins the Llama rollback
+  const lib = fresh(), d = await draft(lib, who(), c => { c.talker.model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; }), calls = []; // v0 is Llama (ATL-110); this half pins the Llama call, the DeepSeek half below is the sandbox comparison
   const AI = { run: async (model, input) => { calls.push({ model, input }); return { choices: [{ message: { reasoning_content: 'thinking out loud', content: 'What was the figure before?' } }] }; } };
   const r = await callAi(undefined, lib, `admin/studio/drafts/${d.id}/simulate`, who(), { turns }, { AI });
   assert.equal(r.status, 200, JSON.stringify(r.body));

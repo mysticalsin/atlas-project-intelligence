@@ -42,17 +42,17 @@ test('version 0 defaults come from the code that runs today', () => {
   assert.deepEqual(DEFAULT_V0.acknowledgements, { enabled: true, words: FILLERS });
   assert.deepEqual(Object.keys(DEFAULT_V0.greetings), ['en', 'fr', 'es', 'pt', 'de', 'it', 'nl']);
   assert.deepEqual(DEFAULT_V0.voice, { en: 'harmonia', es: 'celeste' });
-  assert.deepEqual(DEFAULT_V0.talker, { model: '@cf/deepseek-ai/deepseek-v4.1-flash-1017', temperature: 0.7, maxTokens: 300 });
+  assert.deepEqual(DEFAULT_V0.talker, { model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', temperature: 0.7, maxTokens: 300 });
   assert.deepEqual([DEFAULT_V0.language.mode, DEFAULT_V0.turnEngine, DEFAULT_V0.schema], ['follow', 'classic', 1]);
   assert.equal(assemble(DEFAULT_V0).voice.en, 'harmonia');
 });
 
-test('allowlists: voices, and talkers with a status; DeepSeek is the default, phonellm is sandbox only', () => {
+test('allowlists: voices, and talkers with a status; Llama is the default, DeepSeek and phonellm are sandbox only', () => {
   assert.deepEqual(VOICE_ALLOWLIST.en, ['harmonia', 'thalia', 'andromeda', 'helena', 'luna', 'asteria', 'athena', 'cora', 'iris', 'theia']);
   assert.deepEqual(VOICE_ALLOWLIST.es, ['celeste', 'diana', 'carina', 'estrella', 'selena']);
   const by = Object.fromEntries(TALKER_ALLOWLIST.map(t => [t.id, t.status]));
-  assert.equal(by['@cf/deepseek-ai/deepseek-v4.1-flash-1017'], 'default');
-  assert.equal(by['@cf/meta/llama-3.3-70b-instruct-fp8-fast'], 'candidate');
+  assert.equal(by['@cf/meta/llama-3.3-70b-instruct-fp8-fast'], 'default');
+  assert.equal(by['@cf/deepseek-ai/deepseek-v4.1-flash-1017'], 'sandbox_only'); // ATL-110: 20 requests a minute per account
   assert.ok(Object.entries(by).some(([id, s]) => /gemma-4-26b-a4b-it/.test(id) && s === 'candidate'));
   assert.ok(Object.entries(by).some(([id, s]) => /daily-co\/phonellm-mini-alpha-2/.test(id) && s === 'sandbox_only'));
   assert.equal(TALKER_ALLOWLIST.filter(t => t.status === 'default').length, 1);
@@ -168,13 +168,15 @@ test('voices, talker and modes must be on the allowlists; forPublish refuses san
   bad(c => { c.talker.model = '@cf/meta/m2m100-1.2b'; }, 'talker.model');
   bad(c => { c.language.mode = 'auto'; }, 'language.mode');
   bad(c => { c.turnEngine = 'flux'; }, 'turnEngine');
-  const sandbox = TALKER_ALLOWLIST.find(t => t.status === 'sandbox_only').id;
+  const sandbox = TALKER_ALLOWLIST.find(t => /phonellm/.test(t.id)).id;
   const c = edit(x => { x.talker.model = sandbox; });
   assert.deepEqual(validate(c).errors, []);
   assert.ok(validate(c).warnings.some(w => w.path === 'talker.model'));
   assert.ok(paths(validate(c, { forPublish: true })).includes('talker.model'));
-  const deepseek = edit(x => { x.talker.model = '@cf/deepseek-ai/deepseek-v4.1-flash-1017'; x.turnEngine = 'flux-en'; });
-  assert.deepEqual(validate(deepseek, { forPublish: true }).errors, []);
+  const llama = edit(x => { x.talker.model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; x.turnEngine = 'flux-en'; });
+  assert.deepEqual(validate(llama, { forPublish: true }).errors, []);
+  const deepseek = edit(x => { x.talker.model = '@cf/deepseek-ai/deepseek-v4.1-flash-1017'; });
+  assert.deepEqual(validate(deepseek).errors, []); assert.ok(paths(validate(deepseek, { forPublish: true })).includes('talker.model'));
 });
 
 test('question shape: at most 160 characters, exactly one question mark, up to three alternates', () => {

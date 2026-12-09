@@ -27,6 +27,7 @@ import { cspReport } from './csp-report.js';
 import { renderNoticeHtml } from './privacy.js';
 import { timingSafe } from './timing-safe.js';
 import { auditKey } from './audit-chain.js';
+import { assertTalkerCanCarry } from './talker-capacity.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -372,6 +373,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before this interview can open. The subject-only object was not read.' }, 403);
+      // ATL-110: with the voice gate bound, a default talker whose account limit cannot carry the gate cap is refused before any object is touched.
+      if (env.VOICE_GATE) { try { assertTalkerCanCarry(env.TALKER_MODEL, env); } catch (e) { return json(env, { error: 'Interviews cannot start: the configured talker model cannot carry the configured number of interviews. Nothing you wrote has been lost.', code: 'TALKER_CAPACITY', model: e.model }, 503); } }
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); // server-derived; the browser never picks a bank
       forward.headers.set('x-atlas-csrf', csrf); // set by the Worker only; the DO is not reachable otherwise
       return env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);

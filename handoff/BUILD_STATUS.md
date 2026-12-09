@@ -1856,3 +1856,11 @@ winloop.js:68 1
 - UNVERIFIED (no Cloudflare docs tool in this run): the `reasoning_effort` field name and value on this model, its stream shape, its 429 error form. No live call was made.
 - Must be checked live: first-token latency, quality on the 8 Studio scenarios, the 20 requests per minute account limit under concurrent interviews.
 - Not done (session.js is out of scope): the metric carries `code 429, name rate_limited`; a string code `rate_limited` needs a session.js change to `errorCode`.
+
+## ATL-110 Talker route at scale: Llama default, DeepSeek sandbox only, capacity guard (2026-12-09, builder, fakes only)
+- Decision (Tony, 2026-12-09): production talker is `@cf/meta/llama-3.3-70b-instruct-fp8-fast` (300 requests a minute, non-paid). DeepSeek V4.1 Flash is paid, 20 requests a minute per account (50 prepaid), so it is `sandbox_only` in `TALKER_ALLOWLIST` and `validate({ forPublish: true })` rejects it. This reverses the ATL-72 default (11e0b74); `REASONING_TALKERS` and `ThinkFilter` stay.
+- Changed: new `deploy/cloudflare-edge/src/talker-capacity.js` (pure: `talkerCapacity`, `gateCap`, `assertTalkerCanCarry`, typed `TalkerCapacityError` code `talker_capacity`), `src/interaction.js` (default and allowlist), `wrangler.jsonc` (TALKER_MODEL), `src/studio.js` (publish 409 `talker_capacity`), `src/app.js` (`/api/voice` typed 503 `TALKER_CAPACITY` when the VOICE_GATE binding exists), tests `talker-capacity.test.js` (new), `interaction.test.js`, `talker-adapter.test.js`, `studio.test.js`, docs `handoff/CONFIGURATION.md`, `handoff/decisions/ATL-60-interaction-studio.md`.
+- Formula: sessions = floor(rpm x 0.8 / calls per session), calls 2.2 (assumed, `TALKER_CALLS_PER_SESSION`). Llama 109, DeepSeek 7 (18 prepaid). Default gate cap = min(talker 109, analyst 120, nova-3 230) = 109. The plan's 9 and 22 for DeepSeek omit the 0.8 safety factor; Tony's brief includes it.
+- Consequence: Gemma 4 (no documented limit) cannot be published until a limit is added to the table.
+- UNVERIFIED: whether the 300 rpm text-generation limit is shared by talker and analyst (if shared, set VOICE_GATE_CAP about 57).
+- Needs Tony: the Workers AI Custom Requirements Form (limit increase) sized in the plan section 6.3.

@@ -87,12 +87,12 @@ test('rate limit is recognised by message too, and a backoff wait is abortable',
   await assert.rejects(collect(b.chatStream([])), e => e.code === 3040 && e.name !== 'rate_limited');
 });
 
-test('default: wrangler TALKER_MODEL and DEFAULT_V0 are DeepSeek; Llama stays allowlisted as the rollback', () => {
+test('default: wrangler TALKER_MODEL and DEFAULT_V0 are Llama (ATL-110); DeepSeek is allowlisted for the sandbox only', () => {
   const w = readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
-  assert.match(w, /"TALKER_MODEL":\s*"@cf\/deepseek-ai\/deepseek-v4\.1-flash-1017"/);
-  assert.equal(DEFAULT_V0.talker.model, DEEPSEEK);
-  assert.equal(TALKER_ALLOWLIST.find(t => t.id === DEEPSEEK).status, 'default');
-  assert.equal(TALKER_ALLOWLIST.find(t => t.id === LLAMA).status, 'candidate');
+  assert.match(w, /"TALKER_MODEL":\s*"@cf\/meta\/llama-3\.3-70b-instruct-fp8-fast"/);
+  assert.equal(DEFAULT_V0.talker.model, LLAMA);
+  assert.equal(TALKER_ALLOWLIST.find(t => t.id === LLAMA).status, 'default');
+  assert.equal(TALKER_ALLOWLIST.find(t => t.id === DEEPSEEK).status, 'sandbox_only');
   const doc = readFileSync(new URL('../../../handoff/CONFIGURATION.md', import.meta.url), 'utf8');
-  assert.ok(doc.includes('TALKER_MODEL=' + LLAMA), 'rollback documented');
+  assert.ok(doc.includes('TALKER_MODEL=' + DEEPSEEK), 'the variable for the sandbox comparison is documented');
 });
