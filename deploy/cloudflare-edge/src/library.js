@@ -15,6 +15,7 @@ import { profileFold, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
 import * as vx from './vectors.js';
+import * as cn from './client-names.js';
 import { appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
@@ -103,6 +104,7 @@ const HOUSEKEEPING = freezeMap({
     'INSERT OR REPLACE INTO ref_index (id, terms) VALUES (?, ?)',
     'DELETE FROM ref_index WHERE id = ?',
     'INSERT OR REPLACE INTO ref_index_state (name, value) VALUES (?, ?)',
+    ...cn.HOUSEKEEPING, // ATL-114: client names and contacts, rewritten with the story's index
   ],
 });
 const IDX = Object.freeze({ delTerms: HOUSEKEEPING['ref-index'][0], delTags: HOUSEKEEPING['ref-index'][1], addTerms: HOUSEKEEPING['ref-index'][2], addTags: HOUSEKEEPING['ref-index'][3],
@@ -324,6 +326,8 @@ const KNOWN_TABLES = Object.freeze([
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
   // ATL-104: Vectorize outbox, id map, backfill cursor (derived from refs; never a source of truth)
   ...vx.TABLES,
+  // ATL-114: client names and contacts the name matcher is built from (derived from refs)
+  ...cn.TABLES,
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -614,6 +618,53 @@ function facetsOf(agg) {
   return { status: obj(agg.m.status), practice: obj(agg.m.practice), country: obj(agg.m.country), industry: obj(agg.m.industry), serviceLines: obj(agg.m.service), technologies: obj(agg.m.tech) };
 }
 
+// ATL-114: the verdict of the SQL text guard for one statement under one door, as data: { refuse, mutating, pre, post, receipt }.
+// `refuse` is checked first. For a mutating statement `pre` is checked, then that a write is open, then `post`. Each refusal is
+// { code, message }. Nothing here reads Library state apart from the arguments, so the verdict can be cached per statement.
+const GUARD_CACHE_ENTRIES = 2000, GUARD_CACHE_MAX_SQL = 4096;
+const DOOR_REFUSAL = Object.freeze({ code: 'SQL_DOOR', message: 'This statement is not allowed.' });
+const MULTI_REFUSAL = Object.freeze({ code: 'SQL_MULTI', message: 'A SQL write must be one statement.' });
+export function guardOf(sql, kind, reason, migration, sqlHandle) {
+  const done = (refuse, rest = {}) => Object.freeze({ refuse, mutating: false, pre: null, post: null, receipt: false, ...rest });
+  // Preparing a pragma assignment runs it. Classify the whole string first.
+  // A named parameter is refused before the statement boundary, so a TCL suffix
+  // that hides a second statement is SQL_DOOR rather than a later code.
+  if (namedVariable(sql) || unclosedLexeme(sql) || explainThenMore(sql)) return done(DOOR_REFUSAL);
+  if (refusePragma(sql, kind)) return done(DOOR_REFUSAL);
+  if (kind === 'recorded' && recordedEarly(sql)) return done({ code: 'SQL_DOOR', message: 'A recorded write cannot change audit or consent receipts.' });
+  // The boundary is the text SQLite prepared. The hand counter is not the authority.
+  // Workerd's sql.exec does not return that tail, so a missing parser refuses a leftover semicolon.
+  let tail = null;
+  if (typeof sqlHandle?.statementTail === 'function') {
+    try { tail = sqlHandle.statementTail(sql); }
+    catch { tail = null; }
+  }
+  if (typeof tail !== 'string') tail = sqliteRemainder(sql);
+  // A real prepare boundary is one statement. Without it, a semicolon that is
+  // not one of the three consent triggers is not a proven statement, and a
+  // statement is a read only when the explained text is itself a read.
+  const fallback = typeof tail !== 'string';
+  const listedTrigger = consentTrigger(sql);
+  if (!fallback) {
+    let extra = false;
+    for (let i = 0; tail && i < tail.length; i++) if (tail[i] === ';') extra = true;
+    if (!remainderIsNoise(tail) || (extra && bareSemicolon(sql) && !listedTrigger)) return done(MULTI_REFUSAL);
+  } else if ((bareSemicolon(sql) || unparsedTail(sql)) && !listedTrigger) {
+    return done(MULTI_REFUSAL);
+  }
+  if (splitStatements(sql).length !== 1 && !listedTrigger) return done(MULTI_REFUSAL);
+  if (alwaysBlocked(sql)) return done(DOOR_REFUSAL);
+  if (!(isMutatingStatement(sql) || hiddenWrite(sql) || (fallback && !provenRead(sql)))) return done(null);
+  let pre = null, post = null;
+  if (pragmaSetter(sql) && kind !== 'schema' && kind !== 'registered') pre = DOOR_REFUSAL;
+  else if (isCreateTrigger(sql) && kind !== 'schema' && kind !== 'registered') pre = { code: 'SCHEMA_DML', message: 'A trigger is installed only by schema.' };
+  if (kind === 'recorded' && recordedForbidden(sql)) post = { code: 'SQL_DOOR', message: 'A recorded write cannot change audit or consent receipts.' };
+  else if (kind === 'schema' && !pragmaSetter(sql) && !schemaAllowed(sql)) post = { code: 'SCHEMA_DML', message: 'Schema accepts named CREATE TABLE and CREATE INDEX only.' };
+  else if (kind === 'housekeeping' && !housekeepingAllowed(reason, sql)) post = { code: 'HOUSEKEEPING_SQL', message: 'That housekeeping statement is not allowed.' };
+  else if (kind === 'registered' && sqlShape(sql) !== sqlShape(migration)) post = { code: 'SCHEMA_DML', message: 'That migration is not registered.' };
+  return done(null, { mutating: true, pre, post, receipt: receiptInsert(sql) });
+}
+
 export class Library {
   // Door flags are private. A callback cannot read or replace them.
   // open, receiptOnly, and appended are copied into locals at the check, so a getter cannot flip the decision.
@@ -723,9 +774,11 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
       for (const q of vx.DDL) this.exec(q); // ATL-104
+      for (const q of cn.DDL) this.exec(q); // ATL-114
     });
     // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
     if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => this.exec(IDX.mark, 'complete', '1'));
+    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'names_complete'")[0]) this.housekeeping('ref-index', () => cn.markComplete(this)); // ATL-114
   }
 
   // A mutating statement needs one of the three doors. Reads do not. The one raw exec is below.
@@ -807,53 +860,40 @@ export class Library {
       this.log('schema', 'atlas', 'schema migration', name);
     });
   }
+  // ATL-114: statements are mostly constant strings, so the verdict of the text guard is cached per (door, statement). It is a function of
+  // those and of the SQL handle's statementTail only; a throw inside guardOf is never cached. Bounded: cleared when it is full.
+  #guardCache = new Map(); #guardCount = 0;
+  #guard(sql, kind, reason, migration) {
+    if (sql.length > GUARD_CACHE_MAX_SQL) return guardOf(sql, kind, reason, migration, this.#sql);
+    const door = kind === 'housekeeping' ? 'h\0' + reason : kind === 'registered' ? 'r\0' + migration : String(kind);
+    let inner = this.#guardCache.get(door);
+    const hit = inner?.get(sql);
+    if (hit) return hit;
+    const v = guardOf(sql, kind, reason, migration, this.#sql);
+    if (this.#guardCount >= GUARD_CACHE_ENTRIES) { this.#guardCache.clear(); this.#guardCount = 0; inner = undefined; }
+    if (!inner) this.#guardCache.set(door, inner = new Map());
+    inner.set(sql, v); this.#guardCount++;
+    return v;
+  }
+  // Test seam: the cached verdict, and the uncached one it must equal.
+  guardVerdict(sql, kind, reason, migration) { return this.#guard(sql, kind, reason, migration); }
+  guardCacheSize() { return this.#guardCount; }
   exec(statement, ...params) {
     if (typeof statement !== 'string') throw Object.assign(fail(500, 'A SQL write must be a string.'), { code: 'SQL_TEXT' });
     const sql = statement;
-    // Preparing a pragma assignment runs it. Classify the whole string first.
-    // A named parameter is refused before the statement boundary, so a TCL suffix
-    // that hides a second statement is SQL_DOOR rather than a later code.
-    if (namedVariable(sql) || unclosedLexeme(sql) || explainThenMore(sql)) throw Object.assign(fail(500, 'This statement is not allowed.'), { code: 'SQL_DOOR' });
-    if (refusePragma(sql, this.#state.kind)) throw Object.assign(fail(500, 'This statement is not allowed.'), { code: 'SQL_DOOR' });
-    if (this.#state.kind === 'recorded' && recordedEarly(sql)) throw Object.assign(fail(500, 'A recorded write cannot change audit or consent receipts.'), { code: 'SQL_DOOR' });
-    // The boundary is the text SQLite prepared. The hand counter is not the authority.
-    // Workerd's sql.exec does not return that tail, so a missing parser refuses a leftover semicolon.
-    let tail = null;
-    if (typeof this.#sql?.statementTail === 'function') {
-      try { tail = this.#sql.statementTail(sql); }
-      catch { tail = null; }
-    }
-    if (typeof tail !== 'string') tail = sqliteRemainder(sql);
-    // A real prepare boundary is one statement. Without it, a semicolon that is
-    // not one of the three consent triggers is not a proven statement, and a
-    // statement is a read only when the explained text is itself a read.
-    const fallback = typeof tail !== 'string';
-    const listedTrigger = consentTrigger(sql);
-    if (!fallback) {
-      let extra = false;
-      for (let i = 0; tail && i < tail.length; i++) if (tail[i] === ';') extra = true;
-      if (!remainderIsNoise(tail) || (extra && bareSemicolon(sql) && !listedTrigger)) throw Object.assign(fail(500, 'A SQL write must be one statement.'), { code: 'SQL_MULTI' });
-    } else if ((bareSemicolon(sql) || unparsedTail(sql)) && !listedTrigger) {
-      throw Object.assign(fail(500, 'A SQL write must be one statement.'), { code: 'SQL_MULTI' });
-    }
-    if (splitStatements(sql).length !== 1 && !listedTrigger) throw Object.assign(fail(500, 'A SQL write must be one statement.'), { code: 'SQL_MULTI' });
-    if (alwaysBlocked(sql)) throw Object.assign(fail(500, 'This statement is not allowed.'), { code: 'SQL_DOOR' });
     const state = this.#state;
     const open = state.open;
     const kind = state.kind;
     const reason = state.reason;
     const migration = state.migration;
-    if (isMutatingStatement(sql) || hiddenWrite(sql) || (fallback && !provenRead(sql))) {
-      if (pragmaSetter(sql) && kind !== 'schema' && kind !== 'registered') throw Object.assign(fail(500, 'This statement is not allowed.'), { code: 'SQL_DOOR' });
-      if (isCreateTrigger(sql) && kind !== 'schema' && kind !== 'registered') {
-        throw Object.assign(fail(500, 'A trigger is installed only by schema.'), { code: 'SCHEMA_DML' });
-      }
+    // ATL-114: the verdict on the statement text is cached per distinct statement (see guardOf). Only "is a write open" is read live.
+    const v = this.#guard(sql, kind, reason, migration);
+    if (v.refuse) throw Object.assign(fail(500, v.refuse.message), { code: v.refuse.code });
+    if (v.mutating) {
+      if (v.pre) throw Object.assign(fail(500, v.pre.message), { code: v.pre.code });
       if (!open) throw Object.assign(fail(500, 'A SQL write must run inside recorded, housekeeping, or schema.'), { code: 'SQL_DOOR' });
-      if (kind === 'recorded' && recordedForbidden(sql)) throw Object.assign(fail(500, 'A recorded write cannot change audit or consent receipts.'), { code: 'SQL_DOOR' });
-      if (kind === 'schema' && !pragmaSetter(sql) && !schemaAllowed(sql)) throw Object.assign(fail(500, 'Schema accepts named CREATE TABLE and CREATE INDEX only.'), { code: 'SCHEMA_DML' });
-      if (kind === 'housekeeping' && !housekeepingAllowed(reason, sql)) throw Object.assign(fail(500, 'That housekeeping statement is not allowed.'), { code: 'HOUSEKEEPING_SQL' });
-      if (kind === 'registered' && sqlShape(sql) !== sqlShape(migration)) throw Object.assign(fail(500, 'That migration is not registered.'), { code: 'SCHEMA_DML' });
-      if (!receiptInsert(sql)) state.receiptOnly = false;
+      if (v.post) throw Object.assign(fail(500, v.post.message), { code: v.post.code });
+      if (!v.receipt) state.receiptOnly = false;
     }
     const _sql = this.#sql;
     const consentSweep = kind === 'housekeeping' && reason === 'consent-retention' && sqlShape(sql) === sqlShape(CONSENT_DELETE);
@@ -1341,6 +1381,7 @@ export class Library {
         this.exec(IDX.put, id, terms);
         this.exec(IDX.addTags, String(row.tenant || '').toLowerCase(), id, JSON.stringify(storyTags(row)));
       }
+      cn.record(this, id); // ATL-114
       this.aggCache.clear();
     };
     return this.#state.open ? run() : this.housekeeping('ref-index', run);
@@ -1367,6 +1408,12 @@ export class Library {
     });
     if (complete) state.indexed = true;
     return { done: ids.length, complete };
+  }
+  // ATL-114: one resumable chunk of the client-name backfill, the same shape as backfillIndex. Live writes keep the table current,
+  // so a chunk only has to catch up the stories that were written before the table existed.
+  backfillNames(limit = cn.BACKFILL_DEFAULT) {
+    const work = () => this.housekeeping('ref-index', () => cn.backfillChunk(this, limit));
+    return typeof this._atomic === 'function' && !this.#state.auditTx ? this._atomic(work) : work();
   }
   #indexReady() {
     const state = this.#state;
