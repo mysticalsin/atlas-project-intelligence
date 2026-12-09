@@ -2912,8 +2912,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 432851,
-      "sha256": "86239e6b39be5815ae4fc7332898d2533721a5cab0a54197c6ab4c21985bcbc3"
+      "bytes": 434631,
+      "sha256": "d48b0d8771603dca81031cbb62b13f8481798545a79fef1584be9e930fc688b8"
     },
     {
       "path": "handoff/CHANGELOG.md",
