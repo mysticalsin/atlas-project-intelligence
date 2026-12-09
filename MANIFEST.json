@@ -1977,8 +1977,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/scale-budget.test.js",
-      "bytes": 8779,
-      "sha256": "5b0ed01c2595532d7c14121f0e3e0bc5193a0d7fc537432896efd0df84ff008d"
+      "bytes": 9192,
+      "sha256": "105eb097cf87650a183a2780d0b612d907eafe885b3044982f5d60e92b261e26"
     },
     {
       "path": "deploy/cloudflare-edge/test/scoring-backend.test.js",
@@ -3672,8 +3672,8 @@
     },
     {
       "path": "tests/library_browser.py",
-      "bytes": 13967,
-      "sha256": "bd99e2bcb8adaccaff702b1baa03745eeb9cd0082dc741ec4e928673da29e062"
+      "bytes": 14041,
+      "sha256": "5d39f4de798a8d28dc5f28a9bcf138c77f52b93625c6372bb443dc06f1a8ca3f"
     },
     {
       "path": "tests/memory_browser.py",

@@ -119,6 +119,7 @@ try:
   txt=k.locator('#recordBody').inner_text()+k.locator('#recordEyebrow').inner_text()
   check('client hidden and scrubbed for colleagues','CLIENT HIDDEN' in txt and 'Zebracorp' not in txt and 'Lyon' not in txt and 'the client had claims' in txt)
   check('no validate / audit trail for colleagues',k.locator('[data-rec-validate]').count()==0 and 'Who did what' not in txt)
+  k.locator('#recordDialog [data-close]').click();k.wait_for_timeout(300)
   # --- paging (ATL-103): the server answers one page and a nextCursor; "Load more" asks for the next page with that cursor
   seen=[]
   def paged(route):

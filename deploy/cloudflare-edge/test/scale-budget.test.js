@@ -2,7 +2,7 @@
 // is stable. Each budget says: the count at the larger size must not exceed the count at the smaller size.
 // (Rows "read" here are rows returned to the application by exec; the plan tests below also pin the index plans
 // so that a full scan cannot hide behind a small result.)
-// Audit-chain budgets are todo until ATL-101 (checkpointed verification, needs Tony's approval of the policy change).
+// Audit-chain budgets: ATL-101 checkpointed verification (approved by Tony 2026-12-09) bounds them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Library } from './hold.js';
@@ -65,6 +65,11 @@ async function build({ stories, audit }) {
       prev = hash;
     }
   });
+  // Steady state: raw seeding appended rows behind the write path, which production never does (every audited write moves the
+  // checkpoint). Drop the checkpoint as a fresh database would have none, then one warm-up write pays the one full walk and
+  // re-anchors it (ATL-101). The measured operation then sees a database at rest, as a deployed one is.
+  raw.exec('DELETE FROM audit_checkpoint');
+  await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') });
   return { lib, raw, meter };
 }
 async function measure(size, op) {
@@ -103,11 +108,10 @@ test('budget: get /:id reads a bounded number of non-audit rows', async () => {
 test('budget: upsert reads a bounded number of non-audit rows', async () => {
   await budget(lib => lib.upsert(ROLES.owner, { localId: 'bench-1', reference: REF('Bench 1') }), ['otherRows'], CEIL);
 });
-// The audit-chain budgets. Today an audited write walks the whole chain twice and a get walks it once.
-const TODO = 'ATL-101 (needs Tony approval)';
-test('budget: upsert reads O(1) audit rows', { todo: TODO }, async () => {
+// The audit-chain budgets. Before ATL-101 an audited write walked the whole chain twice and a get walked it once.
+test('budget: upsert reads O(1) audit rows', async () => {
   await budget(lib => lib.upsert(ROLES.owner, { localId: 'bench-1', reference: REF('Bench 1') }), ['auditRows', 'statements'], { auditRows: 20, statements: 80 });
 });
-test('budget: get /:id reads O(1) audit rows', { todo: TODO }, async () => {
+test('budget: get /:id reads O(1) audit rows', async () => {
   await budget(lib => lib.get(ROLES.admin, 'story0'), ['auditRows', 'statements'], { auditRows: 20, statements: 80 });
 });
