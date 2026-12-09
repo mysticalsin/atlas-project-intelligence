@@ -53,7 +53,7 @@ export class Interview extends DurableObject {
     if (this.session && !this.session.finished) {
       // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a
       // stale session must never block the person from starting again.
-      await this.session.fail('This interview continued in another window. Nothing was approved.', 'voice-contract');
+      await this.session.fail('This interview continued in another window. Nothing was approved.', 'voice-contract', 'newest_window');
     }
     // The verified identity the Worker forwarded (always overwritten there), for gap requests and the win hint.
     const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
@@ -70,10 +70,10 @@ export class Interview extends DurableObject {
       try {
         if (typeof e.data === 'string') session.onText(e.data);
         else session.onBinary(new Uint8Array(e.data));
-      } catch { session.fail('The session stopped safely. No story was approved.', 'voice-failed'); }
+      } catch { session.fail('The session stopped safely. No story was approved.', 'voice-failed', 'exception'); }
     });
-    server.addEventListener('close', () => { if (!session.finished) session.end(false); });
-    server.addEventListener('error', () => { if (!session.finished) session.end(false); });
+    server.addEventListener('close', () => { if (!session.finished) session.end(false, 'socket_close'); });
+    server.addEventListener('error', () => { if (!session.finished) session.end(false, 'socket_error'); });
     return new Response(null, { status: 101, webSocket: client });
   }
 }

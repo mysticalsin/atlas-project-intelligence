@@ -127,6 +127,7 @@ class AtlasDuplexProcessor extends AudioWorkletProcessor {
         bands:{low:Math.sqrt(this.spectral[0]/Math.max(1,this.spectralSamples)),mid:Math.sqrt(this.spectral[1]/Math.max(1,this.spectralSamples)),high:Math.sqrt(this.spectral[2]/Math.max(1,this.spectralSamples))},
         queuedMs: 1000 * this.count / sampleRate, droppedSamples: this.dropped,
         playedItem:this.lastPlayedItem, playedMs:1000*(this.consumed.get(this.lastPlayedItem)||0)/sampleRate});
+      this.dropped = 0; // reported once; played_ms never counted the dropped audio (only consumed samples count)
       this.spectral=[0,0,0];this.spectralSamples=0;
     }
     return true;

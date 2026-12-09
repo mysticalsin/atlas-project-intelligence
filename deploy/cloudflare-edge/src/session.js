@@ -30,6 +30,13 @@ export const BLIP_QUIET = 0.45; // such a sound is closed after this much quiet 
 export const ECHO_TAIL = 0.2; // seconds of microphone audio after her playback ended
 export const ECHO_WINDOW = 0.5; // fallback without playback reports: after her last audio was sent (lead + tail)
 export const BLIP_JOIN = 1.0; // ...but kept this long: speech starting again joins it (nothing lost); if none, it is transcribed when idle
+export const TTS_TIMEOUT_MS = 8000; // one phrase of synthesis; a hung provider call is a failed one (retried once, then the phrase is skipped)
+export const LLM_FIRST_TIMEOUT_MS = 10000; // no first token from the talker
+export const LLM_GAP_TIMEOUT_MS = 10000; // silence between tokens of a reply already started
+export const RETRY_BACKOFF_MS = 250;
+export const MUTE_REPLIES = 3; // this many replies in a row with no sound at all (failures only) is unrecoverable
+// A number only, never message text: AiError code, else an HTTP status, else 0.
+export const errorCode = e => [e?.code, e?.status, e?.cause?.status].find(Number.isFinite) ?? 0;
 export const STT_TIMEOUT_MS = 15000; // a transcription that never returns counts as no words
 export const SYNTH_AHEAD = 2; // pieces of one reply being synthesised (or waiting to be sent) at once
 export const UNDERRUN_S = 0.02; // a gap in her audio longer than one chunk counts as an underrun
@@ -120,9 +127,10 @@ export class Session {
   // gaps: async id => {asks, bidAlias, referenceId, projectId} | null (the verified assignee's open gap request);
   // winHint: async () => ({hint: 'quantified'|'confirmed'|null}) | null (aggregate win-loop guidance, never awaited).
   constructor({ io, ai, csrf, voice, voices = null, captureRequired = false, model, maxSeconds = MAX_SECONDS, admin = false, memory = null, speakingLimit = SPEAKING_LIMIT_S, now = () => Date.now() / 1000, sleep = ms => new Promise(r => setTimeout(r, ms)), metric = () => {}, sttTimeout = STT_TIMEOUT_MS,
+    ttsTimeout = TTS_TIMEOUT_MS, llmFirstTimeout = LLM_FIRST_TIMEOUT_MS, llmGapTimeout = LLM_GAP_TIMEOUT_MS,
     gaps = null, winHint = null, gapTimeout = GAP_RESOLVE_MS }) {
     // metric(name, numbers): timings and counts only, never transcript or project content.
-    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, gaps, winHint, gapTimeout });
+    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout });
     // Interview mode. Gap mode keeps its own answer windows: askByItem (reply item -> the ask it carried, set when the reply
     // is composed), gapAttempts (replies heard per ask), openAsk (the ask the consultant last heard; null once a reflect-back
     // or the closing is heard) and gapAnswers (ask -> the consultant turns heard after it, each turn a list of transcript parts).
@@ -136,6 +144,7 @@ export class Session {
     // The detector ends a turn only at THINKING_PAUSE; the session applies END_SILENCE itself unless the turn model heard an unfinished thought.
     this.sttChain = Promise.resolve(); this.turnDetector = new EnergyTurns(THINKING_PAUSE); this.bytesIn = 0; this.startedAt = 0; this.lastInput = 0;
     this.nextTime = 0; this.currentItem = null; this.timer = null; this.lastAudio = -1e9; this.cutOff = false; this.sentMs = {}; this.playedMs = {};
+    this.ackCount = 0; this.ackStalled = false; this.mute = 0; this.wrapped = false;
   }
 
   event(type, values = {}) { if (!this.finished || ['audio_stopped', 'reporting', 'notes', 'ended', 'error', 'quality', 'quality_warning'].includes(type)) this.io.send({ type, ...values }); }
@@ -145,16 +154,16 @@ export class Session {
     try { value = JSON.parse(text); } catch { return this.fail('Unsupported client event', 'voice-contract'); }
     if (this.starting) { // a gap request is being resolved: only leaving is allowed (never a second start)
       const leave = value && typeof value === 'object' && Object.keys(value).length === 1 && (value.type === 'discard' || value.type === 'end');
-      return leave ? this.end(false) : this.fail('Unsupported client event', 'voice-contract');
+      return leave ? this.end(false, value.type === 'end' ? 'client_end' : 'client_discard') : this.fail('Unsupported client event', 'voice-contract');
     }
     if (!this.started) return this.start(value);
-    if (value?.type === 'end' && Object.keys(value).length === 1) return this.end(true);
-    if (value?.type === 'discard' && Object.keys(value).length === 1) return this.end(false);
+    if (value?.type === 'end' && Object.keys(value).length === 1) return this.end(true, this.wrapped ? 'wrap_up' : 'client_end');
+    if (value?.type === 'discard' && Object.keys(value).length === 1) return this.end(false, 'client_discard');
     if (value?.type === 'playback') {
       // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it.
       const { item_id: item, played_ms: ms } = value;
       if (Object.keys(value).length === 3 && typeof item === 'string' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= (this.sentMs[item] || 0) + 1) {
-        this.playedMs[item] = Math.max(this.playedMs[item] || 0, ms); this.acked = true;
+        this.playedMs[item] = Math.max(this.playedMs[item] || 0, ms); this.acked = true; this.ackCount++; this.ackStalled = false; // acknowledgements are flowing (again)
         // Everything sent has been played: from this point of the microphone stream on, speech cannot be her echo.
         if (!this.playbackDone && item === this.currentItem && !this.queue.some(c => c.bytes.length) && this.playedMs[item] >= (this.sentMs[item] || 0) - 40) {
           this.playbackDone = true; this.doneAt = this.bytesIn;
@@ -167,9 +176,9 @@ export class Session {
 
   onBinary(bytes) {
     if (!this.started || this.finished || this.ending) return;
-    if (!bytes.length || bytes.length % 2 || bytes.length > 3840) return this.fail('Invalid PCM frame', 'voice-contract');
+    if (!bytes.length || bytes.length % 2 || bytes.length > 3840) return this.fail('Invalid PCM frame', 'voice-contract', 'invalid_frame');
     this.bytesIn += bytes.length; this.lastInput = this.now();
-    if (this.bytesIn > (this.lastInput - this.startedAt + 3) * 48000) return this.fail('Audio exceeds realtime input budget', 'voice-contract');
+    if (this.bytesIn > (this.lastInput - this.startedAt + 3) * 48000) return this.fail('Audio exceeds realtime input budget', 'voice-contract', 'frame_budget');
     const audible = this.audible();
     const [started, utterance] = this.turnDetector.feed(bytes, audible);
     const d = this.turnDetector;
@@ -394,8 +403,8 @@ export class Session {
   watch() {
     if (this.finished || this.ending) return;
     const left = this.maxSeconds - (this.now() - this.startedAt);
-    if (left <= 0) { this.event('time_up', { message: TIME_UP_MESSAGE.replace('{minutes}', String(Math.round(this.maxSeconds / 60))) }); this.end(true); } // a clean end: notes (and the full-mode report) are still written
-    else if (this.now() - this.lastInput > 12) this.fail('Microphone frames stopped', 'voice-unavailable');
+    if (left <= 0) { this.event('time_up', { message: TIME_UP_MESSAGE.replace('{minutes}', String(Math.round(this.maxSeconds / 60))) }); this.end(true, 'time_up'); } // a clean end: notes (and the full-mode report) are still written
+    else if (this.now() - this.lastInput > 12) this.fail('Microphone frames stopped', 'voice-unavailable', 'mic_silence');
     // The last half minute and nobody is talking: ATLAS closes on her own, so the interview ends with a goodbye.
     else if (left <= 30 && !this.timeUp && this.turns >= 1 && !this.busy() && !this.turnDetector.active && this.sttBusy === 0) this.startReply(TIME_UP);
   }
@@ -482,7 +491,7 @@ export class Session {
     // Otherwise a reply still under way is stopped here, and what they heard of it is recorded before their turn.
     if (!merge && !closing && this.busy()) this.interrupt();
     this.turns += 1;
-    if (this.turns > 300) return this.fail('Turn budget reached; end and start a new focused session', 'voice-contract');
+    if (this.turns > 300) return this.fail('Turn budget reached; end and start a new focused session', 'voice-contract', 'turn_budget');
     const ident = 'user-' + this.turns;
     if (merge) { this.history[this.history.length - 1] = { role: 'user', content: this.history.at(-1).content + ' ' + text }; this.metric('turn_merged', {}); }
     else this.history.push({ role: 'user', content: text });
@@ -557,12 +566,51 @@ export class Session {
   }
 
   // measure: a piece of a reply (not a prewarm), reported as numbers only: synthesis time, audio length, characters, cache hit.
-  async synth(text, lang, measure = false) {
+  // gen: a piece of a reply. Such a piece is retried once after a short backoff (the reply must still be current);
+  // prewarming passes none and is not retried. Each provider call gets ttsTimeout, enforced by aborting its signal
+  // (ai.synthesize must reject when the signal aborts; the Workers AI adapter does). No extra await on the success path.
+  async synth(text, lang, measure = false, gen = null) {
     const key = lang + '|' + this.voice + '|' + text, cached = text.length <= 220 ? cacheGet(key) : null, t0 = this.now();
-    const pcm = cached || await this.ai.synthesize(text, this.voice, lang);
+    let pcm = cached;
+    for (let attempt = 1; !pcm; attempt++) {
+      const ctl = new AbortController(), timer = setTimeout(() => { this.metric('reply_timeout', { phase: 'tts' }); ctl.abort(); }, this.ttsTimeout);
+      try { pcm = await this.ai.synthesize(text, this.voice, lang, { signal: ctl.signal }); }
+      catch (e) {
+        if (attempt > 1 || gen === null || gen !== this.gen || this.finished) throw e;
+        this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', retry: 1 });
+        await this.sleep(RETRY_BACKOFF_MS);
+        if (gen !== this.gen || this.finished) throw e;
+      } finally { clearTimeout(timer); }
+    }
     if (!cached && text.length <= 220) cacheSet(key, pcm);
     if (measure) this.metric('tts', { ms: cached ? 0 : Math.round((this.now() - t0) * 1000), audio_ms: Math.round(pcm.length / 48), chars: text.length, cached: cached ? 1 : 0 });
     return pcm;
+  }
+
+  // The talker's text deltas for one reply. A failure or a stall (no first token in llmFirstTimeout, or none for
+  // llmGapTimeout between tokens) before any text is retried once; after some text it ends the stream quietly (st.failed) so
+  // the reply finishes with what it has. A stall aborts the provider stream (the adapter cancels its reader); closing this
+  // generator early (an abandoned reply) closes the provider stream too.
+  async *talk(messages, gen, st) {
+    for (let attempt = 1; ; attempt++) {
+      const ctl = new AbortController(); let got = false, timedOut = false, timer;
+      const arm = ms => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; this.metric('reply_timeout', { phase: 'llm' }); ctl.abort(); }, ms); };
+      try {
+        arm(this.llmFirstTimeout);
+        for await (const d of this.ai.chatStream(messages, { affinity: this.affinity, signal: ctl.signal, onFinish: r => { st.finish = r; } })) {
+          got = true; clearTimeout(timer); // the consumer's own time is not the provider's
+          yield d;
+          arm(this.llmGapTimeout);
+        }
+        if (timedOut) throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+        return;
+      } catch (e) {
+        if (gen !== this.gen || this.finished) return;
+        this.metric('reply_error', { phase: 'llm', code: errorCode(e), name: e?.name || 'Error', attempt, text: got ? 1 : 0 });
+        if (!got && attempt === 1) { await this.sleep(RETRY_BACKOFF_MS); if (gen !== this.gen || this.finished) return; continue; }
+        st.failed = true; return;
+      } finally { clearTimeout(timer); ctl.abort(); }
+    }
   }
 
   prewarm() { // fill the cache for this language's acknowledgements without delaying anything
@@ -582,13 +630,13 @@ export class Session {
     this.replies += 1;
     const item = 'agent-' + this.replies, gen = ++this.gen;
     this.replyItem = item; this.replyTurn = turn; this.replyGen = gen;
-    const run = this.speak(item, gen, instruction, prefix || filler, !!filler, notBefore, endedAt, thinking).catch(e => { this.metric('reply_error', { name: e?.name || 'Error' }); if (!this.finished && gen === this.gen) this.event('error', { message: 'The voice reply failed. No fallback voice was used.', code: 'voice-unavailable' }); });
+    const run = this.speak(item, gen, instruction, prefix || filler, !!filler, notBefore, endedAt, thinking).catch(e => { this.metric('reply_error', { phase: 'internal', code: errorCode(e), name: e?.name || 'Error' }); if (!this.finished && gen === this.gen) this.event('error', { message: 'The voice reply failed. No fallback voice was used.', code: 'voice-unavailable' }); });
     this.speaking = run;
     run.finally(() => { if (this.speaking === run) this.speaking = null; });
   }
 
   async speak(item, gen, instruction, prefix = '', isFiller = false, notBefore = 0, endedAt = 0, thinking = false) {
-    let said = '', interrupted = true, firstText = 0, firstAudio = 0;
+    let said = '', interrupted = true, firstText = 0, firstAudio = 0, voiceFailed = false, warned = false, delivered = 0;
     const lang = this.spoken(); // one voice per reply, even if the consultant switches mid-reply
     const marker = new EndMarker(); // the talker's end-of-interview token is never spoken or shown
     const t0 = this.now();
@@ -602,8 +650,17 @@ export class Session {
       this.push({ gen, item, bytes: new Uint8Array(0), text: pending }); pending = '';
     };
     // One piece of speech: its audio (being synthesised, or ready), sent for playback once the floor is hers.
+    const warn = () => { // a part of the reply could not be voiced: say so, keep going (never a fatal error)
+      voiceFailed = true;
+      if (!warned && gen === this.gen && !this.finished) { warned = true; this.event('quality_warning', { message: 'ATLAS could not voice part of its reply. Its words are shown on screen and the conversation continues.' }); }
+    };
     const deliver = async (sentence, synthesis, filler = false, lead = false) => {
-      const pcm = await synthesis;
+      let pcm;
+      try { pcm = await synthesis; }
+      catch (e) { // already retried: skip this phrase; its text stays in `pending` and goes out with the next piece (or release())
+        if (gen !== this.gen || this.finished) return;
+        this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error' }); warn(); return;
+      }
       // Never start talking over the consultant (or while their last words are still being transcribed), and leave
       // the extra beat after words that trail off. Any of these can end in a withdrawal (gen changes).
       while ((this.turnDetector.active || this.sttBusy > 0 || this.now() < notBefore) && gen === this.gen && !this.finished) await this.sleep(20);
@@ -616,6 +673,7 @@ export class Session {
       // The text of exactly this piece (and any separator before it), not the next sentence's first words already streamed.
       const at = pending.indexOf(sentence), cut = at >= 0 ? at + sentence.length : pending.length, piece = pending.slice(0, cut);
       pending = pending.slice(cut);
+      delivered++;
       for (let i = 0; i < pcm.length; i += CHUNK) this.push({ gen, item, bytes: pcm.subarray(i, Math.min(pcm.length, i + CHUNK)), text: i ? '' : piece, lead });
       if (filler) this.fillerMs[item] = (this.fillerMs[item] || 0) + pcm.length / 48; // the acknowledgement's own audio, not counted as her reply
     };
@@ -626,7 +684,7 @@ export class Session {
     const say = async piece => {
       const text = speakable(piece); // markup is never voiced; the screen keeps it
       if (!text) return; // nothing to say: its text goes out with the next piece (or release())
-      const synthesis = this.synth(text, lang, true); synthesis.catch(() => {}); // a failure surfaces where it is delivered
+      const synthesis = this.synth(text, lang, true, gen); synthesis.catch(() => {}); // a failure surfaces where it is delivered
       chain = chain.then(() => deliver(piece, synthesis)); chain.catch(() => {});
       inflight.push(chain);
       while (inflight.length >= SYNTH_AHEAD) await inflight.shift();
@@ -636,7 +694,7 @@ export class Session {
         if (!firstText) firstText = this.now();
         show((this.replies > 1 ? '\n\n' : '') + prefix + ' '); said = prefix + ' ';
         const before = this.sentMs[item] || 0;
-        await deliver(prefix, this.synth(prefix, lang, true), isFiller, true); if (gen !== this.gen || this.finished) return;
+        await deliver(prefix, this.synth(prefix, lang, true, gen), isFiller, true); if (gen !== this.gen || this.finished) return;
         if (!isFiller) { // protect exactly the greeting's audio: until the browser confirms it played (capped)
           this.protectedItem = item; this.protectedMs = (this.sentMs[item] || 0) + this.queue.filter(c => c.item === item).reduce((n, c) => n + c.bytes.length, 0) / 48 - before;
           this.protectedDeadline = this.now() + this.protectedMs / 1000 + 3;
@@ -654,7 +712,8 @@ export class Session {
       const carry = s => { if (gap && instruction === STILL_THINKING && !asked && /[?？]/.test(s)) { asked = true; this.askByItem.set(item, guidance?.askId ?? null); } };
       // First words fast (the first sentence, or a first clause of 40 characters), then whole phrases (speech.js Phrases).
       const phrases = new Phrases();
-      for await (const raw of this.ai.chatStream(talkerMessages(this.project, guidance, this.history, instruction, notes, gap ? this.gapAsks : null), { affinity: this.affinity })) {
+      const st = { failed: false, finish: null };
+      for await (const raw of this.talk(talkerMessages(this.project, guidance, this.history, instruction, notes, gap ? this.gapAsks : null), gen, st)) {
         if (gen !== this.gen || this.finished) return;
         const delta = marker.feed(raw);
         if (!delta) continue;
@@ -663,12 +722,17 @@ export class Session {
         said += delta;
         for (const piece of phrases.feed(delta)) { carry(piece); await say(piece); if (gen !== this.gen) return; }
       }
+      if (st.finish === 'length') this.metric('reply_truncated', {});
+      if (st.failed) warn(); // the talker failed or stalled: the reply ends with what it had
       const rest = marker.flush();
       if (rest && gen === this.gen) { show(rest); said += rest; }
       if (gen === this.gen) for (const piece of [...phrases.feed(rest), ...phrases.flush()]) { carry(piece); await say(piece); }
       await chain; // every piece sent, or dropped by a withdrawal or an interruption
       release(); // anything left that produced no audio of its own
       interrupted = gen !== this.gen;
+      if (!interrupted && voiceFailed && !delivered) { // no sound from this reply because of failures; several in a row is unrecoverable
+        if (++this.mute >= MUTE_REPLIES) return this.fail('The voice service is not responding. No fallback voice was used.', 'voice-unavailable', 'voice_unavailable');
+      } else if (delivered) this.mute = 0;
       // Backstop: a reply that still asks a question is not a closing, whatever token it carries (admin may end at will).
       const closes = instruction === TIME_UP || (marker.seen && (this.admin || !said.includes('?')));
       if (marker.seen && !closes) this.metric('end_ignored', {});
@@ -697,6 +761,7 @@ export class Session {
     for (let i = 0; i < 100 && (this.turnDetector.active || this.sttBusy > 0) && !this.finished; i++) await this.sleep(200);
     if (gen !== this.gen || this.finished || this.ending || this.turns !== turns) return;
     this.metric('wrap_up', { turns: this.turns });
+    this.wrapped = true;
     this.event('wrap_up', { message: 'ATLAS closed the interview. Preparing your report.' });
   }
 
@@ -741,7 +806,15 @@ export class Session {
       }
       // Bounded lead over acknowledged playback (browser ring buffer holds 350 ms). Without acknowledgements
       // (older clients, background tabs) fall back to wall-clock pacing after ~1 s of waiting.
-      for (let wait = 0; wait < 50 && (this.sentMs[item] || 0) - (this.playedMs[item] || 0) > LEAD_MS && gen === this.gen && !this.finished; wait++) await this.sleep(20);
+      // A client whose acknowledgements stop (ack_timeout) is paced by the wall clock instead: never more than LEAD_MS of
+      // audio ahead of real time, until acknowledgements resume. One wait, not one wait per chunk.
+      const ahead = () => (this.sentMs[item] || 0) - (this.playedMs[item] || 0), live = () => gen === this.gen && !this.finished;
+      if (!this.ackStalled) {
+        const seen = this.ackCount; let wait = 0;
+        for (; wait < 50 && ahead() > LEAD_MS && live(); wait++) await this.sleep(20);
+        if (wait >= 50 && ahead() > LEAD_MS && live() && this.ackCount === seen) { this.ackStalled = true; this.metric('ack_timeout', { ahead_ms: Math.round(ahead()) }); }
+      }
+      if (this.ackStalled) for (let wait = 0; wait < 50 && (this.nextTime - this.now()) * 1000 > LEAD_MS && live(); wait++) await this.sleep(20);
       if (gen !== this.gen || this.finished) continue;
       if (this.currentItem !== item) { this.currentItem = item; this.event('audio_turn', { item_id: item }); }
       if (text) this.showText(item, text);
@@ -760,15 +833,18 @@ export class Session {
     }
   }
 
-  fail(message, code) {
+  fail(message, code, reason = 'error_' + code) {
     if (this.finished || this.ending) return;
     this.event('error', { message, code });
-    return this.end(false);
+    return this.end(false, reason);
   }
 
-  end(clean) {
+  end(clean, reason = 'unspecified') {
     // One end per session: every later call (watch() at the wall cap, a socket close, a second End) shares this one.
     if (this.ending) return this.ending;
+    // One metric for every way a session can end: an enum label and numbers, never text from the conversation.
+    this.metric('session_end', { reason, elapsed_s: this.startedAt ? Math.round(this.now() - this.startedAt) : 0, replies: this.replies,
+      played_ms: Math.round(Object.values(this.playedMs).reduce((n, v) => n + v, 0)) });
     this.ending = (async () => {
       this.recordLive(' [cut off when the interview ended]');
       if (clean) this.finalWords();
