@@ -284,8 +284,13 @@ export function assembleParts(config, { version } = {}) {
   if (v >= 1) parts.push({ key: 'server_rules', locked: true, text: SERVER_RULES });
   return parts;
 }
+export function assembleOpeningParts(config) {
+  return OPENING_PARTS.map(p => (p.key === 'invitation'
+    ? { key: p.key, locked: false, text: config.opening.invitation.trim() + trailing(p.text) }
+    : { key: p.key, locked: true, text: p.text }));
+}
 export function assembleOpening(config) {
-  return OPENING_PARTS.map(p => (p.key === 'invitation' ? config.opening.invitation.trim() + trailing(p.text) : p.text)).join('');
+  return assembleOpeningParts(config).map(p => p.text).join('');
 }
 export function assemble(config, opts = {}) {
   return {

@@ -1042,8 +1042,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/interaction.js",
-      "bytes": 20737,
-      "sha256": "79ccc11c0ea55e3aa20ce3f62f3ac7cfee9d6d0a4e695df4ccaf08bbef9a282c"
+      "bytes": 20923,
+      "sha256": "d2cfedf7af60e7b1f40ca4af94a1ebfeceb2bfaac68d1d00b2bebb620cb2c4ab"
     },
     {
       "path": "deploy/cloudflare-edge/src/invitation.js",
@@ -1077,8 +1077,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 11115,
-      "sha256": "1678a87c96e32d42d384c53020d71164784d183731816551faff3282a87ede2b"
+      "bytes": 11486,
+      "sha256": "2747f2adbd3039db3e52ec37de910a71eb51d24cc7c6ed2d3568e3a20a13fbc8"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1087,8 +1087,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 104811,
-      "sha256": "7eed1d503d8bdf2eaa3c32f3c0246f62df08fbc82c35a61e9f02a8fe275e25bc"
+      "bytes": 105990,
+      "sha256": "9a117eddd77f35cc9a605b8ee29cceefeaf553dbd91297d2e3ba90c25b5051c3"
     },
     {
       "path": "deploy/cloudflare-edge/src/memory-routes.js",
@@ -1107,8 +1107,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/operate.js",
-      "bytes": 21435,
-      "sha256": "735059c9682137ae5f024df3ec2f06afdf0f0e6b47d59808bc12fe205f19e93f"
+      "bytes": 21564,
+      "sha256": "c4e319886678d5bf5dd4081881d04f6134f5442383910ae834d65fd0692b248c"
     },
     {
       "path": "deploy/cloudflare-edge/src/outreach.js",
@@ -1229,6 +1229,11 @@
       "path": "deploy/cloudflare-edge/src/sql-text.js",
       "bytes": 34205,
       "sha256": "d3f460a85259ceaca4f89d06169d06a4b6b0a00ba9649045e9545002778604d3"
+    },
+    {
+      "path": "deploy/cloudflare-edge/src/studio.js",
+      "bytes": 17489,
+      "sha256": "afb9a96d912e98467b4c448d6731b7548b64178a136ac806872d60d042639cdf"
     },
     {
       "path": "deploy/cloudflare-edge/src/subject-rights.js",
@@ -1769,6 +1774,11 @@
       "path": "deploy/cloudflare-edge/test/sqlite.js",
       "bytes": 3391,
       "sha256": "e1bd38b2b9a3d9f2c72bfcf9d5ca74e1af9696cf6fb54bb58556483c4ac8f0b5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/studio.test.js",
+      "bytes": 24455,
+      "sha256": "a13257baf080fb3fc894928ef9a30a8abb43badebda126bf9fce53be55b38f21"
     },
     {
       "path": "deploy/cloudflare-edge/test/sweep01-a-logic.test.js",
@@ -2347,8 +2357,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 350548,
-      "sha256": "5841a2ce9da8bc379d85fda060e7b9d2427274cb126932266f803fb06c7c9981"
+      "bytes": 352316,
+      "sha256": "205d4dbe1dc4ebcdb1050100092459dfba9d84ad231ba5c5637d4208645ce145"
     },
     {
       "path": "handoff/CHANGELOG.md",

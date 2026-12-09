@@ -7,6 +7,7 @@ import { journeyView, saveJourney, mapDraft, ensureJourney, journeyMatches, jour
 import { deleteOwnedProfile, ensure as ensureProfile, profileSelection } from './profile.js';
 import { placeholders, readChunks, writeChunks, withTransaction } from './sql-bound.js';
 import { readPublication } from './publication.js';
+import { studioRoutes } from './studio.js';
 
 function metricQuery(url, bucket = 'day') {
   const q = url?.searchParams || new URLSearchParams();
@@ -147,7 +148,7 @@ export function eraseDirectoryFor(lib, user, ctx = {}) {
   }
   return n + deleteDirectoryKeys(lib, tenant, keys);
 }
-function deny(user) {
+export function deny(user) {
   if (user.role !== 'admin') throw fail(403, 'The admin dashboard is only for a verified admin.');
   if (user.tenantEnforced === true && !TENANT_ID.test(String(user.tenant || ''))) throw fail(403, 'A verified tenant is required.');
 }
@@ -167,6 +168,7 @@ export async function adminRoutes(ctx) {
     await recordUsage(lib, user, { kind: 'export', feature: 'admin', outcome: 'metrics', tokenStatus: 'missing' });
     return { body: { filename: 'atlas-admin-metrics.csv', csv: toCsv(['bucket', 'events', 'errors', 'actualTokens', 'missingTokenEvents'], rows), metrics } };
   }
+  if (action === 'studio') return studioRoutes(ctx, parts.slice(2), 'admin');
   if (method === 'POST' && action === 'publish') {
     const id = String(ctx.body?.id || parts[2] || '');
     return { body: await lib.adminPublish(user, id, ctx.body || {}) };

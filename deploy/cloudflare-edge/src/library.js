@@ -86,10 +86,13 @@ const HOUSEKEEPING = freezeMap({
   ],
 });
 const HOUSE_KEYS = Object.freeze(Object.keys(HOUSEKEEPING));
+// The only triggers the library will install or run as a multi-statement text. Each is a named entry in MIGRATIONS.
+const NAMED_TRIGGERS = Object.freeze(['consent-no-update', 'consent-no-delete', 'consent-no-replace',
+  'interaction-versions-no-update', 'interaction-versions-no-delete', 'interaction-versions-no-replace']);
 function consentTrigger(sql) {
   const shape = sqlShape(sql);
   if (!shape) return false;
-  const named = some(['consent-no-update', 'consent-no-delete', 'consent-no-replace'], (name) => sqlShape(ownValue(MIGRATIONS, MIGRATION_KEYS, name)) === shape);
+  const named = some(NAMED_TRIGGERS, (name) => sqlShape(ownValue(MIGRATIONS, MIGRATION_KEYS, name)) === shape);
   return named === true;
 }
 const GUARDED_TABLES = ['audit', 'audit_anchor', 'consent_receipts', 'privacy_gate'];
@@ -294,12 +297,13 @@ const KNOWN_TABLES = Object.freeze([
   'journey', 'journey_v2', 'consent_receipts', 'privacy_flags', 'erasure_log', 'erasure_holds', 'privacy_gate',
   'gap_requests', 'telemetry', 'claims', 'confirmation_requests', 'bids', 'bid_references',
   'profiles', 'profiles_v2', 'profile_collapsed', 'directory', 'directory_v2', 'directory_imports', 'directory_imports_v2',
+  'interaction_drafts', 'interaction_versions', 'interaction_active',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
   'teams_conversations_email', 'journey_tenant_subject', 'consent_receipts_subject',
   'telemetry_at', 'claims_ref', 'claims_sentence', 'confirmation_requests_ref',
-  'confirmation_requests_to', 'bids_owner',
+  'confirmation_requests_to', 'bids_owner', 'interaction_drafts_tenant',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -307,7 +311,7 @@ function schemaAllowed(statement) {
   if (words[0] !== 'create') return false;
   if (words[1] === 'trigger') {
     const shape = sqlShape(statement);
-    const named = some(['consent-no-update', 'consent-no-delete', 'consent-no-replace'], (name) => sqlShape(ownValue(MIGRATIONS, MIGRATION_KEYS, name)) === shape);
+    const named = some(NAMED_TRIGGERS, (name) => sqlShape(ownValue(MIGRATIONS, MIGRATION_KEYS, name)) === shape);
     return named === true;
   }
   if (words[1] === 'table') {
@@ -358,6 +362,10 @@ export const MIGRATIONS = freezeMap({
   'consent-no-update': "CREATE TRIGGER IF NOT EXISTS consent_receipts_no_update BEFORE UPDATE ON consent_receipts BEGIN SELECT RAISE(ABORT, 'consent receipts are append-only'); END",
   'consent-no-delete': "CREATE TRIGGER IF NOT EXISTS consent_receipts_no_delete BEFORE DELETE ON consent_receipts WHEN COALESCE((SELECT open FROM privacy_gate WHERE name = 'receipts'), 0) != 1 BEGIN SELECT RAISE(ABORT, 'consent receipts are append-only'); END",
   'consent-no-replace': "CREATE TRIGGER IF NOT EXISTS consent_receipts_no_replace BEFORE INSERT ON consent_receipts WHEN EXISTS (SELECT 1 FROM consent_receipts WHERE id = NEW.id) BEGIN SELECT RAISE(ABORT, 'consent receipts are append-only'); END",
+  // Published Interaction Studio versions are immutable. The replace trigger closes INSERT OR REPLACE, whose implicit delete fires no delete trigger.
+  'interaction-versions-no-update': "CREATE TRIGGER IF NOT EXISTS interaction_versions_no_update BEFORE UPDATE ON interaction_versions BEGIN SELECT RAISE(ABORT, 'interaction versions are append-only'); END",
+  'interaction-versions-no-delete': "CREATE TRIGGER IF NOT EXISTS interaction_versions_no_delete BEFORE DELETE ON interaction_versions BEGIN SELECT RAISE(ABORT, 'interaction versions are append-only'); END",
+  'interaction-versions-no-replace': "CREATE TRIGGER IF NOT EXISTS interaction_versions_no_replace BEFORE INSERT ON interaction_versions WHEN EXISTS (SELECT 1 FROM interaction_versions WHERE version = NEW.version) BEGIN SELECT RAISE(ABORT, 'interaction versions are append-only'); END",
 });
 const MIGRATION_KEYS = Object.freeze(Object.keys(MIGRATIONS));
 const DUPLICATE = 0.9; // cosine similarity above which two references are flagged as the same or a related project

@@ -5,7 +5,8 @@
 import { featureRoutes } from './features.js';
 import * as outreach from './outreach.js';
 import * as profile from './profile.js';
-import { adminRoutes, journeyRoutes, privacyRoutes } from './operate.js';
+import { adminRoutes, journeyRoutes, privacyRoutes, deny } from './operate.js';
+import { studioRoutes } from './studio.js';
 import { internalRoutes as privacyInternal } from './privacy-routes.js';
 import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
@@ -116,6 +117,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         if (profileError) throw profileError;
         return json(payload);
       }
+      if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
       const sys = await featureRoutes(ctx);
       if (sys) return json(sys.body, sys.status || 200);
       return json({ error: 'Not found.' }, 404);
@@ -123,6 +125,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
+    if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'erasure-holds') { const r = holdRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'privacy') { const r = await privacyRoutes(ctx); return json(r.body, r.status || 200); }
