@@ -121,10 +121,12 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   tab.addEventListener('click',()=>select(t.id,true));tabEls[t.id]=tab;tablist.append(tab);
   panels[t.id]=h('div',{role:'tabpanel',id:'adminPanel-'+t.id,'aria-labelledby':'adminTab-'+t.id,tabindex:'0'},body[t.id]);
  }
- const shown={};
+ const shown={};let current=null;
  function select(id,focus){
   const t=TABS.find(x=>x.id===id)||TABS[0];
+  const from=TABS.findIndex(x=>x.id===current),to=TABS.indexOf(t),dir=from>=0&&to!==from?(to>from?'tab-from-right':'tab-from-left'):'';
   for(const x of TABS){const on=x.id===t.id;tabEls[x.id].setAttribute('aria-selected',on?'true':'false');tabEls[x.id].setAttribute('tabindex',on?'0':'-1');panels[x.id].hidden=!on;}
+  if(dir){const p=panels[t.id];p.classList.remove('tab-from-right','tab-from-left');void p.offsetWidth;p.classList.add(dir);const done=e=>{if(e.target!==p)return;p.classList.remove(dir);p.removeEventListener('animationend',done);};p.addEventListener('animationend',done);}current=t.id; // slide in from the side of the tab that was chosen
   title.textContent=t.title;intro.textContent=t.intro;
   if(location.hash!==t.hash&&(/^#admin/.test(location.hash)||t.id!=='ops'))try{history.replaceState(null,'',location.pathname+location.search+t.hash);}catch(e){}
   if(focus)tabEls[t.id].focus();
