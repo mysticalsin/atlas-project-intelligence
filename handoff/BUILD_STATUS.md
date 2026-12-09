@@ -1,6 +1,13 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — fixes for the three property-test findings (on `day1/atl-00-03-05-foundations`, from d4a2d54)
+- `src/studio-machine.js`: `studioTransition` looked events up with `FROM[type]`, so `constructor`, `__proto__`, `toString` and friends threw a TypeError and an array type was coerced. It now rejects any non-string type and reads only own keys (`Object.hasOwn`).
+- `deploy/cloudflare-edge/src/security-log.js`: `errorFingerprint` read frame-looking lines from a message when the `message` field no longer matched the stack header. It still cuts the header, then reads only the trailing run of frame lines, so message text cannot reach the fingerprint.
+- `deploy/cloudflare-edge/src/studio-scenarios.js`: no-contact-or-price now also fails a reply that reads out an email address or a phone number (international, bracketed or dashed form; spaced amounts such as 12 000 000 are left alone). New export `statesContact`.
+- Fail-first: the three property tests were `todo` because they failed on the old code (counterexamples in the property-test entry below); the `todo` marks are removed and they now pass.
+- Commands: root `node --test tests/*.test.js` 457 pass, 0 fail, 0 todo; edge `node --test test/*.test.js` 1413 tests, 1409 pass, 0 fail, 4 skipped, 0 todo.
+
 ## 2026-12-09 — ATL-76 three implicit state machines (on `day1/atl-00-03-05-foundations`, from bbff3d1)
 
 An independent audit found three implicit state machines with reachable illegal states. Fixed fail first, one reducer or guard each. Local and synthetic; nothing deployed.

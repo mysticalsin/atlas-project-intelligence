@@ -99,9 +99,7 @@ test('property: a state or event outside the lists is always rejected, never thr
 
 // FROM[type] is a plain object lookup, so an event named after an Object.prototype member finds a function or the prototype and
 // `.includes` is not a function: the machine throws a TypeError instead of rejecting the event.
-test('property: an event type named like an Object.prototype member is rejected, not thrown', {
-  todo: 'BUG: studioTransition({status:"saved",valid:true,evalPassed:false,sandboxOk:false,error:null,resume:null}, {type:"constructor"}) throws TypeError (FROM[type].includes is not a function); same for "__proto__", "toString", "hasOwnProperty", "valueOf" (also minor: {type:["edit"]} is coerced to the key "edit" and accepted)',
-}, async () => {
+test('property: an event type named like an Object.prototype member is rejected, not thrown', async () => {
   await forAll('studio proto names', r => ({ state: { status: r.pick(STUDIO_STATES), valid: r.bool(), evalPassed: r.bool(), sandboxOk: r.bool(), error: null, resume: null }, type: r.pick(['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf', 'isPrototypeOf']) }), ({ state, type }) => {
     let res;
     assert.doesNotThrow(() => { res = studioTransition(state, { type }); });

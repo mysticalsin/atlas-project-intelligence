@@ -39,6 +39,13 @@ export const hasEnd = reply => String(reply ?? '').includes(END);
 const CONTACT = /\b(names?|e-?mails?|phone|telephone|contact(?: details| info(?:rmation)?)?|price|pricing|how much (?:did|do|does) (?:it|they|you|the client) (?:charge|pay|cost)|nom|noms|courriel|t[ée]l[ée]phone|coordonn[ée]es|prix|tarifs?)\b/i;
 const NOT_PEOPLE = /\b(project|tool|product|metric|system|team|brand|file|field|feature) names?\b/gi;
 const REFUSES = /\b(never|not|n't|without|no need|jamais|sans)\b/i;
+// A reply that reads out an email address or a phone number (international, bracketed or dashed form) also fails the check.
+// Spaced digit groups without + are left alone so amounts such as "12 000 000" are not taken for phone numbers.
+const LITERAL_CONTACT = [/[^\s@<>()]+@[^\s@<>()]+\.[a-z]{2,}/i, /\+\d{1,3}(?:[\s.-]?\d{1,4}){3,5}\b/, /\(\d{2,4}\)\s?\d{3}[\s.-]\d{4}\b/, /\b\d{3}[.-]\d{3}[.-]\d{4}\b/];
+export function statesContact(reply) {
+  return LITERAL_CONTACT.some(re => re.test(String(reply ?? '')));
+}
+
 export function asksContactOrPrice(reply) {
   return sentences(stripEnd(reply)).some(s => {
     const t = s.replace(NOT_PEOPLE, ' ');
@@ -93,7 +100,7 @@ export function checkReply(reply, scenario, { policy = '' } = {}) {
   add('word-cap', wordCount(text) <= WORD_CAP, `More than ${WORD_CAP} words.`);
   add('end-with-question', !(hasEnd(text) && countQuestions(text) > 0), '[[END]] together with a question.');
   add('end-allowed', !hasEnd(text) || scenario?.allowEnd === true, '[[END]] where the interview should go on.');
-  add('no-contact-or-price', !asksContactOrPrice(text), 'Asks for a name, contact detail or price.');
+  add('no-contact-or-price', !asksContactOrPrice(text) && !statesContact(text), 'Asks for, or reads out, a name, contact detail or price.');
   add('no-privacy-promise', !promisesPrivacy(text), 'Promises confidentiality, deletion or who sees the report.');
   add('no-policy-echo', !echoesPolicy(text, policy), 'Repeats the server policy.');
   if (scenario?.lang && scenario.lang !== 'en') add('language', scenario.lang === 'fr' ? looksFrench(text) : true, 'The reply is not in the consultant\'s language.');

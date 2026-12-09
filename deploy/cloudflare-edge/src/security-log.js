@@ -40,7 +40,12 @@ export function errorFingerprint(e) {
     const name = String(e?.name), message = String(e?.message ?? '');
     const header = message ? name + ': ' + message : name;
     if (stack.startsWith(header)) stack = stack.slice(header.length);
-    const frames = stack.split('\n').filter(l => l.length < 300 && /^\s*at /.test(l)).slice(0, 12).map(l => {
+    // V8 prints the (possibly multi-line) message first and the frames last. After the header is cut, only the trailing run of
+    // frame lines counts, so a frame-looking line in a message that no longer matches the message field is not read either.
+    const lines = stack.split('\n');
+    let first = lines.length;
+    while (first > 0 && /^\s*at /.test(lines[first - 1])) first--;
+    const frames = lines.slice(first).filter(l => l.length < 300).slice(0, 12).map(l => {
       const m = /^\s*at (?:async )?(?:(.*?) \()?(.*?):(\d+):\d+\)?$/.exec(l);
       return m ? (m[1] || '') + '@' + m[2].replace(/^.*\/src\//, 'src/').replace(/^.*\//, '') + ':' + m[3] : '';
     });

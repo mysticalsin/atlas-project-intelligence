@@ -62,7 +62,7 @@ const done = (state, patch, effects = []) => ({ ok: true, illegal: false, state:
 
 export function studioTransition(state, event) {
   const type = event?.type;
-  if (!STUDIO_STATES.includes(state?.status) || !FROM[type] || !FROM[type].includes(state.status)) return reject(state, type);
+  if (!STUDIO_STATES.includes(state?.status) || typeof type !== 'string' || !Object.hasOwn(FROM, type) || !FROM[type].includes(state.status)) return reject(state, type);
   if (type === 'evaluate' && state.valid !== true) return reject(state, type);
 
   if (type === 'loaded') return done(state, { status: 'idle', valid: false, evalPassed: false, sandboxOk: false, error: null, resume: null }, ['show_draft']);

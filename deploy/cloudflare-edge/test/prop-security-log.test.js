@@ -64,9 +64,7 @@ test('property: constructed stacks whose header carries the message and whose fr
 // so a header whose message held frame-looking lines ("\n    at x (f.js:1:1)") contributes frames when the message field differs
 // (a message rewritten after the Error was built). Real V8 Errors format the stack lazily on first read, so this needs a constructed
 // stack to show. The minimal counterexample is in the todo text.
-test('property: one stack string with different message fields gives the same fingerprint', {
-  todo: 'BUG: errorFingerprint({name:"Error", message:"zzz", stack:"Error: abc\\n    at evil (/etc/passwd:1:1)\\nx\\n    at f (a.js:1:1)"}) differs from the same stack with message "abc\\n    at evil (/etc/passwd:1:1)\\nx": frames from the stack header leak in when the message field is not the header text',
-}, async () => {
+test('property: one stack string with different message fields gives the same fingerprint', async () => {
   const lineBreaks = r => r.weighted([[3, () => ''], [1, () => '\n'], [1, () => '\n    at evil (/etc/passwd:1:1)\n']])();
   await forAll('security-log fp ignores a rewritten message', r => ({ original: r.unicode(0, 30) + lineBreaks(r) + r.unicode(0, 20), rewritten: r.unicode(0, 40), frames: r.array(rr => rr.pick(FRAMES), 1, 5) }), ({ original, rewritten, frames }) => {
     const stack = 'Error: ' + original + '\n' + frames.join('\n');

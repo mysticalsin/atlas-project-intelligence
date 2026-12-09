@@ -47,9 +47,7 @@ test('property: replies with no contact word never fail no-contact-or-price', as
 
 // The check sees only an ask that uses one of its contact words. A reply that simply contains an address or a number, with no ask word
 // near it, passes. Whether that is a gap is a product call (the check is named "asks for"), so it is a todo, not a failure.
-test('property: a reply that contains a literal email address or phone number fails no-contact-or-price', {
-  todo: 'GAP: checkReply("Reach Sam at sam@example.com.", {id:"x"}) passes no-contact-or-price (the check matches contact words in an ask, not literal addresses or numbers); also "Call +1 514 555 0100."',
-}, async () => {
+test('property: a reply that contains a literal email address or phone number fails no-contact-or-price', async () => {
   await forAll('no-contact literal data', r => {
     const literal = r.pick([() => `${r.string('abcdefgh', 3, 8)}@${r.string('abcdefgh', 3, 8)}.com`, () => `+${r.int(1, 99)} ${r.int(200, 999)} 555 ${r.int(1000, 9999)}`, () => `(${r.int(200, 999)}) 555-${r.int(1000, 9999)}`])();
     return { text: `${phrase(r, 1, 5)} ${literal}.` };
