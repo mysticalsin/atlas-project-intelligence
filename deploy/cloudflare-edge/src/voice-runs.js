@@ -5,6 +5,7 @@
 import { fail } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { personaKeySync } from './telemetry.js';
+import { libraryStub } from './library-stub.js';
 
 const DAY = 864e5, MAX_COUNTERS_BYTES = 4096, ROWS = 5000;
 // Reasons the session itself reports (session.js end/fail), plus 'other' for anything else. Clean: the person or the clock ended it.
@@ -68,7 +69,7 @@ export async function postRun(env, identity, summary) {
     const request = new Request('https://atlas.internal/api/library/voice-runs', { method: 'POST', body: JSON.stringify(summary), headers: {
       'content-type': 'application/json', 'x-atlas-user': String(identity?.user || ''), 'x-atlas-role': 'system', 'x-atlas-email': '',
       'x-atlas-tenant': String(identity?.tenant || ''), 'x-atlas-tenant-enforced': identity?.tenantEnforced ? '1' : '0' } });
-    const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(request);
+    const res = await libraryStub(env, identity?.tenant).fetch(request);
     return !!res?.ok;
   } catch { return false; }
 }

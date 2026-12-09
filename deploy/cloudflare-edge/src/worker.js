@@ -21,6 +21,7 @@ import { postRun } from './voice-runs.js';
 import { HEARTBEAT_MS } from './voice-gate-core.js';
 import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
 import { routeTemplate } from './security-log.js';
+import { maybeRegister } from './tenant-registry.js';
 export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
 
 export default {
@@ -37,7 +38,7 @@ export class Interview extends DurableObject {
     if (url.pathname === '/api/limit') return limitRoute(request, this.ctx.storage);
     if (url.pathname === '/api/consent' && request.method === 'POST') {
       let wanted; try { wanted = await request.json(); } catch { return new Response(JSON.stringify({ error: 'Invalid JSON.' }), { status: 400, headers: { 'Content-Type': 'application/json' } }); }
-      const who = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', subj: request.headers.get('x-atlas-subj') || '' };
+      const who = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', subj: request.headers.get('x-atlas-subj') || '', tenant: request.headers.get('x-atlas-tenant') || '' };
       try {
         const state = await recordConsent(this.ctx.storage, this.env, who, wanted);
         return new Response(JSON.stringify(state), { headers: { 'Content-Type': 'application/json' } });
@@ -103,6 +104,7 @@ export class LibraryStore extends DurableObject {
     this.env = env;
     const ai = workersAI(env);
     this.meter = newMeter(); // ATL-113: statements and rows read by the current request
+    this.regMemo = { day: '' }; // ATL-107: the UTC day this object last told the registry about itself
     this.lib = openDurableLibrary(ctx, env, { complete: messages => ai.complete(messages), embed: text => ai.embed(text),
       readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env),
       vectors: env.VECTORS || null, vectorDimensions: Number(env.EMBED_DIMENSIONS) || 1024, vectorWake: p => ctx.waitUntil(p) }); // JEV only with TYPESAFE_API_KEY; ATL-104 Vectorize binding (absent: scan path)
@@ -111,6 +113,7 @@ export class LibraryStore extends DurableObject {
   // ATL-113: every request lands in the in-memory ring (duration, rows read); a sampled one (TELEMETRY_SAMPLE, default 1%) also writes one metric line.
   async fetch(request) {
     const t0 = Date.now(); this.meter.statements = 0; this.meter.rows = 0;
+    maybeRegister(this.env, request, this.regMemo, p => this.ctx.waitUntil(p)); // ATL-107: tenant routing only; once a day per object; best effort
     try { return await libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage }); }
     finally {
       try {

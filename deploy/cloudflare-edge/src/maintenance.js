@@ -12,6 +12,7 @@ import * as outreach from './outreach.js';
 import * as profile from './profile.js';
 import { readOnly } from './kill-switches.js';
 import { ERASE_AUDIT_JOB } from './audit-scrub.js';
+import { walkStep } from './tenant-registry.js';
 
 export const DAY_MS = 86400000;
 export const DEFAULTS = Object.freeze({ rows: 2000, ms: 200, gapMs: 1000, errorBackoffMs: 300000, blockedBackoffMs: 3600000 });
@@ -65,6 +66,8 @@ export const JOBS = Object.freeze({
     const r = sweepConsent(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', budget: budget.rows, cursor });
     return { done: r.done !== false, rows: r.rows ?? 1, cursor: r.done === false ? r.cursor : {}, out: { consent: r.counts ?? r } };
   } },
+  // ATL-107: only the registry object runs this (it is not in ORDER, so a tenant object never creates the row): one slice of the daily walk over the tenant list.
+  'registry-walk': { every: DAY_MS, readOnlyOk: true, step: ctx => walkStep(ctx) },
   // ATL-104: one slice of the Vectorize outbox drain and backfill (src/vectors.js). Unfinished: back after the gap; finished, nothing
   // pending, or no binding: back in 15 minutes. Post-write wakes and the daily cron still run it too; the outbox makes repeats harmless.
   'vector-sync': { every: 15 * 60000, step: async ({ lib, budget }) => {

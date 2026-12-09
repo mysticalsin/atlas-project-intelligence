@@ -40,6 +40,8 @@
     // POST /api/triggers, POST /api/directory/push, and POST /api/teams/messages return HTTP 503.
     // The daily cron in app.js scheduled() returns without calling the library. It has no HTTP response, so it does not return 503.
     // None of these paths take a tenant from the request.
+    // ATL-107: LIBRARY_ROUTING is intentionally absent, which means "global" (every call to the one object named global, as before ATL-107).
+    // Set it to "tenant" only after the ATL-108 migration (or Tony's fresh-start choice); see handoff/decisions/ATL-107-108-tenant-stores.md.
     "READY_SCORE": "75",
     "EMBED_MODEL": "@cf/baai/bge-m3",
     "STT_LANGUAGE": "multi",

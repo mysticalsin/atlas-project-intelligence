@@ -18,6 +18,7 @@ import { sha256Hex } from './audit-chain.js';
 import { obj } from './util.js';
 import * as maintenance from './maintenance.js';
 import { reportChain } from './maintenance.js';
+import { registryRoutes } from './registry-routes.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
   return { email: 'atlas', role: 'admin', tenant: String(user.tenant || '').toLowerCase(), tenantEnforced: user.tenantEnforced === true };
@@ -136,6 +137,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
         if (failed) throw failed.thrown ?? new Error('profile daily failed');
         return json(payload);
       }
+      if (id === 'registry') { const r = await registryRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-107: tenant list, self registration, the daily walk
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
       if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
       const sys = await featureRoutes(ctx);
