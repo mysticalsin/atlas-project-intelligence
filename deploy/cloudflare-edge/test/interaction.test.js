@@ -54,7 +54,7 @@ test('allowlists: voices, and talkers with a status; DeepSeek is the default, ph
   assert.equal(by['@cf/deepseek-ai/deepseek-v4.1-flash-1017'], 'default');
   assert.equal(by['@cf/meta/llama-3.3-70b-instruct-fp8-fast'], 'candidate');
   assert.ok(Object.entries(by).some(([id, s]) => /gemma-4-26b-a4b-it/.test(id) && s === 'candidate'));
-  assert.ok(Object.entries(by).some(([id, s]) => /phonellm-mini-alpha-2/.test(id) && s === 'sandbox_only'));
+  assert.ok(Object.entries(by).some(([id, s]) => /daily-co\/phonellm-mini-alpha-2/.test(id) && s === 'sandbox_only'));
   assert.equal(TALKER_ALLOWLIST.filter(t => t.status === 'default').length, 1);
   assert.ok(!TALKER_ALLOWLIST.some(t => /melotts/i.test(t.id)));
 });

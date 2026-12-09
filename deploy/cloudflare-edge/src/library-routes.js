@@ -52,7 +52,7 @@ async function failed(e, request, url, env, log) {
   await secEvent(env, 'internal_error', { route: url.pathname, method: request.method, status: 500, reason: errorReason(e), fp: errorFingerprint(e), ray: request.headers.get('cf-ray') || '' }, log);
   return json({ error: 'The library could not complete that request.' }, 500);
 }
-export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line) } = {}) {
+export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
@@ -87,7 +87,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (!String(raw || '').trim()) body = {};
     else { try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
   } else if (method === 'POST') { try { body = await request.json(); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
-  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil };
+  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil, chat };
   try {
     // External confirmers reach feature words only (the registry limits them to `confirmations`); nothing else.
     if (user.role === 'external') { const r = await featureRoutes(ctx); return r ? json(r.body, r.status || 200) : json({ error: 'Not found.' }, 404); }

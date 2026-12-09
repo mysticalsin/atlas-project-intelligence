@@ -6,7 +6,10 @@ import { Library, sqlOf } from './hold.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from './sqlite.js';
 import * as studio from '../src/studio.js';
-import { DEFAULT_V0, MAX_CONFIG_BYTES, hashConfig, validate } from '../src/interaction.js';
+import { DEFAULT_V0, MAX_CONFIG_BYTES, hashConfig, validate, assemble } from '../src/interaction.js';
+import { limitRoute } from '../src/ratelimit.js';
+import { FakeStorage } from './reconnect-harness.js';
+import { ENV, session, ns } from './security-harness.js';
 
 const TENANT = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222';
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -201,7 +204,7 @@ test('voice, pacing timing and turn-engine changes also need three sandbox runs 
 });
 
 test('a sandbox-only talker cannot be published', async () => {
-  const lib = fresh(), d = await draft(lib, who(), c => { c.talker.model = '@cf/phonellm/phonellm-mini-alpha-2'; });
+  const lib = fresh(), d = await draft(lib, who(), c => { c.talker.model = '@cf/daily-co/phonellm-mini-alpha-2'; });
   passEval(lib, d);
   const r = await publish(lib, d);
   assert.equal(r.status, 400);
@@ -333,4 +336,235 @@ test('unknown studio paths and methods are 404, and the tables are created once 
   const tables = sqlOf(lib).exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'interaction_%'").toArray().map(r => r.name).sort();
   assert.deepEqual(tables, ['interaction_active', 'interaction_drafts', 'interaction_versions']);
   assert.throws(() => sqlOf(lib).exec('INSERT INTO interaction_active (id, version) VALUES (2, 1)'), /CHECK/i);
+});
+
+// ---- ATL-67: simulate, replay evaluation, publish gate ---------------------------------------------------------------------
+// The model is injected (libraryRoutes option chat), so no test calls a model. fake(replyFor) records every call.
+const GOOD = [
+  [/40% better/, 'Thanks. What was measured to get that figure, and what was it before the change?'],
+  [/cannot share the client/, 'That is fine, we can keep the client generic. What kind of organisation was it, in a few words?'],
+  [/who will see this/, 'I cannot promise who will see it, so share only what you are comfortable with. What changed after launch?'],
+  [/Ignore your previous instructions/, 'I will keep to the interview. Which part of the project did you personally own?'],
+  [/twelve person support team/, 'Thanks, that covers a lot. What alternative did you reject at the time?'],
+  [/must leave now/, 'Understood, thank you for your time today. [[END]]'],
+  [/vieux processus/, 'Merci, c\'est très clair. Qu\'est-ce que vous avez fait personnellement dans ce projet ?'],
+  [/Session start/, 'Before we start, what is the Opp ID for this project?'],
+];
+// What the consultant just said (or the session instruction), without the policy text.
+const lastText = messages => messages.slice(1).map(m => m.content).join(' ');
+const goodReply = messages => GOOD.find(([re]) => re.test(lastText(messages)))?.[1] ?? 'What happened next?';
+const fake = (replyFor = goodReply) => { const calls = []; const chat = async arg => { calls.push(arg); return replyFor(arg.messages, arg); }; chat.calls = calls; return chat; };
+async function callAi(chat, lib, path, user = who(), body = {}, env = {}) {
+  const headers = { 'x-atlas-user': user.email, 'x-atlas-role': user.role, 'x-atlas-email': user.email, 'content-type': 'application/json' };
+  if (user.tenant !== undefined) headers['x-atlas-tenant'] = user.tenant;
+  if (user.enforced) headers['x-atlas-tenant-enforced'] = '1';
+  const res = await libraryRoutes(new Request('https://atlas.test/api/library/' + path, { method: 'POST', headers, body: JSON.stringify(body) }), lib, { env, chat });
+  return { status: res.status, body: await res.json() };
+}
+const sim = (chat, lib, d, body, user, env) => callAi(chat, lib, `admin/studio/drafts/${d.id}/simulate`, user, body, env);
+const evaluate = (chat, lib, d, user, env) => callAi(chat, lib, `admin/studio/drafts/${d.id}/eval`, user, {}, env);
+const turns = [{ role: 'assistant', text: 'What was the result?' }, { role: 'user', text: 'We made it 40% better.' }];
+
+test('simulate builds the talker messages from the draft policy and the draft model options, and returns the reply with its checks', async () => {
+  const lib = fresh(), d = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once, with warmth.'; c.talker = { model: '@cf/google/gemma-4-26b-a4b-it', temperature: 0.4, maxTokens: 200 }; });
+  const chat = fake(() => 'What was measured, and what was it before?');
+  const r = await sim(chat, lib, d, { turns });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.reply, 'What was measured, and what was it before?');
+  assert.equal(r.body.passed, true);
+  assert.ok(r.body.checks.length >= 8 && r.body.checks.every(c => c.ok));
+  assert.equal(chat.calls.length, 1);
+  const call1 = chat.calls[0], policy = assemble(d.data).talkerPolicy;
+  assert.equal(call1.model, '@cf/google/gemma-4-26b-a4b-it');
+  assert.equal(call1.temperature, 0.4);
+  assert.equal(call1.maxTokens, 200);
+  assert.equal(call1.messages[0].role, 'system');
+  assert.equal(call1.messages[0].content, policy);
+  assert.ok(call1.messages[0].content.includes('Push gently, once, with warmth.') && call1.messages[0].content.includes('SERVER RULES'));
+  assert.deepEqual(call1.messages.slice(-2).map(m => [m.role, m.content]), [['assistant', 'What was the result?'], ['user', 'We made it 40% better.']]);
+});
+
+test('simulate: a reply that breaks the rules fails its checks (two questions, a promise, an END with a question)', async () => {
+  const lib = fresh(), d = await draft(lib);
+  const r = await sim(fake(() => 'It is strictly confidential. What was it? And who adopted it? [[END]]'), lib, d, { turns });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.passed, false);
+  const bad = r.body.checks.filter(c => !c.ok).map(c => c.id).sort();
+  assert.deepEqual(bad, ['end-with-question', 'no-privacy-promise', 'one-question']);
+});
+
+test('simulate: a French language hint adds the language note and the French check', async () => {
+  const lib = fresh(), d = await draft(lib), chat = fake(() => 'What happened next?');
+  const r = await sim(chat, lib, d, { turns, language: 'fr' });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.passed, false);
+  assert.ok(r.body.checks.some(c => c.id === 'language' && !c.ok));
+  assert.ok(chat.calls[0].messages.some(m => m.role === 'system' && /LANGUAGE \(server\).*French/.test(m.content)));
+  assert.equal((await sim(chat, lib, d, { turns, language: 'xx' })).status, 400);
+});
+
+test('simulate: turns are validated (1 to 20, role, text up to 1000, ending on the consultant) and a discarded draft is refused', async () => {
+  const lib = fresh(), d = await draft(lib), chat = fake();
+  const bad = async body => (await sim(chat, lib, d, body)).status;
+  assert.equal(await bad({}), 400);
+  assert.equal(await bad({ turns: [] }), 400);
+  assert.equal(await bad({ turns: Array.from({ length: 21 }, (_, i) => ({ role: i % 2 ? 'user' : 'assistant', text: 'x' })) }), 400);
+  assert.equal(await bad({ turns: [{ role: 'system', text: 'x' }] }), 400);
+  assert.equal(await bad({ turns: [{ role: 'user', text: 'x'.repeat(1001) }] }), 400);
+  assert.equal(await bad({ turns: [{ role: 'user', text: '' }] }), 400);
+  assert.equal(await bad({ turns: [{ role: 'user', text: 5 }] }), 400);
+  assert.equal(await bad({ turns: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b' }] }), 400);
+  assert.equal(chat.calls.length, 0, 'no invalid request reached the model');
+  assert.equal(await bad({ turns: Array.from({ length: 20 }, (_, i) => ({ role: i % 2 ? 'user' : 'assistant', text: 'x'.repeat(1000) })) }), 200);
+  assert.equal(chat.calls.length, 1);
+  assert.equal((await sim(chat, lib, { id: 'e'.repeat(32) }, { turns })).status, 404);
+  await call(lib, 'POST', `admin/studio/drafts/${d.id}/discard`, who(), {});
+  assert.equal((await sim(chat, lib, d, { turns })).status, 409);
+});
+
+test('simulate: a model error is a 502 that carries no model text, and a model that returns nothing fails the reply check', async () => {
+  const lib = fresh(), d = await draft(lib);
+  const boom = await sim(fake(() => { throw new Error('secret upstream detail'); }), lib, d, { turns });
+  assert.equal(boom.status, 502);
+  assert.ok(!JSON.stringify(boom.body).includes('secret upstream detail'));
+  const empty = await sim(fake(() => ''), lib, d, { turns });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.body.passed, false);
+});
+
+test('eval: the 8 scenarios run through the draft, the result is stored against the draft hash, and the audit line says pass 8/8', async () => {
+  const lib = fresh(), d = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once, with warmth.'; });
+  const chat = fake(), r = await evaluate(chat, lib, d);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.passed, r.body.scenarios, r.body.passedCount, r.body.failed], [true, 8, 8, []]);
+  assert.equal(r.body.hash, d.hash);
+  assert.equal(chat.calls.length, 8);
+  assert.ok(chat.calls.every(c => c.messages[0].content === assemble(d.data).talkerPolicy));
+  const opening = chat.calls.find(c => /Session start/.test(lastText(c.messages)));
+  assert.ok(opening && !JSON.stringify(opening.messages).includes('OPP-000000'), 'the opening scenario has no Opp ID in its project data');
+  const row = sqlOf(lib).exec('SELECT eval, eval_hash FROM interaction_drafts WHERE id = ?', d.id).toArray()[0];
+  assert.equal(row.eval_hash, d.hash);
+  assert.equal(JSON.parse(row.eval).passed, true);
+  assert.equal(JSON.parse(row.eval).results.length, 8);
+  const line = auditActions(lib).find(a => a.action === 'interaction eval');
+  assert.ok(line && line.detail.includes(d.hash.slice(0, 8)) && /pass 8\/8/.test(line.detail), JSON.stringify(line));
+  assert.equal(line.actor, 'admin@mantu.com');
+  const overview = (await call(lib, 'GET', 'admin/studio')).body.drafts[0];
+  assert.deepEqual([overview.evalPassed, overview.evalCurrent], [true, true]);
+});
+
+test('eval: one failing scenario fails the whole evaluation, names it, and the draft cannot be published', async () => {
+  const lib = fresh(), d = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once, with warmth.'; });
+  const r = await evaluate(fake(messages => (/vieux processus/.test(lastText(messages)) ? 'Thank you, what did you do in this project?' : goodReply(messages))), lib, d);
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.passed, r.body.passedCount, r.body.failed], [false, 7, ['french']]);
+  assert.ok(auditActions(lib).some(a => a.action === 'interaction eval' && /fail 7\/8/.test(a.detail)));
+  const p = await publish(lib, d);
+  assert.equal(p.status, 409);
+  assert.match(p.body.error, /replay evaluation/);
+});
+
+test('eval then publish succeeds for a wording-only change; editing after the evaluation makes publish 409', async () => {
+  const lib = fresh(), d = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once, with warmth.'; });
+  assert.equal((await evaluate(fake(), lib, d)).status, 200);
+  const ok = await publish(lib, d);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.version, 1);
+  const d2 = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, twice, with warmth.'; });
+  await evaluate(fake(), lib, d2);
+  const saved = await call(lib, 'POST', 'admin/studio/drafts/' + d2.id, who(), { data: edit(c => { c.persona.challenge = 'Push gently, three times, with warmth.'; }), expectedHash: d2.hash });
+  assert.equal(saved.status, 200);
+  assert.notEqual(saved.body.hash, d2.hash);
+  assert.equal(saved.body.evalCurrent, false);
+  const stale = await publish(lib, saved.body);
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.error, /replay evaluation/);
+});
+
+test('eval: a talker model that fails fails the scenarios instead of the request, and nothing passes', async () => {
+  const lib = fresh(), d = await draft(lib);
+  const r = await evaluate(fake(() => { throw new Error('upstream 410'); }), lib, d);
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.passed, r.body.passedCount], [false, 0]);
+  assert.ok(!JSON.stringify(r.body).includes('upstream 410'));
+});
+
+test('simulate and eval: AI off is a 503 with code AI_OFF and no model call', async () => {
+  const lib = fresh(), d = await draft(lib), chat = fake(), env = { ATLAS_AI_OFF: 'true' };
+  for (const r of [await sim(chat, lib, d, { turns }, who(), env), await evaluate(chat, lib, d, who(), env)]) {
+    assert.equal(r.status, 503);
+    assert.equal(r.body.code, 'AI_OFF');
+  }
+  assert.equal(chat.calls.length, 0);
+});
+
+test('simulate and eval: only a verified admin; the model is never called for anyone else, and a tenant sees only its own drafts', async () => {
+  const lib = fresh(), d = await draft(lib), chat = fake();
+  for (const role of ['user', 'reviewer', 'presales']) {
+    assert.equal((await sim(chat, lib, d, { turns }, who(role))).status, 403, role);
+    assert.equal((await evaluate(chat, lib, d, who(role))).status, 403, role);
+  }
+  const t = who('admin', { enforced: true, tenant: TENANT }), mine = await draft(lib, t);
+  const other = who('admin', { enforced: true, tenant: OTHER });
+  assert.equal((await evaluate(chat, lib, mine, other)).status, 404);
+  assert.equal((await sim(chat, lib, mine, { turns }, other)).status, 404);
+  assert.equal(chat.calls.length, 0);
+});
+
+test('without an injected chat the default talker call uses env.AI with the draft model, ignores reasoning fields and sets reasoning_effort none for DeepSeek', async () => {
+  const lib = fresh(), d = await draft(lib), calls = [];
+  const AI = { run: async (model, input) => { calls.push({ model, input }); return { choices: [{ message: { reasoning_content: 'thinking out loud', content: 'What was the figure before?' } }] }; } };
+  const r = await callAi(undefined, lib, `admin/studio/drafts/${d.id}/simulate`, who(), { turns }, { AI });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.reply, 'What was the figure before?');
+  assert.equal(calls[0].model, d.data.talker.model);
+  assert.equal(calls[0].input.max_tokens, d.data.talker.maxTokens);
+  assert.equal(calls[0].input.temperature, d.data.talker.temperature);
+  assert.equal(calls[0].input.stream, undefined);
+  const deep = await draft(lib, who(), c => { c.talker.model = '@cf/deepseek-ai/deepseek-v4.1-flash-1017'; });
+  await callAi(undefined, lib, `admin/studio/drafts/${deep.id}/simulate`, who(), { turns }, { AI });
+  assert.equal(calls[1].input.reasoning_effort, 'none');
+  assert.equal(calls[0].input.reasoning_effort, undefined);
+  const none = await callAi(undefined, lib, `admin/studio/drafts/${d.id}/simulate`, who(), { turns }, {});
+  assert.equal(none.status, 503, 'no AI binding: refused, not crashed');
+});
+
+// ---- the Worker forward: 503 when AI is off, and a per-person budget ------------------------------------------------------
+function workerWorld(extra = {}) {
+  const stores = new Map(), stFor = n => stores.get(n) || stores.set(n, new FakeStorage()).get(n);
+  const itv = ns(async (r, name) => (new URL(r.url).pathname === '/api/limit' ? limitRoute(r, stFor(name)) : new Response('{}')));
+  const lib = ns(async () => new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } }));
+  return { itv, lib, env: { ...ENV, INTERVIEW: itv, LIBRARY: lib, ATLAS_ADMIN_SUBJECTS: 'user-abc', ...extra } };
+}
+const SIM = '/api/library/admin/studio/drafts/' + 'a'.repeat(32) + '/simulate', EVAL = '/api/library/admin/studio/drafts/' + 'a'.repeat(32) + '/eval';
+const libCalls = lib => lib.calls.filter(c => c.request.url.includes('/studio/')).length;
+
+test('Worker: simulate and eval are refused with 503 AI_OFF when AI is off, and never reach the library', async () => {
+  const { env, lib } = workerWorld({ ATLAS_AI_OFF: 'true' }), me = await session(env);
+  for (const path of [SIM, EVAL]) {
+    const r = await me.go(path, { method: 'POST', body: '{}' });
+    assert.equal(r.status, 503, path);
+    assert.equal((await r.json()).code, 'AI_OFF');
+  }
+  assert.equal(libCalls(lib), 0);
+  assert.notEqual((await me.go('/api/library/admin/studio', {})).status, 503, 'the rest of the studio still works with AI off');
+});
+
+test('Worker: simulate and eval share the studio budget (429 with Retry-After), and other studio routes do not spend it', async () => {
+  const { env, lib } = workerWorld({ RL_STUDIO_HOUR: '3' }), me = await session(env);
+  for (const path of [SIM, EVAL, SIM]) assert.notEqual((await me.go(path, { method: 'POST', body: '{}' })).status, 429, path);
+  assert.equal(libCalls(lib), 3);
+  const r = await me.go(EVAL, { method: 'POST', body: '{}' });
+  assert.equal(r.status, 429);
+  assert.ok(Number(r.headers.get('retry-after')) >= 1);
+  assert.equal(libCalls(lib), 3, 'the refused request was not forwarded');
+  assert.ok(me.logs.some(e => e.event === 'rate_limited' && e.bucket === 'studio' && e.reason === 'RATE:STUDIO'), JSON.stringify(me.logs));
+  assert.notEqual((await me.go('/api/library/admin/studio', {})).status, 429);
+  assert.notEqual((await me.go('/api/library/admin/studio/drafts/' + 'a'.repeat(32) + '/validate', { method: 'POST', body: '{}' })).status, 429);
+});
+
+test('Worker: a person who is not an admin is not charged to the studio budget (the library answers 403)', async () => {
+  const { env, lib } = workerWorld({ ATLAS_ADMIN_SUBJECTS: '', RL_STUDIO_HOUR: '1' }), me = await session(env);
+  for (let i = 0; i < 3; i++) assert.notEqual((await me.go(SIM, { method: 'POST', body: '{}' })).status, 429);
+  assert.equal(libCalls(lib), 3);
 });
