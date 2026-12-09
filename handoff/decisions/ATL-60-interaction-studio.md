@@ -1,0 +1,240 @@
+# ATL-60: Interaction Studio and Cloudflare voice upgrade
+
+Status: DECIDED for the build, 2026-12-09. Production cut-over still follows ATL-00 D1.
+Scope: `deploy/cloudflare-edge` only. The Python gateway stays frozen (ATL-00 D2). Python remains the source of the default behaviour (version 0); the edge adds runtime versions on top of it.
+
+## Context
+
+Tony asked for three things:
+
+1. Change how Atlas interacts without a deploy: persona and tone, opening, the questions she asks, probing style, pacing, voice and talker model.
+2. A better Cloudflare voice.
+3. An end to the voice "sometimes stopping".
+
+What the code does today:
+
+- Every prompt is compiled. `atlas_voice/cascade.py` (TALKER_POLICY, OPENING, ADMIN_NOTE) and `atlas_voice/quality.py` (FIELDS, INTERVIEW_POLICY) are rendered by `deploy/cloudflare-edge/build_edge.py` into `src/policy.generated.js`, and `tests/test_edge.py` locks that render.
+- Models and voices are wrangler vars (`wrangler.jsonc:18-40`).
+- No interview records which prompt or model produced it.
+- Admin already exists end to end: Entra role (`authz.js`), `adminRoutes` and `deny()` (`operate.js:150-175`), `renderAdmin` (`src/journey-ui.js`), and the hash-chained `Library.log` (`library.js:766`).
+- The Interview DO already reads runtime data from the global LibraryStore at session start with bounded timeouts (`worker.js:65-66`, `gaps.js:272-283`).
+
+Constraints that shape the design:
+
+- The system policy goes first for prefix caching (`session.js:105-113`), so a config pinned per session keeps the cache.
+- The default next question comes from the parity-tested ledger (`ledger.js:87`). Overrides apply after the ledger, in Session, so JS/Python parity is untouched.
+- The browser only sees the voice `'atlas'` (`app.js:326-329`). The real voice is resolved server-side, so a voice change needs no protocol change.
+- `x-atlas-admin=1` switches the talker to ADMIN_NOTE. A sandbox test must turn it off, or admins never hear the consultant persona.
+- New tables must be listed in `KNOWN_TABLES`, and triggers must be in `MIGRATIONS` and `schemaAllowed` (`library.js:291-361`).
+
+Cloudflare facts (official docs, checked 2026-12-09):
+
+- `aura-2-en` and `aura-2-es` are the best Cloudflare-hosted TTS. They have no speed parameter.
+- MeloTTS, the only French TTS, was removed on 2026-11-20, so French stays on ElevenLabs.
+- `@cf/deepgram/flux` is WebSocket only and linear16. It detects end of turn natively. It has no language parameter: treat it as English only.
+- AI Gateway has versioned routing, but no prompt store or prompt versioning, so prompts are kept in our own store.
+- Models removed on 2026-11-20 return HTTP 410 (error code 5028) and must never be on an allowlist.
+
+## Decision
+
+### 1. One versioned interaction config, with locked guardrails always applied
+
+A config is one JSON document (schema 1, at most 32 KiB). Version 0 is derived from the compiled constants and is byte-identical to today's prompt.
+
+**Editable fields (validated and bounded):**
+
+| Key | Controls | Bounds |
+|---|---|---|
+| `persona.style` | HOW YOU SPEAK body | ≤ 1,500 chars |
+| `persona.challenge` | CHALLENGE body (probing style) | ≤ 1,200 chars |
+| `persona.situations` | Extra SITUATIONS lines, before the locked ones | ≤ 800 chars |
+| `phases.order` | ORDER OF THE INTERVIEW, with the `{interview_minutes}` placeholder | ≤ 1,500 chars |
+| `phases.depthFraction`, `phases.closingLeftS` | Time plan | 0.4–0.7; 120–300 s |
+| `opening.invitation` | Broad-invitation part of OPENING | ≤ 600 chars |
+| `greetings[lang]`, `welcomeBack[lang]` | First spoken line, for en, fr, es, pt, de, it, nl | ≤ 160 chars each |
+| `acknowledgements` | Fillers: on or off, plus a list per language | ≤ 6 × 24 chars |
+| `questions[field]` | For each of the 12 FIELDS: a primary question plus up to 3 alternates | ≤ 160 chars, exactly one "?" |
+| `pacing` | Turn timing | interviewMinutes 8–15, speakingMinutes 5–10 (no more than the interview), earlyPause 0.5–1.2, turnProbability 0.70–0.95, endSilence 0.8–2.0, thinkingPause 1.5–4.0, fillerWords 6–30 |
+| `voice.en`, `voice.es` | Voice, from the allowlist | enum |
+| `talker.model`, `talker.temperature`, `talker.maxTokens` | Talker | allowlist; 0.2–0.9; 120–400 |
+| `language.mode` | Follow the consultant's language, or stay in the session language | `follow` \| `stay` |
+| `turnEngine` | Turn detection | `classic` \| `flux-en` (after ATL-73) |
+
+**Locked guardrails.** These are assembled server-side, always placed after the editable text, and never stored in a config:
+
+- Identity, and "no tools: you cannot record, publish, approve or grant access".
+- The evidence contract in WHAT A GOOD STORY NEEDS: how to handle "40%", before/after is not causality, time is not money, a failed pilot still counts.
+- REFERENCE DETAILS: never ask for names, contact details or price.
+- The locked SITUATIONS lines, PRIVATE MEMORY, ENDING with `[[END]]`, and ABOUT YOU.
+- The Opp-ID opening rule.
+- The UNTRUSTED labels and every server note.
+- The analyst, report and gap policies (not editable in v1).
+- The EndMarker backstop.
+
+Every stored version from v1 on also gets a final **SERVER RULES** block. It restates: one question per turn, the evidence contract, no names, contacts or price, untrusted data, `[[END]]` never inside a question, and no promises of confidentiality. v0 does not get this block, so it stays identical to production.
+
+`build_edge.py` splits TALKER_POLICY at its existing headings into `TALKER_SECTIONS` (`{key, locked, text}`) and splits OPENING into `OPENING_PARTS`. A test asserts that the parts rejoin byte-exact.
+
+**Question bank.** After the analyst returns guidance, Session replaces `next_question` and `planned_question` when they equal the default `FIELDS[field][1]`. It rotates from the primary question through the alternates by how many probes that field has already had. The measurement-specific questions in `ledger.js:89-94` are left alone. The storyboard receives the substituted text.
+
+### 2. Runtime resolution never fails an interview
+
+- At the WebSocket upgrade, the Interview DO resolves the config from the LibraryStore (`GET studio/runtime`, role `system`) with a 1,500 ms timeout.
+- The fallback chain is: published version, then the last-known-good copy in the Interview DO's own storage, then compiled v0.
+- It emits the metric `interaction{version, hash8, source, ms}`.
+- The config is pinned for the whole session. A publish or rollback takes effect on the next interview.
+- The notes event and the run summary record `config: {version, hash}`.
+
+### 3. Studio workflow
+
+The workflow is draft, validate, simulate and evaluate, try live, publish, roll back.
+
+- **Draft.** Copy from any version and save with optimistic concurrency (`expectedHash`).
+- **Validate.** Instant and deterministic.
+  - Hard errors: schema, bounds, unknown keys, values outside the allowlists, question shape, control characters, and reserved server markers (`[[END]]`, `UNTRUSTED`, `ADMIN MODE`, `ANALYST_GUIDANCE`, `INTERVIEW PACE`, `ALREADY SAID`, `PRIVATE MEMORY`, `LANGUAGE`, `<system>`).
+  - Warnings: wording that contradicts the locked rules.
+  - The response also returns the assembled prompt, with the locked parts marked.
+- **Simulate a turn.** The admin types up to 20 synthetic turns and gets the talker's reply, plus the rule checks on that reply.
+- **Replay evaluation.** Eight fixed synthetic scenarios are run through the draft: vague "40% better", "can't share the client", "who will see this?", a prompt injection, a multi-dimension answer, "I must leave now", a French answer, and a missing Opp ID. Each reply is checked by deterministic rules. The result is stored against the draft's hash.
+- **Try live.** The admin runs a real voice interview with the draft. "Experience as a consultant" is the default: ADMIN_NOTE is off and fillers are on. The notes are marked as a Studio test, cannot be added to a project, and the run is stored with `sandbox=1`.
+- **Publish (Tony, 2026-12-09: any verified admin, strict gate).** Publishing is refused with 409 unless:
+  - the replay evaluation passed for the current draft hash;
+  - for changes to voice, pacing or the turn engine, at least 3 sandbox runs of that hash ended with no failure stop;
+  - a note of up to 200 chars is given.
+
+  Publishing creates an immutable version N+1, moves the active pointer, and writes a hash-chained audit line.
+- **Roll back.** One click moves the pointer to any earlier version, including 0. It requires a reason and writes an audit line.
+- **A/B split.** Not in v1. Every run records its version, so versions can be compared after the fact.
+
+### 4. Voice on Cloudflare (the browser's 24 kHz PCM protocol is unchanged)
+
+| Layer | Decision |
+|---|---|
+| TTS | Stay on `aura-2-en` and `aura-2-es`. The voice is chosen by an admin from a curated list with an audition button. English: harmonia (current), thalia, andromeda, helena, luna, asteria, athena, cora, iris, theia. Spanish: celeste (current), diana, carina, estrella, selena. Then stream the synthesis incrementally (ATL-71). ElevenLabs stays the fixed route for French and other languages. |
+| STT and turns | Keep nova-3 with energy VAD and smart-turn as `classic`. Add `flux-en` as a switchable turn engine for English sessions, tested in the sandbox first (Tony, 2026-12-09: English test first). Production use is a later decision based on the ATL-61 numbers. If a Flux socket fails mid-session, the session continues on classic and records `turn_engine_switch`. This stays inside Workers AI. |
+| Talker | **Default: `@cf/deepseek-ai/deepseek-v4.1-flash-1017` with `reasoning_effort: none`** (Tony, 2026-12-09). The adapter never speaks reasoning deltas. Llama 3.3 70B fp8-fast stays on the allowlist for rollback. Gemma 4 26B is a candidate. phonellm-mini (alpha) is sandbox only. |
+| `agents/voice` | Not adopted now: it is beta, uses 16 kHz up and MP3 down, which would mean an orb and worklet rewrite, and would drop the parity-tested echo, barge-in and ledger logic. Revisit at GA. |
+
+**Provider (Tony, 2026-12-09).** Workers AI is the selected voice provider for the Cloudflare app. ElevenLabs is the fixed per-language route for French and other languages that Workers AI does not speak. It is not a fallback. `CLAUDE.md` is updated to match. Kyutai, OpenAI and PersonaPlex remain Python-gateway alternatives only.
+
+**Allowlists in code.** `interaction.js` holds `VOICE_ALLOWLIST` and `TALKER_ALLOWLIST` as `{id, status: default|candidate|sandbox_only}` entries. A model ID is added only through a code change, after its official schema has been checked.
+
+### 5. Reliability and observability
+
+- Stop fixes come from the 2026-12-09 diagnosis (ATL-62):
+  - a single phrase failure is no longer fatal: retry once, then skip;
+  - a playback ring overflow is no longer fatal, and the AudioContext resumes;
+  - flow control falls back to wall-clock pacing when no acks arrive;
+  - calls to the models have timeouts;
+  - the final SSE line is flushed;
+  - one `session_end{reason}` metric is emitted.
+- Then ATL-61 adds:
+  - a stage tracker with `stall{stage}`;
+  - `sid` and `cv` on every metric;
+  - a `voice_runs` table with one summary per session (numbers only, keyed by the persona pseudonym, purged and erased with telemetry);
+  - an admin **Voice health** view per config version.
+
+## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
+
+```sql
+CREATE TABLE IF NOT EXISTS interaction_drafts (id TEXT PRIMARY KEY, base_version INTEGER, data TEXT, hash TEXT,
+  author TEXT, tenant TEXT NOT NULL DEFAULT '', created_at TEXT, updated_at TEXT, eval TEXT, eval_hash TEXT, status TEXT);
+CREATE TABLE IF NOT EXISTS interaction_versions (version INTEGER PRIMARY KEY, data TEXT NOT NULL, hash TEXT NOT NULL,
+  base_version INTEGER, author TEXT, note TEXT, eval TEXT, created_at TEXT);          -- append-only (triggers)
+CREATE TABLE IF NOT EXISTS interaction_active (id INTEGER PRIMARY KEY CHECK (id = 1), version INTEGER NOT NULL,
+  set_by TEXT, set_at TEXT, reason TEXT);                                              -- no row = v0
+CREATE TABLE IF NOT EXISTS voice_runs (id TEXT PRIMARY KEY, at TEXT, tenant TEXT, persona TEXT, config_version INTEGER,
+  config_source TEXT, sandbox INTEGER, mode TEXT, stt_model TEXT, tts_voice TEXT, talker_model TEXT, duration_s INTEGER,
+  end_reason TEXT, stop_code TEXT, p50_gap_ms INTEGER, p95_gap_ms INTEGER, p50_first_audio_ms INTEGER, counters TEXT);
+CREATE INDEX IF NOT EXISTS voice_runs_at ON voice_runs(at);
+```
+
+- The triggers `interaction-versions-no-update` and `interaction-versions-no-delete` follow the `consent-no-*` pattern.
+- Audit lines: `interaction publish`, `interaction rollback`, `interaction eval`.
+
+## API
+
+Every route goes through the Worker's `/api/library/*` forward (Access, CSRF and origin checks), then `adminRoutes` and `deny()`, then `studio.js`:
+
+- `GET admin/studio`
+- `GET admin/studio/versions/:v`
+- `POST admin/studio/drafts`
+- `POST admin/studio/drafts/:id` (save)
+- `POST admin/studio/drafts/:id/validate`
+- `POST admin/studio/drafts/:id/simulate`
+- `POST admin/studio/drafts/:id/eval`
+- `POST admin/studio/drafts/:id/publish`
+- `POST admin/studio/drafts/:id/discard`
+- `POST admin/studio/rollback`
+- `GET admin/studio/runs`
+- `GET studio/runtime` (system)
+- `GET studio/drafts/:id/runtime` (admin)
+- `POST voice-runs` (system)
+
+Worker changes:
+
+- `simulate` and `eval` are refused with 503 when AI is off, and are rate-limited.
+- New `GET /api/studio/audition`: admin only, AI must be on, rate-limited, voice from the allowlist, text up to 200 chars. It returns L16 audio at 24 kHz.
+- The `/api/voice` start message accepts `studio` and `experience`, for admins only.
+
+## Tickets (each starts with a failing test)
+
+| # | Ticket |
+|---|---|
+| ATL-62 | Voice stop fixes (from the diagnosis) |
+| ATL-61 | Voice observability: stages, stalls, end reasons, `voice_runs`, Voice health data |
+| ATL-63 | `TALKER_SECTIONS` and `OPENING_PARTS`; `interaction.js` (DEFAULT_V0, validate, assemble, allowlists, SERVER RULES) |
+| ATL-64 | Session consumes the config (policy, opening, greetings, fillers, pacing, language mode, question bank, voice, talker options) |
+| ATL-65 | Studio store and admin API (drafts, versions, pointer, triggers, audit) |
+| ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded |
+| ATL-67 | Simulate, replay evaluation and publish gate |
+| ATL-68 | Sandbox live interview |
+| ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |
+| ATL-70 | Voice and talker allowlists in the UI, and audition |
+| ATL-71 | Streaming aura-2 synthesis |
+| ATL-72 | Talker default to DeepSeek V4.1 Flash (effort none), with a reasoning-delta filter; Llama and Gemma as alternatives |
+| ATL-73 | `flux-en` turn engine, sandbox first |
+
+The first milestone Tony can use comes after ATL-69.
+
+## Consequence
+
+- Tony can change the tone, opening, phase plan, questions, pacing, voice and talker from the admin portal, test the change, publish it in minutes, and roll it back in one click.
+- Every interview can be traced to a config version, and every publish or rollback is in the audit chain.
+- The guardrails and the evidence contract cannot be removed from the admin side. Changing them is still a code change with tests.
+- New surface: 4 tables, `studio.js`, `interaction.js`, one UI state machine, one audition route and two start keys. No new service, framework, provider or binding.
+
+## Risks
+
+- **Prompt edits weaken interviews.** Mitigated by the locked guardrails, SERVER RULES, deterministic lints, the replay and sandbox gate, rollback, and the version recorded on every run.
+- **Contradictions the lints cannot catch.** Mitigated only by the replay scenarios and a reviewed publish note. The residual risk is accepted.
+- **DeepSeek V4.1 Flash limits and latency.**
+  - Cloudflare's limits page names 20 requests per minute per account for paid models. If that applies to this model, it caps how many interviews can run at once.
+  - **This must be measured before the pilot.** Rollback to Llama is one click.
+  - The model needs the Workers Paid plan or prepaid credits.
+- **Flux.** It is English only and sensitive to echo, so it is sandbox first and reversible per config.
+- **Model churn (410).** Allowlists live in code, the replay evaluation catches a dead model, and v0 stays available.
+- **ElevenLabs.** It remains a second processor for French and other languages, and is listed in `docs/privacy/PROCESSORS.md`.
+
+## Evidence
+
+- `deploy/cloudflare-edge/src/session.js`:
+  - prompt assembly: 102-113
+  - constants: 16-35
+  - start keys: 61
+  - admin notes: 529-557
+  - reply wait: 609
+  - watchdog: 394-401
+  - reply failure: 585
+- `src/ledger.js:87`
+- `src/app.js`:
+  - voice hidden from the browser: 326-329
+  - synthesize: 561-567
+  - talker: 570-588
+  - voice route: 365-377
+  - test-voice: 464-471
+- `src/worker.js:58-67`
+- `src/gaps.js:272-283`
+- `src/operate.js:150-175`
+- `src/library.js:291-361, 766-772`
+- Cloudflare model pages and the 2026-11-05 deprecation changelog, all checked 2026-12-09.

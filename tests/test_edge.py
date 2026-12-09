@@ -40,3 +40,27 @@ def test_wrangler_config_is_locked_down():
     body = json.loads('\n'.join(l for l in text.splitlines() if not l.strip().startswith('//')))
     assert body['ai'] == {'binding': 'AI'} and body['preview_urls'] is False and body['vars']['ORIGIN'].startswith('https://')
     assert 'CSRF_SECRET' not in body['vars'] and len(body['vars']['ACCESS_AUD']) == 64
+
+# ATL-63: the talker policy and the opening are also emitted in parts, so the Interaction Studio can edit some and lock the rest.
+def test_talker_sections_rejoin_byte_exact_and_lock_the_guardrails():
+    m = build_edge()
+    from atlas_voice.cascade import TALKER_POLICY, OPENING
+    assert ''.join(s['text'] for s in m.TALKER_SECTIONS) == TALKER_POLICY
+    assert [s['key'] for s in m.TALKER_SECTIONS] == ['identity', 'style', 'challenge', 'story', 'reference', 'order', 'situations', 'memory', 'ending', 'about']
+    assert {s['key'] for s in m.TALKER_SECTIONS if not s['locked']} == {'style', 'challenge', 'order'}
+    assert ''.join(p['text'] for p in m.OPENING_PARTS) == OPENING
+    assert [(p['key'], p['locked']) for p in m.OPENING_PARTS] == [('rule', True), ('invitation', False), ('tail', True)]
+
+def test_generated_policy_carries_the_sections_and_parts():
+    text = (EDGE / 'src' / 'policy.generated.js').read_text()
+    assert 'export const TALKER_SECTIONS = ' in text and 'export const OPENING_PARTS = ' in text
+
+def test_split_fails_loudly_when_a_heading_is_missing_or_repeated():
+    m = build_edge()
+    from atlas_voice.cascade import TALKER_POLICY, OPENING
+    with pytest.raises(ValueError, match='HOW YOU SPEAK'):
+        m.split_policy(TALKER_POLICY.replace('HOW YOU SPEAK\n', 'HOW TO SPEAK\n'))
+    with pytest.raises(ValueError, match='ABOUT YOU'):
+        m.split_policy(TALKER_POLICY + '\nABOUT YOU\nagain')
+    with pytest.raises(ValueError, match='Otherwise ask ONE broad'):
+        m.split_opening(OPENING.replace('Otherwise ask ONE broad', 'Ask one broad'))
