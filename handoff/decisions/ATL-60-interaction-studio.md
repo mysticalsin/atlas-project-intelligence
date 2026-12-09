@@ -176,7 +176,7 @@ Every route goes through the Worker's `/api/library/*` forward (Access, CSRF and
 Worker changes:
 
 - `simulate` and `eval` are refused with 503 when AI is off, and are rate-limited.
-- New `GET /api/studio/audition`: admin only, AI must be on, rate-limited, voice from the allowlist, text up to 200 chars. It returns L16 audio at 24 kHz.
+- New `POST /api/studio/audition` (JSON `{voice,text}`; it was a GET until the ATL-69/70 review, which found it spent budget without a CSRF check and logged the text in the URL): admin only, AI must be on, rate-limited, voice from the allowlist, text up to 200 chars. It returns L16 audio at 24 kHz.
 - The `/api/voice` start message accepts `studio` and `experience`, for admins only.
 
 ## Tickets (each starts with a failing test)
