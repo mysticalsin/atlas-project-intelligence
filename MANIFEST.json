@@ -1527,8 +1527,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/page-guard.test.js",
-      "bytes": 9518,
-      "sha256": "e80983ded7d37c2469837c0a791becfc8edf4cafe34118ff2223a6e00ef3c231"
+      "bytes": 10619,
+      "sha256": "eafd093df19cde3b0f26d9427f28f16d9a17c6f6575507d191d16a6ad51e4ae2"
     },
     {
       "path": "deploy/cloudflare-edge/test/parity.test.js",
@@ -2332,8 +2332,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 351762,
-      "sha256": "75ecb23b321255b56fa809ad6e6f9fcc53a869fde9668e37e2752d0fd27e9a59"
+      "bytes": 352047,
+      "sha256": "341e3cbd1f8f9c8b949929d38192f70a40f47f64d9bb63e38ce758fed91b7763"
     },
     {
       "path": "handoff/CHANGELOG.md",

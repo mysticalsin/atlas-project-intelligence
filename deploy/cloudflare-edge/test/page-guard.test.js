@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, statSync, readdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -23,14 +23,31 @@ test('the local runner serves the edge page and rejects a stale root alias', () 
   rmSync(dir, { recursive: true });
 });
 
+function scratchRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'atlas-repo-'));
+  const git = spawnSync('git', ['archive', '--format=tar', 'HEAD'], { cwd: repoRoot, maxBuffer: 1 << 30 });
+  assert.equal(git.status, 0, String(git.stderr));
+  const tar = spawnSync('tar', ['-x', '-C', dir], { input: git.stdout });
+  assert.equal(tar.status, 0, String(tar.stderr));
+  copyFileSync(join(repoRoot, 'scripts/verify_page_build.sh'), join(dir, 'scripts/verify_page_build.sh'));
+  copyFileSync(join(repoRoot, 'build.py'), join(dir, 'build.py'));
+  return dir;
+}
+
 test('verify_page_build.sh rejects a corrupted first snapshot at the cmp stage and removes its temp file', async () => {
   const scratch = mkdtempSync(join(tmpdir(), 'atlas-verify-'));
   const stage = join(scratch, 'stage.txt');
+  const alias = join(repoRoot, 'ATLAS_Voice.html');
+  const before = statSync(alias);
+  const repo = scratchRepo();
   const run = spawnSync('bash', ['scripts/verify_page_build.sh'], {
-    cwd: repoRoot,
+    cwd: repo,
     env: { ...process.env, TMPDIR: scratch, ATLAS_PAGE_STAGE_LOG: stage, ATLAS_PAGE_CORRUPT_FIRST: '1', ATLAS_HOME_URL: '', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
     encoding: 'utf8',
   });
+  rmSync(repo, { recursive: true, force: true });
+  const after = statSync(alias);
+  assert.ok(after.ino === before.ino && after.mtimeMs === before.mtimeMs, 'the test must not rebuild the real repo aliases');
   assert.equal(run.status, 21, run.stderr || run.stdout);
   assert.match(run.stderr || '', /differ|cmp/i);
   assert.equal(readFileSync(stage, 'utf8').trim(), 'cmp-first');
@@ -147,14 +164,19 @@ test('deploy.sh calls the stub exactly once after a valid build, tests, and fina
 test('verify_page_build.sh rejects a corrupted edge copy at the second comparison', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'atlas-edge-'));
   const stage = join(scratch, 'stage.txt');
+  const alias = join(repoRoot, 'ATLAS_Voice.html');
+  const before = statSync(alias);
+  const repo = scratchRepo();
   const run = spawnSync('bash', ['scripts/verify_page_build.sh'], {
-    cwd: repoRoot,
+    cwd: repo,
     env: { ...process.env, TMPDIR: scratch, ATLAS_PAGE_STAGE_LOG: stage, ATLAS_PAGE_CORRUPT_EDGE: '1', ATLAS_HOME_URL: '', PYTHONDONTWRITEBYTECODE: '1', PYTHONIOENCODING: 'utf-8' },
     encoding: 'utf8',
   });
+  rmSync(repo, { recursive: true, force: true });
+  const after = statSync(alias);
+  assert.ok(after.ino === before.ino && after.mtimeMs === before.mtimeMs, 'the test must not rebuild the real repo aliases');
   assert.equal(run.status, 22, run.stderr || run.stdout);
   assert.match(`${run.stdout}\n${run.stderr}`, /cmp-edge/);
   assert.equal(readFileSync(stage, 'utf8').trim(), 'cmp-edge');
-  copyFileSync(join(repoRoot, 'ATLAS_Voice.html'), join(repoRoot, 'deploy/cloudflare-edge/src/atlas.html'));
   rmSync(scratch, { recursive: true });
 });
