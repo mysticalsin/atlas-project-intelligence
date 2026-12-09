@@ -17,7 +17,7 @@ const before = (now, c) => new Date(Date.parse(now) - (c.hours ? c.hours * 36e5 
 const TENANT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const hasTenantColumn = (lib, table) => tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info('" + table + "') WHERE name = 'tenant'").length > 0;
 
-export function sweep(lib, { now = lib.now(), retention = RETENTION, tenant } = {}) {
+export function sweep(lib, { now = lib.now(), retention = RETENTION, tenant, consent = true } = {}) {
   // No tenant argument deletes nothing. A blank tenant is the local sandbox only. A real id never touches blank or other tenants.
   if (tenant === undefined) return {};
   const tid = String(tenant || '').trim().toLowerCase();
@@ -121,14 +121,23 @@ export function sweep(lib, { now = lib.now(), retention = RETENTION, tenant } = 
     else if (changed) { add('auditRows', changed); out.auditHead = head; out.auditPreviousHead = previousHead; }
   }
   // Consent receipts are keyed by subject hash and have no tenant column. Only the blank local sandbox may sweep them.
-  // A verified tenant must not delete another tenant's receipts for the same person.
-  if (c('consent_receipts') && tid === '') {
-    const cut = before(now, c('consent_receipts'));
-    const n = lib.rows('SELECT COUNT(*) AS n FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)', cut)[0].n;
-    if (n) { privacy.retentionGate(lib, () => lib.exec('DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)', cut)); add('consentReceipts', n); }
-  }
+  // A verified tenant must not delete another tenant's receipts for the same person. (ATL-105: also its own job, sweepConsent.)
+  if (consent && c('consent_receipts') && tid === '') add('consentReceipts', consentDelete(lib, before(now, c('consent_receipts'))));
   return out;
   });
+}
+function consentDelete(lib, cut) {
+  const n = lib.rows('SELECT COUNT(*) AS n FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)', cut)[0].n;
+  if (n) privacy.retentionGate(lib, () => lib.exec('DELETE FROM consent_receipts WHERE subject IN (SELECT subject FROM consent_receipts GROUP BY subject HAVING MAX(at) < ?)', cut));
+  return n;
+}
+// The consent-receipt category on its own (the maintenance job 'consent-retention').
+export function sweepConsent(lib, { now = lib.now(), retention = RETENTION, tenant } = {}) {
+  if (tenant === undefined || String(tenant || '').trim() !== '') return {};
+  privacy.ensure(lib);
+  const c = cat(retention, 'consent_receipts');
+  const n = c ? consentDelete(lib, before(now, c)) : 0;
+  return n ? { consentReceipts: n } : {};
 }
 // The periods the sweep does NOT enforce (platform, per-person prune, alarm): reported by the privacy notice and the docs, so nobody reads silence as "done".
 export const notSwept = (retention = RETENTION) => retention.categories.filter(x => !x.sweep).map(x => x.id);

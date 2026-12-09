@@ -183,3 +183,11 @@ JEV's four required brief fields are `problem`, `buyer`, `constraints`, `desired
 - **What the client gets above the cap:** over the WebSocket one frame `{"type":"queued","position":N,"etaMinutes":M}` then close 1013 reason `queued`; as plain HTTP, a 429 JSON with `code: "queued"`. The estimate is position x 15 minutes / cap, rounded up. The browser shows "All interview lines are busy. You are number N, expected wait about M minutes. Nothing is lost." with Retry. If the gate itself is down: 503 `GATE_UNAVAILABLE`, no interview started.
 - **Workers AI 429 mid-session:** one backoff retry (the talker cooldown and the session's single retry), then the existing honest voice-failed path; counted as `rate_limited` in the `voice_runs` counters.
 - State lives in the object's storage and survives an eviction. No gate binding (local dev, tests) means no gate.
+
+## Maintenance jobs on the LibraryStore alarm (ATL-105)
+Optional Worker vars (all numbers, read by `LibraryStore` as `this.env`; out of range falls back to the default):
+- `ATLAS_MAINT_ROWS` (default 2000, 50 to 20000): rows read or written per job per alarm. An audited write counts as 10.
+- `ATLAS_MAINT_MS` (default 200, 20 to 5000): the alarm stops starting new jobs once it has run twice this long.
+- `ATLAS_MAINT_GAP_MS` (default 1000, 100 to 600000): wait before the next slice of an unfinished job.
+The daily cron only makes sure the job rows and the alarm exist. `GET /api/library/admin/chain` shows the chain state; after damage an admin clears it with `POST /api/library/admin/chain/acknowledge` `{reason}` once a clean full pass has run (see `handoff/decisions/ATL-105-106-maintenance.md`).
+

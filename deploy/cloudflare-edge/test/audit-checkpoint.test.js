@@ -327,7 +327,7 @@ test('(9) audit lines: verified up to verified_through and at the checkpoint, pe
   assert.equal(view().every(l => l.unverified === true), true, 'a broken chain shows every line unverified');
 });
 
-test('(10) a clean full nightly pass clears a damaged state it set earlier (the data was repaired)', async () => {
+test('(10) a clean full nightly pass after damage reports acknowledgement required and does not clear it (ATL-105: sticky)', async () => {
   const { lib, raw } = open(memorySql(), { counting: false });
   await save(lib);
   await save(lib, 'second', 'p2');
@@ -336,6 +336,8 @@ test('(10) a clean full nightly pass clears a damaged state it set earlier (the 
   assert.equal(lib.dailyChain().ok, false);
   await refused(save(lib, 'blocked', 'p3'), 'CHAIN_DAMAGED');
   raw.exec('UPDATE audit SET detail = ? WHERE seq = 2', original);
-  assert.equal(lib.dailyChain().ok, true);
-  await save(lib, 'allowed again', 'p3');
+  const clean = lib.dailyChain();
+  assert.equal(clean.ok, true);
+  assert.equal(clean.reason, 'CHAIN_CLEAN_ACK_REQUIRED');
+  await refused(save(lib, 'still blocked', 'p3'), 'CHAIN_DAMAGED'); // was: 'allowed again'. Only an admin acknowledgement clears it (test/maintenance-chain.test.js)
 });

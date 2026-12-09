@@ -14,27 +14,15 @@ import { holdRoutes } from './subject-rights.js';
 import { secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { productionDemoConflict, resolveTenantEnforcement } from './authz.js';
 import { sha256Hex } from './audit-chain.js';
+import { obj } from './util.js';
+import * as maintenance from './maintenance.js';
+import { reportChain } from './maintenance.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
   return { email: 'atlas', role: 'admin', tenant: String(user.tenant || '').toLowerCase(), tenantEnforced: user.tenantEnforced === true };
 }
 // A rating engine exists: the review agent, or JEV with a key (docs/JEV_RATING.md §6.5).
 const canRate = lib => !!(lib.complete || lib.rater?.available());
-// ATL-101: the nightly verification. Every slice that passed is witnessed in the security log as {tenant hash, n, head}
-// (numbers and hashes only), so rewriting old rows plus the in-database checkpoint is still found against the log.
-async function reportChain(lib, env, tenant = '') {
-  try {
-    const r = lib.dailyChain();
-    const head = String(r.head || '').slice(0, 16);
-    const tenantHash = tenant ? sha256Hex('audit-witness-tenant|' + String(tenant).toLowerCase()).slice(0, 16) : '';
-    for (const w of r.witnesses || []) await secEvent(env, 'audit_chain_witness', { reason: 'WITNESS', n: w.n, head: String(w.head).slice(0, 32), tenant: tenantHash });
-    if (r.ok && r.done === false) await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_PARTIAL', n: r.checked, head, legacy: r.legacyUnverified || 0 });
-    else if (r.ok) await secEvent(env, 'audit_chain_ok', { reason: r.reason === 'CHAIN_RECOVERED' ? 'CHAIN_RECOVERED' : 'CHAIN_VERIFIED', n: r.checked, head, legacy: r.legacyUnverified || 0 });
-    else await secEvent(env, 'audit_chain_break', { reason: r.reason || 'VERIFY_FAILED', n: r.brokenSeq ?? r.checked, head });
-    return r;
-  } catch { await secEvent(env, 'audit_chain_break', { reason: 'VERIFY_FAILED' }); return { ok: false, reason: 'VERIFY_FAILED' }; }
-}
-
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
 // Segments the library routes on. The platform URL parser has already resolved "." and "..", including "%2e".
@@ -111,26 +99,32 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         return json({ error: 'ATLAS_SYSTEM_TENANT is not a verified tenant id. Maintenance was not run.' }, 403);
       }
       if (method === 'POST' && id === 'trigger') return json(outreach.onTrigger(lib, user, body), 201);
+      // ATL-105: with a Durable Object alarm the system routes only enqueue the jobs and make sure the alarm is set; the work runs
+      // in small slices from alarm(). Without one (Node tests, dev/local-edge.mjs) the same jobs are drained in this call.
+      const alarmed = maintenance.alarmCapable(storage);
       if (method === 'POST' && id === 'verify-chain') {
+        if (alarmed) {
+          maintenance.kick(lib, 'chain-verify', user);
+          await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+          return json({ queued: true, jobs: maintenance.status(lib), chain: lib.chainStatus() });
+        }
         const r = await reportChain(lib, env, user.tenant);
         // brokenSeq: where the nightly pass found the damage (the row, or the checkpoint's seq). done: false means more slices remain.
-        return json({ verified: r.ok === true && r.done !== false, done: r.done !== false, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16),
-          ...(r.ok ? {} : { brokenSeq: r.brokenSeq ?? null }) });
+        return json({ verified: r.ok === true && r.done !== false && r.ackRequired !== true, done: r.done !== false, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16),
+          ...(r.ackRequired ? { ackRequired: true } : {}), ...(r.ok ? {} : { brokenSeq: r.brokenSeq ?? null }) });
       }
       if (method === 'POST' && id === 'scan-stale') {
+        if (alarmed) {
+          maintenance.ensureAll(lib, user);
+          await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+          return json({ queued: true, jobs: maintenance.status(lib) });
+        }
         // The response is the same object main returns: scanStale, then the two dailies. Retention runs after that
         // count is taken, so an old draft is still counted as invited, and its keys are not added to the body.
-        const invited = lib.scanStale(user);
-        const outreachDaily = outreach.daily(lib, user);
-        let profileDaily = {};
-        let profileError = null;
-        try {
-          if (profile.READY) profileDaily = profile.daily(lib, lib.now(), user);
-        } catch (error) { profileError = error; }
-        const payload = { invited, ...outreachDaily, ...profileDaily };
-        retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '' });
-        await reportChain(lib, env, user.tenant);
-        if (profileError) throw profileError;
+        const { outs, errors } = await maintenance.drain(lib, user, { env });
+        const payload = { invited: outs['scan-stale']?.invited ?? 0, ...outs['outreach-daily'], ...outs['profile-daily'] };
+        const failed = errors.find(e => e.name === 'profile-daily');
+        if (failed) throw failed.thrown ?? new Error('profile daily failed');
         return json(payload);
       }
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
@@ -142,6 +136,13 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
     if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
+    if (id === 'admin' && action === 'chain' && method === 'POST' && arg === 'acknowledge' && parts.length === 3) {
+      // ATL-105: the only way to clear a sticky damaged chain. Admin role (the Worker checked the CSRF token); the reason is audited, the security line has numbers and hashes only.
+      deny(user);
+      const r = lib.acknowledgeChain(user, obj(body).reason);
+      await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_ACKNOWLEDGED', n: r.was?.seq ?? r.seq, head: String(r.head || '').slice(0, 16) });
+      return json({ acknowledged: true, was: r.was, seq: r.seq });
+    }
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }

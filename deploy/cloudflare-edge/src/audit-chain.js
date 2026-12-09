@@ -341,11 +341,13 @@ export function verifyChain(sql, key = '', dbId = '', resume = null, { limit = 0
   // No floor of 0. A row at seq <= 0 is in this set when there is no chain-start, and
   // keyedAt reads that same set. Rows before a chain-start stay outside it.
   for (;;) {
+    // ATL-105: a slice reads no more rows than it will check (a literal integer, so the statement text is the old one when there is no limit).
+    const page = limit > 0 ? Math.max(1, Math.min(500, limit - seen)) : 500;
     const rows = after == null
       ? (startSeq == null
-        ? sql.exec(`SELECT ${columns} FROM audit ORDER BY seq LIMIT 500`).toArray()
-        : sql.exec(`SELECT ${columns} FROM audit WHERE seq >= ? ORDER BY seq LIMIT 500`, startSeq).toArray())
-      : sql.exec(`SELECT ${columns} FROM audit WHERE seq > ? ORDER BY seq LIMIT 500`, after).toArray();
+        ? sql.exec(`SELECT ${columns} FROM audit ORDER BY seq LIMIT ${page}`).toArray()
+        : sql.exec(`SELECT ${columns} FROM audit WHERE seq >= ? ORDER BY seq LIMIT ${page}`, startSeq).toArray())
+      : sql.exec(`SELECT ${columns} FROM audit WHERE seq > ? ORDER BY seq LIMIT ${page}`, after).toArray();
     if (!rows.length) return finish(true, { checked, head, verifiedSeqs }, legacyUnverified);
     for (const r of rows) {
       const bad = reason => finish(false, { checked, brokenSeq: r.seq, reason, head, verifiedSeqs }, legacyUnverified);
@@ -481,6 +483,9 @@ export function checkpointHead(sql, key, dbId = '', verdict = null) {
 // verified_through is the highest seq a full nightly pass covered; a line above it is "pending verification".
 const CHECKPOINT = 'CREATE TABLE IF NOT EXISTS audit_checkpoint (id INTEGER PRIMARY KEY CHECK (id = 1), seq INTEGER NOT NULL, n INTEGER NOT NULL, head TEXT NOT NULL, verified_through INTEGER NOT NULL, at TEXT NOT NULL, state TEXT NOT NULL DEFAULT \'\', reason TEXT NOT NULL DEFAULT \'\', damaged_seq INTEGER, scan_start INTEGER, scan_after INTEGER, scan_prev TEXT, scan_n INTEGER, scan_legacy INTEGER, mac TEXT NOT NULL)';
 export const NIGHTLY_SLICE = 50000;
+// ATL-105: damage is sticky. 'damaged' = detected, the last full pass did not verify. 'clean_pending_ack' = a later full pass verified
+// the whole chain, but writes stay refused until an admin acknowledges (acknowledgeDamage). Only that call clears either state.
+const STICKY = ['damaged', 'clean_pending_ack'];
 const CP_FIELDS = ['seq', 'n', 'head', 'verified_through', 'at', 'state', 'reason', 'damaged_seq', 'scan_start', 'scan_after', 'scan_prev', 'scan_n', 'scan_legacy'];
 const cpMac = (key, dbId, c) => hmacHex(key, JSON.stringify(['checkpoint', String(dbId ?? ''), ...CP_FIELDS.map(f => c[f] ?? null)]));
 export function readCheckpoint(sql) {
@@ -516,7 +521,7 @@ export function verifyTail(sql, key = '', dbId = '', { strict = true } = {}) {
   if (!c) return { ok: false, noCheckpoint: true, checked: 0, brokenSeq: null, reason: 'NO_CHECKPOINT', head: GENESIS };
   const bad = (reason, brokenSeq = c.seq) => ({ ok: false, checked: 0, brokenSeq, reason, head: String(c.head), checkpoint: c });
   if (!sameText(c.mac, cpMac(key, dbId, c))) return bad('ANCHOR_MOVED');
-  if (c.state === 'damaged') return { ...bad('CHAIN_DAMAGED', c.damaged_seq), damagedReason: c.reason };
+  if (STICKY.includes(c.state)) return { ...bad('CHAIN_DAMAGED', c.damaged_seq), damagedReason: c.reason };
   if (Number(c.seq) <= 0) return { ok: false, noCheckpoint: true, checked: 0, brokenSeq: null, reason: 'NO_CHECKPOINT', head: GENESIS };
   const withTenant = hasColumn(sql, 'tenant');
   const columns = withTenant ? ROW + ', tenant' : ROW;
@@ -577,8 +582,9 @@ export function checkpointStatus(sql, key = '', dbId = '') {
   const c = readCheckpoint(sql);
   if (!c) return { state: 'none' };
   if (key != null && !sameText(c.mac, cpMac(key, dbId, c))) return { state: 'tampered' };
-  return { state: c.state === 'damaged' ? 'damaged' : 'ok', seq: Number(c.seq), n: Number(c.n), verifiedThrough: Number(c.verified_through), at: c.at,
-    scanAfter: c.scan_after == null ? null : Number(c.scan_after), damaged: c.state === 'damaged' ? { reason: c.reason, seq: c.damaged_seq == null ? null : Number(c.damaged_seq) } : null };
+  const sticky = STICKY.includes(c.state);
+  return { state: sticky ? 'damaged' : 'ok', ack: sticky ? (c.state === 'clean_pending_ack' ? 'required' : 'not_verified') : null, seq: Number(c.seq), n: Number(c.n), verifiedThrough: Number(c.verified_through), at: c.at,
+    scanAfter: c.scan_after == null ? null : Number(c.scan_after), damaged: sticky ? { reason: c.reason, seq: c.damaged_seq == null ? null : Number(c.damaged_seq) } : null };
 }
 // One slice of the nightly full verification. Same prelude and same verdicts as verifyDaily, resumable: a slice stops
 // after `slice` rows and stores the cursor (scan_*) in the checkpoint row. The slice that reaches the end applies the
@@ -594,7 +600,7 @@ export function verifyNightly(sql, key = '', dbId = '', { slice = NIGHTLY_SLICE 
   ensureChain(sql, key, null, dbId);
   if (hashesWithoutCommit(sql) || classifyChain(sql) === 'tampered') return fail(verifyChain(sql, key, dbId));
   const c = readCheckpoint(sql);
-  const wasDamaged = !!c && c.state === 'damaged';
+  const wasDamaged = !!c && STICKY.includes(c.state);
   if (c && !sameText(c.mac, cpMac(key, dbId, c))) return fail({ ok: false, reason: 'ANCHOR_MOVED', brokenSeq: c.seq, checked: 0, head: GENESIS });
   let resume = null;
   if (c && c.scan_after != null && c.scan_prev != null && c.scan_start != null) {
@@ -616,7 +622,20 @@ export function verifyNightly(sql, key = '', dbId = '', { slice = NIGHTLY_SLICE 
   if (c && !wasDamaged && Number(c.seq) > 0 && (Number(c.seq) !== end || Number(c.n) !== r.checked || !sameText(c.head, r.head))) {
     return fail({ ok: false, reason: Number(c.seq) > end || Number(c.n) > r.checked ? 'TRUNCATED' : 'ANCHOR_MOVED', brokenSeq: c.seq, checked: r.checked, head: r.head });
   }
-  writeCheckpoint(sql, key, dbId, { seq: end, n: r.checked, head: r.head, verified_through: end });
+  // A damaged chain that now verifies clean stays refused: the state moves to clean_pending_ack and keeps its reason and row.
+  const keep = wasDamaged ? { state: 'clean_pending_ack', reason: c.reason, damaged_seq: c.damaged_seq } : {};
+  writeCheckpoint(sql, key, dbId, { seq: end, n: r.checked, head: r.head, verified_through: end, ...keep });
   checkpointHead(sql, key, dbId, { ok: true, checked: r.checked, head: r.head });
-  return { ok: true, done: true, checked: r.checked, head: r.head, reason: wasDamaged ? 'CHAIN_RECOVERED' : 'CHAIN_VERIFIED', legacyUnverified: r.legacyUnverified || 0, recovered: wasDamaged };
+  return { ok: true, done: true, checked: r.checked, head: r.head, reason: wasDamaged ? 'CHAIN_CLEAN_ACK_REQUIRED' : 'CHAIN_VERIFIED', legacyUnverified: r.legacyUnverified || 0, ackRequired: wasDamaged };
+}
+// The only way out of a sticky damaged state (ATL-105). Requires that a complete pass verified the chain since the damage
+// (clean_pending_ack); anything else is refused with the state it found. Moves nothing but the flag.
+export function acknowledgeDamage(sql, key = '', dbId = '') {
+  if (key == null) return { ok: false, reason: 'LOG_SALT' };
+  const c = readCheckpoint(sql);
+  if (!c || !sameText(c.mac, cpMac(key, dbId, c))) return { ok: false, reason: 'ANCHOR_MOVED' };
+  if (c.state === 'damaged') return { ok: false, reason: 'ACK_NOT_VERIFIED', was: { reason: c.reason, seq: c.damaged_seq == null ? null : Number(c.damaged_seq) } };
+  if (c.state !== 'clean_pending_ack') return { ok: false, reason: 'ACK_NOT_DAMAGED' };
+  writeCheckpoint(sql, key, dbId, { ...c, state: '', reason: '', damaged_seq: null, at: new Date().toISOString() });
+  return { ok: true, was: { reason: c.reason, seq: c.damaged_seq == null ? null : Number(c.damaged_seq) }, seq: Number(c.seq), head: String(c.head) };
 }

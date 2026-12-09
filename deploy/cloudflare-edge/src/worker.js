@@ -7,6 +7,7 @@ import { Session } from './session.js';
 import { SessionSlot } from './session-slot.js';
 import { storyRater } from './rating.js';
 import { libraryRoutes } from './library-routes.js';
+import { alarm as maintenanceAlarm } from './maintenance.js';
 import { hindsight, recallQuery, memoryNote, jevRelevant } from './memory.js';
 import { memoryRoutes } from './memory-routes.js';
 import { resolveForInterview } from './gaps.js';
@@ -103,4 +104,6 @@ export class LibraryStore extends DurableObject {
       readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env) }); // JEV only with TYPESAFE_API_KEY
   }
   fetch(request) { return libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage }); }
+  // ATL-105: the periodic jobs run here in small resumable slices (maintenance.js). The daily cron only makes sure the alarm is set.
+  async alarm() { await maintenanceAlarm({ lib: this.lib, storage: this.ctx.storage, env: this.env }); }
 }

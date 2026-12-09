@@ -1935,3 +1935,9 @@ winloop.js:68 1
 - Not verified: FTS5 and `json_each` inside `INSERT ... SELECT`, row-value `DELETE`, and partial/expression indexes on a real Durable Object SQLite (only `node:sqlite`). Storage: about 4 KB per story for the new tables (bench), 0.8 GB at 200k stories; FTS5 would be smaller. Facet cache is cleared by every write: at 1 to 2.5 writes per second a cold rebuild (about 0.1 to 0.3 s at 50k) can run on most reads; counters kept per write are the follow-up if staging shows it.
 - Equivalence: `test/library-paged.test.js` compares every page union with a frozen copy of the old list filter for 9 roles x 15 filters x 5 seeds x 240 stories (675 cases, mixed tenants, owners, statuses, shared, legacy states, profile aliases, staffing and directory grants).
 - Browser: `tests/library_browser.py` has a paged-shape route check; compiled with `py_compile`, not run (Chromium cannot launch in the build sandbox). Tony runs it.
+
+## ATL-105 maintenance in small resumable batches on Durable Object alarms (2026-12-09, builder, worktree branch worktree-agent-aaefd8c34f36de2ab, from 1a4a777, local only)
+- Added `src/maintenance.js` (pure job runner, alarm wrapper), `maintenance_jobs` table and `maintenance` housekeeping door, index `refs_next_review`, `scanStaleSlice`, `LibraryStore.alarm()`; verify-chain and scan-stale routes enqueue and ensure the alarm when storage has alarms, else drain in the call. Decision: `handoff/decisions/ATL-105-106-maintenance.md`.
+- Security change: chain damage is sticky (`clean_pending_ack`), `POST /api/library/admin/chain/acknowledge` (admin, reason, audit line, numbers-only security line). Amended `test/audit-checkpoint.test.js` (10).
+- Tests: `test/maintenance.test.js` (9), `test/maintenance-chain.test.js` (4). Edge suite 1538 tests, 1534 pass, 4 skip.
+- Not verified: a real Durable Object alarm (fake storage only); `outreach-daily` and `profile-daily` are moved but not row-sliced.

@@ -14,7 +14,7 @@ import { RatingError, ratingInput, questionPlan, requestBody, compose, agentQual
 import { profileFold, profileSelection, storedConsent } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
-import { appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
+import { acknowledgeDamage, appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
 import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
@@ -90,6 +90,14 @@ const HOUSEKEEPING = freezeMap({
   ],
   'teams-seen': [
     'DELETE FROM teams_seen WHERE at < ?',
+  ],
+  // ATL-105: the job table. Rows hold names, cursors (row positions), times and error codes: never story or person content.
+  maintenance: [
+    "INSERT OR IGNORE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, '', ?, NULL, '', 0, ?)",
+    'UPDATE maintenance_jobs SET scope = ? WHERE name = ? AND scope != ?',
+    'UPDATE maintenance_jobs SET next_at = ? WHERE name = ?',
+    'UPDATE maintenance_jobs SET cursor = ?, next_at = ?, last_ok = ?, last_error = ?, runs = runs + 1 WHERE name = ?',
+    'DELETE FROM maintenance_jobs WHERE name = ?',
   ],
   // ATL-103: the search terms and tag counts of one story, rewritten on every write and by the backfill.
   'ref-index': [
@@ -319,6 +327,7 @@ const KNOWN_TABLES = Object.freeze([
   'interaction_drafts', 'interaction_versions', 'interaction_active', 'voice_runs',
   // ATL-103: derived search terms and tag counts (rebuilt from refs, never a source of truth)
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
+  'maintenance_jobs',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -345,6 +354,8 @@ const KNOWN_INDEXES = Object.freeze([
   'manager_trust_email_lc',
   'profiles_email_lc',
   'profiles_subject_lc',
+  // ATL-105: the stale scan pages the live stories by next_review
+  'refs_next_review',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -533,6 +544,8 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, actor TEXT, action TEXT, at TEXT, detail TEXT)',
   `CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY, email TEXT, project_id TEXT, title TEXT, reason TEXT, slot TEXT, reference_id TEXT,
     status TEXT, created_at TEXT, source TEXT, tenant TEXT)`,
+  // ATL-105: periodic jobs run in small resumable batches from the Durable Object alarm (maintenance.js).
+  'CREATE TABLE IF NOT EXISTS maintenance_jobs (name TEXT PRIMARY KEY, cursor TEXT NOT NULL DEFAULT \'\', next_at TEXT NOT NULL, last_ok TEXT, last_error TEXT NOT NULL DEFAULT \'\', runs INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT \'\')',
 ];
 
 function migrateManagerTrust(lib) {
@@ -701,6 +714,7 @@ export class Library {
     this.schema(() => {
       this.exec("CREATE INDEX IF NOT EXISTS refs_live_tenant ON refs(lower(COALESCE(tenant, '')), updated_at DESC) WHERE merged_into IS NULL");
       this.exec('CREATE INDEX IF NOT EXISTS manager_trust_owner_lc ON manager_trust(lower(owner), lower(email))');
+      this.exec('CREATE INDEX IF NOT EXISTS refs_next_review ON refs(next_review, id) WHERE merged_into IS NULL'); // ATL-105: the stale scan
       // ATL-103: every list branch is newest first on one of these, so a page reads a page, never the tenant.
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_id ON refs(lower(COALESCE(tenant, '')), updated_at DESC, id DESC) WHERE merged_into IS NULL");
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_status_upd ON refs(lower(COALESCE(tenant, '')), status, updated_at DESC, id DESC) WHERE merged_into IS NULL");
@@ -759,6 +773,32 @@ export class Library {
   }
   chainStatus() {
     return checkpointStatus(this.#sql, this.auditKey, this.dbId);
+  }
+  // ATL-105: the one way out of a sticky damaged state. The flag clears and the audit line is written in one transaction, so a
+  // refused line leaves the flag set. `reason` is the admin's text (kept in the audit line, never in the security log).
+  acknowledgeChain(user, reason) {
+    if (user?.role !== 'admin') throw fail(403, 'Only a verified admin can acknowledge chain damage.');
+    const text = trim(String(reason ?? '')).slice(0, 200);
+    if (!text) throw fail(400, 'A reason is required.');
+    if (typeof this._atomic !== 'function') throw fail(503, 'Atomic library writes need storage.transactionSync.');
+    return this._atomic(() => {
+      const r = acknowledgeDamage(this.#sql, this.auditKey, this.dbId);
+      if (!r.ok) throw Object.assign(fail(409, r.reason === 'ACK_NOT_VERIFIED' ? 'The chain has not verified clean since the damage. Wait for the next full pass.' : 'There is no chain damage to acknowledge.'), { code: r.reason });
+      // The flag just cleared inside this transaction, so recorded() (which would open a second one) is not used: the same steps
+      // run by hand. The tail check, one audit line, then the checkpoint moves to the new tail.
+      const state = this.#state;
+      state.auditTx = 1; state.bad = null; state.appended = false; state.receiptOnly = true;
+      try {
+        const begin = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: true });
+        if (!begin.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: begin.reason || 'CHAIN_DAMAGED' });
+        state.chain = begin.checked > 0 ? { tip: { seq: begin.seq, hash: begin.head } } : null;
+        this.log('chain', user.email, 'chain acknowledged', text);
+        const end = verifyTail(this.#sql, this.auditKey, this.dbId, { strict: false });
+        if (!end.ok) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: end.reason || 'CHAIN_DAMAGED' });
+        moveCheckpoint(this.#sql, this.auditKey, this.dbId, end);
+      } finally { state.auditTx = 0; state.chain = null; state.bad = null; }
+      return { acknowledged: true, was: r.was, seq: r.seq, head: r.head, reasonLength: text.length };
+    });
   }
   #enter(fn, kind) {
     if (typeof fn !== 'function') throw fail(500, 'A library write needs a function.');
@@ -1934,16 +1974,20 @@ export class Library {
       return this.invitationView(user, this.rows('SELECT * FROM invitations WHERE id = ?', inv.id)[0]);
     });
   }
-  // Daily: every reference not updated for six months gets one open update invitation for its owner.
-  // The status compare is the decoded publication status. CAS still compares the stored column.
-  scanStale(user = {}) {
-    const due = this.rows('SELECT id, owner, title, data, state, status FROM refs WHERE merged_into IS NULL AND next_review < ?', this.now())
-      .map(readStoredStory)
-      .filter(r => r && r.status !== 'withdrawn' && sameTenant(r.state?.tenant, user.tenant, user.tenantEnforced === true));
+  // ATL-105: one slice of the scan. `after` is the last { next_review, id } done (null at the start); `units` bounds the work (a row read
+  // costs 1, an audited invitation 10). { invited, examined, last, done }. scanStale() below is every slice in a loop.
+  scanStaleSlice(user = {}, { after = null, units = 2000 } = {}) {
+    const limit = Math.max(1, Math.trunc(units));
+    const [nr, id] = after ? [String(after.next_review ?? ''), String(after.id ?? '')] : ['', ''];
+    const batch = this.rows('SELECT id, owner, title, data, state, status, next_review FROM refs WHERE merged_into IS NULL AND next_review < ? AND (next_review, id) > (?, ?) ORDER BY next_review, id LIMIT ?', this.now(), nr, id, limit);
     const tenant = user.tenantEnforced === true ? String(user.tenant || '').toLowerCase() : '';
-    let invited = 0;
-    return this.scan(() => {
-      for (const r of due) {
+    let invited = 0, spent = 0, last = after, examined = 0;
+    this.scan(() => {
+      for (const raw of batch) {
+        if (spent >= limit) break; // the budget is spent: the rest comes in the next slice
+        spent++; examined++; last = { next_review: raw.next_review, id: raw.id };
+        const r = readStoredStory(raw);
+        if (!r || r.status === 'withdrawn' || !sameTenant(r.state?.tenant, user.tenant, user.tenantEnforced === true)) continue;
         const recordTenant = String(r.state?.tenant || '');
         let projectId = '';
         try { projectId = r.data.details.projectId; }
@@ -1951,10 +1995,21 @@ export class Library {
         const to = this.reachableOwnerAddress({ owner: r.owner, tenant: recordTenant, state: { tenant: recordTenant } });
         if (!to) continue;
         this.invite('atlas', { email: to, reason: 'six_month_update', referenceId: r.id, projectId, title: r.title, source: 'six-month scan', tenant });
-        invited++;
+        invited++; spent += 9;
       }
-      return invited;
     });
+    return { invited, examined, last, done: examined === batch.length && batch.length < limit };
+  }
+  // Daily: every reference not updated for six months gets one open update invitation for its owner.
+  // The status compare is the decoded publication status. CAS still compares the stored column.
+  scanStale(user = {}) {
+    let after = null, invited = 0;
+    for (;;) {
+      const r = this.scanStaleSlice(user, { after, units: 2000 });
+      invited += r.invited;
+      if (r.done) return invited;
+      after = r.last;
+    }
   }
 
   // ---- Corporate export / import. Verified admins only, tenant-scoped, audited. No story text in the audit line. ----
