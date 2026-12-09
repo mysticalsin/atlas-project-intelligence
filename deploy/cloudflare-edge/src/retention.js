@@ -5,6 +5,7 @@
 import { RETENTION } from './policy.generated.js';
 import { eraseRefContent } from './subject-rights.js';
 import * as privacy from './privacy.js';
+import { placeholders, readChunks } from './sql-bound.js';
 
 const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
 const token = () => 'erased:' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -41,11 +42,24 @@ export function sweep(lib, { now = lib.now(), retention = RETENTION, tenant } = 
   // Withdrawn references (counted from the withdrawal in the audit trail) that no bid uses and no erasure review still holds.
   if (c('withdrawn_refs')) {
     const cut = before(now, c('withdrawn_refs')), hasBids = tableExists(lib, 'bid_references');
+    const held = [];
     for (const r of lib.rows("SELECT id, state, updated_at FROM refs WHERE status = 'withdrawn' AND merged_into IS NULL AND " + scope, tid)) {
       const s = parse(r.state, {});
       if (!s.withdrawn || s.erased || s.erasure_pending_review) continue;
-      const w = lib.rows("SELECT at FROM audit WHERE id = ? AND action = 'withdrawn' ORDER BY seq DESC LIMIT 1", r.id)[0];
-      if ((w?.at || r.updated_at) >= cut || (hasBids && lib.rows('SELECT 1 AS x FROM bid_references WHERE ref_id = ? LIMIT 1', r.id).length)) continue;
+      held.push(r);
+    }
+    // One lookup per chunk of ids instead of two per reference. Erasing one reference does not change another
+    // reference's withdrawn line or its bid links, so reading them first gives the same answers.
+    const ids = held.map(r => r.id), withdrawnAt = new Map(), inBids = new Set();
+    // sql-bound-fixed: 0
+    for (const a of readChunks(lib, ids, { fixed: 0, sql: chunk => `SELECT id, seq, at FROM audit WHERE action = 'withdrawn' AND id IN (${placeholders(chunk.length)})`, params: chunk => chunk })) {
+      const seen = withdrawnAt.get(a.id);
+      if (!seen || Number(a.seq) > seen.seq) withdrawnAt.set(a.id, { seq: Number(a.seq), at: a.at });
+    }
+    if (hasBids) for (const b of readChunks(lib, ids, { fixed: 0, sql: chunk => `SELECT DISTINCT ref_id FROM bid_references WHERE ref_id IN (${placeholders(chunk.length)})`, params: chunk => chunk })) inBids.add(b.ref_id);
+    for (const r of held) {
+      const w = withdrawnAt.get(r.id);
+      if ((w?.at || r.updated_at) >= cut || inBids.has(r.id)) continue;
       try { eraseRefContent(lib, r.id, erasedToken, now); add('withdrawnReferences', 1); }
       catch (error) {
         if (error.status !== 409) throw error;
@@ -93,12 +107,16 @@ export function sweep(lib, { now = lib.now(), retention = RETENTION, tenant } = 
       groups.get(tombstone).push(Number(row.seq));
     }
     let changed = 0, refused = null, head = null, previousHead = null;
-    for (const [tombstone, seqs] of groups) {
-      const r = lib.rewriteAudit(tombstone, seqs);
-      changed += r.changed || 0;
-      if (r.head) { head = r.head; previousHead = r.previousHead; }
-      if (r.refused) refused = r;
-    }
+    // One audited write for every group: the chain is walked before the first rewrite and after the last, not
+    // once per person. Each group is still its own rewriteAudit call with its own tombstone and its own audit line.
+    if (groups.size) lib.recorded(() => {
+      for (const [tombstone, seqs] of groups) {
+        const r = lib.rewriteAudit(tombstone, seqs);
+        changed += r.changed || 0;
+        if (r.head) { head = r.head; previousHead = r.previousHead; }
+        if (r.refused) refused = r;
+      }
+    });
     if (refused) out.auditRefused = { reason: refused.reason, brokenSeq: refused.brokenSeq }; // X1 (red M8): a chain that does not verify is left untouched; the cron reports it
     else if (changed) { add('auditRows', changed); out.auditHead = head; out.auditPreviousHead = previousHead; }
   }

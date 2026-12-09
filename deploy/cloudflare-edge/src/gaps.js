@@ -40,6 +40,10 @@ export function ensure(lib) {
     for (const q of DDL) lib.exec(q);
     const cols = lib.rows("SELECT name FROM pragma_table_info('gap_requests')").map(r => r.name);
     if (cols.length && !cols.includes('tenant')) Library.migrate(lib, 'gap-tenant');
+    // After the tenant column exists on every shape of the table.
+    lib.exec("CREATE INDEX IF NOT EXISTS gap_requests_created_by ON gap_requests(created_by, lower(COALESCE(tenant, '')), created_at DESC, id)");
+    lib.exec('CREATE INDEX IF NOT EXISTS gap_requests_assigned ON gap_requests(email, status, created_at)');
+    lib.exec('CREATE INDEX IF NOT EXISTS gap_requests_bid ON gap_requests(bid_id, created_at)');
   });
   ensured.add(lib);
 }

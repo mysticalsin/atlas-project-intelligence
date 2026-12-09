@@ -136,6 +136,9 @@ export function ensure(lib) {
     for (const q of DDL) lib.exec(q);
     const cols = lib.rows("SELECT name FROM pragma_table_info('bids')").map(r => r.name);
     if (cols.length && !cols.includes('tenant')) Library.migrate(lib, 'bids-tenant');
+    // After the tenant column exists on every shape of the table.
+    lib.exec("CREATE INDEX IF NOT EXISTS bids_tenant_updated ON bids(lower(COALESCE(tenant, '')), updated_at DESC, id)");
+    lib.exec('CREATE INDEX IF NOT EXISTS bid_references_ref ON bid_references(ref_id)');
   });
   ensured.add(lib);
 }

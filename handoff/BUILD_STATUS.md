@@ -1,6 +1,34 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — ATL-77 library query performance (`worktree-agent-af564afd2cd0a82ee`, on `day1/atl-00-03-05-foundations` 20642fc)
+
+Benchmark first, fail first, no behaviour change. Local, synthetic, in-memory SQLite (the edge test harness). Not a Durable Object timing and not a production claim.
+
+**Benchmark** `deploy/cloudflare-edge/dev/library-bench.mjs` (2,000 stories across 3 tenants, 20,000 audit rows, 1,000 profiles, `--src` compares an older tree). Median ms, `sql` = `sql.exec` calls for the operation.
+
+| operation | before ms | before sql | after ms | after sql |
+|---|---|---|---|---|
+| upsert (audited write) | 1028.2 | 252 | 543.7 | 130 |
+| list, non-owner manager | 1855.4 | 5021 | 37.8 | 256 |
+| get /:id (manager) | 296.2 | 80 | 336.7 | 79 |
+| scanStale (100 invitations) | 135932 | 25201 | 54558 | 13001 |
+| retention sweep (audit pass) | 16843.4 | 6426 | 1067.1 | 3606 |
+
+`get /:id` is unchanged within noise: it still walks the whole chain once, on purpose (see below).
+
+**F0 audit chain.** One write verified the whole chain four times (before, inside `appendAudit`, after, inside `checkpointHead`). It now walks twice: once before the first append and once after the write body, and that second walk is also the checkpoint (`checkpointHead` takes the verdict). Appends inside the write continue from the head the first walk verified (a `tip`), and fall back to a full walk if the table does not end at that tip. The end walk still covers every row: existing tests (`write-checkpoint`, `write-v8-door`) edit or break old rows inside a write and require the write to be refused, so a tail-only end check is not allowed by the current contract. `classifyChain` no longer loads every audit row (a keyed read for the start row and an `EXISTS` for a signed row before it). `chainStartSeqs` uses the literal `'chain-start'` so `audit_one_chain_start` serves it. `keyedAt` reads the n-th keyed row by primary key from the walk's `verifiedSeqs` instead of `OFFSET`. `Library.chainVerdict()` inside a write that already walked the chain now walks only the rows added since (`extendVerified`: tail hash, row count to the tail, then every later row with the full link, hash and commit checks); `rewriteAudit` reuses it. Retention now rewrites all person groups in one audited write (6 people: 30 full walks before, 3 after).
+
+**Security review option, not implemented.** The remaining cost is the two full walks per write, about 314 ms at 20,000 rows (measured; an incremental check of one new row is about 1.4 ms). A tail-only check across writes (verify the previous head and the new row only, full walk in the daily cron) would remove it. It weakens detection of a tampered middle row until the next full walk, and it conflicts with the two existing tests above, so it needs Tony and security sign-off and a test change. Reads (`GET /:id` via `auditLines`) also pay one full walk for the same reason.
+
+**F1/F2 visibility.** `Library.scan(fn)` is a per-scan snapshot: the profile tables are read and indexed once (`profileIndex`, the same folds and order as `profileSelection`), and `ownerKeys`, the manager-trust grants and the staffing hits are memoised per distinct answer. It wraps `visibleRows` (list, ask, recommend, analytics, bids) and `scanStale`, ends with the scan, and a nested scan starts its own. `visibleRows` reads only the caller's tenant (`lower(COALESCE(tenant,'')) IN (?, '')`) when the caller has a verified tenant id, because `access()` refuses every other tenant's row for every role before anything else. Blank-column rows are still read and judged on the state tenant. Unenforced callers (any tenant text, where SQLite ASCII `lower()` and the JavaScript fold could differ) read every row as before.
+
+**Indexes** (names also in `KNOWN_INDEXES`, one per line): `refs_live_tenant`, `manager_trust_owner_lc`, `gap_requests_created_by`, `gap_requests_assigned`, `gap_requests_bid`, `bids_tenant_updated`, `bid_references_ref`, `outreach_tenant_created`, `staffing_tenant_updated`, `staffing_consultant_lc` (created in `library.js`, `gaps.js`, `bids.js`, `outreach.js` after each table's tenant column exists), and `audit_id_seq ON audit(id, seq)` in `audit-chain.js` beside the chain-start index (`schemaAllowed` refuses indexes on audit). `DESC` and expression indexes pass `schemaAllowed`. Each has an `EXPLAIN QUERY PLAN` test. Retention's withdrawn-reference pass reads the withdrawn audit lines and bid links in `IN (...)` chunks (`readChunks`). `outreach.daily` filtered staffing by `lower(tenant)`, now `lower(COALESCE(tenant, ''))` so the staffing index serves it (a tenant column is `NOT NULL DEFAULT ''`, same rows for a verified tenant).
+
+**Not changed, on purpose.** (1) Staffing CSV import still reads the whole profiles table twice per row (`personAliases`): `policy.test.js` "a profile read error rolls the webhook back" pins the per-row read count with `failAfter`, so caching it changes an existing test. Offer: cache per import and set that test's `failAfter` to 1. (2) `claims.js` `staffingHits` and `subject-rights.js` audit-by-id loops are per call, not scans; the new `audit_id_seq` index serves them. (3) The consent-retention housekeeping write still walks three times (it opens its own transaction without a first walk). (4) `session.js`, `worker.js`, `app.js`, `studio.js`, `telemetry.js`, `privacy.js`, `interaction.js` untouched.
+
+**Tests.** Fail-first against the old source with the new tests: `library-perf.test.js` 0 of 6 passed (4 walks per write, `refs_live_tenant: SCAN refs | USE TEMP B-TREE FOR ORDER BY`, 16 profile reads for 8 stories), the retention test saw 30 walks. Differential `library-access-diff.test.js` compares `visibleRows`, `access`, `ownerKeys`, `canManagerApprove`, `list` against a frozen copy of the old functions on 240 seeded cases (Unicode case variants, merged and blank-column rows, case-variant profiles, directory and staffing trust); breaking the tenant cut made it fail. Edge suite: 1277 tests, 1273 pass, 0 fail, 4 skipped (baseline 1265/1261/4). Root `node --test tests/*.test.js` 441/441. `tests/test_edge.py` 11 passed.
+
 ## 2026-11-23 — VibeApps packaging on GitHub main `8b0972ec`
 
 Re-implemented on `8b0972ecf68228ab4a3bab5e4e90ffd5948826ec`. The older ADO tree `dbd0dd9bf7d5687070395293c50172258ab83777` was not fast-forwarded and was not force-pushed. No Azure spend, no `vibeapps_app_deploy`, no `.appengine`, `.mcp`, `infra`, or `azure-pipelines` files.
