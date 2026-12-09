@@ -1830,3 +1830,10 @@ winloop.js:68 1
 - UNVERIFIED (no Cloudflare docs tool in this run): the `reasoning_effort` field name and value on this model, its stream shape, its 429 error form. No live call was made.
 - Must be checked live: first-token latency, quality on the 8 Studio scenarios, the 20 requests per minute account limit under concurrent interviews.
 - Not done (session.js is out of scope): the metric carries `code 429, name rate_limited`; a string code `rate_limited` needs a session.js change to `errorCode`.
+
+## ATL-82 Rust (WebAssembly) kernels for the Worker (2026-12-09, builder, worktree branch worktree-agent-a3589e3c15891d439, from day1/atl-00-03-05-foundations)
+- Adopted: `speech.to16k` runs the Rust resampler when the module loads (JS fallback kept, `to16kJs` is the test reference). Measured in workerd 2026-12-08, copies included: 2.3x to 4.7x at 1 s, 2.4x to 3.1x at 8 s, 1.6x to 3.0x for the 20 ms streaming downsampler (borderline). Bit-identical to JS on 600+ seeded inputs.
+- Kept JS: isEcho (WASM 0.5x to 1.1x), rms (about 1x), wavDecode channel mix (1.1x to 1.7x). Audit verify kernel built and measured only, NOT wired: 6.7x vs pure JS, about 2.0x vs node:crypto in workerd and 0.8x in Node; the decision belongs to the audit redesign.
+- JEV scoring and ranking excluded by the coordinator: not benchmarked, not touched.
+- Touched: `deploy/cloudflare-edge/rust/` (crate, `build.sh`, `gen-tables.mjs`), `src/atlas_kernels.wasm`, `src/wasm.js`, `src/kernels.js`, `src/fir.js`, `src/speech.js`, `generated/WASM_SHA256.txt`, `dev/kernel-bench*.mjs`, `dev/kernel-adapters.mjs`, `test/kernels.test.js`, `.gitignore`, `handoff/decisions/ATL-82-rust-kernels.md`.
+- UNVERIFIED: a real Cloudflare deploy. Verified locally: instantiation inside workerd, and `wrangler deploy --dry-run` bundling of the wasm import.
