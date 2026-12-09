@@ -1062,8 +1062,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 66595,
-      "sha256": "f3acc8dd050d0d5c9caf7312da45188e55a6c076559583ae3ff0419ad0953f46"
+      "bytes": 69220,
+      "sha256": "2446316a9ac4a4c3c222733db0417f23262bf38f72c6ca3dda15a3e44d9608b0"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1661,6 +1661,11 @@
       "sha256": "f12dff6c293bc89963567587e2c7de347fc939fe0f0ea74d2f8bddecd0184ee8"
     },
     {
+      "path": "deploy/cloudflare-edge/test/dsar-sealed-store.test.js",
+      "bytes": 8938,
+      "sha256": "a70290ee72df23aba1f36837854b3a31daaa01db985a32f7ffc88e5bf47552cc"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/erasure-atomic.test.js",
       "bytes": 3941,
       "sha256": "319154b32e1944851b6d165082b5421dae3570c5f6ec5caf91e3df055b2bfe9f"
@@ -1817,13 +1822,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/library-routing-flows.test.js",
-      "bytes": 4285,
-      "sha256": "b08ac713ba72f20b0e9815139f04fe60f6a9be267cb5b1d5e519a636ceaf58e3"
+      "bytes": 4517,
+      "sha256": "8a7c9097b08cd34488c0b4fd4e539f7b0005b00f3482b8c869e63d202ec4da02"
     },
     {
       "path": "deploy/cloudflare-edge/test/library-stub.test.js",
-      "bytes": 11710,
-      "sha256": "d0a7bbd3d2e5fa9236bc15f1e6d1853f83c2276086d3a60c46061880a75d0a54"
+      "bytes": 11900,
+      "sha256": "d2e8ee544a18a38d7cb7a394dfc93ec0aa1d8a6f99c059151e77773a1d6a8289"
     },
     {
       "path": "deploy/cloudflare-edge/test/library.test.js",
@@ -2877,8 +2882,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 428956,
-      "sha256": "9d65801b40c976d1ae0adb5c3090c4b6a7ea3b46233de827e5bfb00130198fff"
+      "bytes": 429458,
+      "sha256": "7f940a3a10e0fee5e64756dcf1b8aa4239264fa372e658105b334fbcfe4317b6"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2947,8 +2952,8 @@
     },
     {
       "path": "handoff/decisions/ATL-107-108-tenant-stores.md",
-      "bytes": 11097,
-      "sha256": "79a5cd5a98211ee13fb9fcd687ed642c75079f09c1d86b940d849c9dfbcb05cc"
+      "bytes": 13006,
+      "sha256": "3fb5010aaa6ea9c982a4ae997b0078ee63188fb9f6f2d4cc25d11ff7d0c9a09b"
     },
     {
       "path": "handoff/decisions/ATL-113-scale-telemetry.md",

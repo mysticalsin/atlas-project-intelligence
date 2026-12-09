@@ -91,8 +91,9 @@ test('LIBRARY_ROUTING unset and "global": every call site goes to the global obj
 
 test('LIBRARY_ROUTING=tenant: every call site goes to tenant:<verified tenant>', async () => {
   const lib = ns(), env = tenantEnv({ LIBRARY: lib, INTERVIEW: ns() }), out = await sitesIn(env, lib);
-  for (const [site, ok] of everyOne(out, 'tenant:' + A)) if (site !== 'cron' && site !== 'me erase') assert.ok(ok, `${site} -> ${JSON.stringify(out[site])}`);
+  for (const [site, ok] of everyOne(out, 'tenant:' + A)) if (site !== 'cron' && site !== 'me erase' && site !== 'me export') assert.ok(ok, `${site} -> ${JSON.stringify(out[site])}`);
   assert.deepEqual(out['me erase'], ['tenant:' + A, 'global'], 'ATL-108: an erasure also reaches the global object, which can still hold the person\'s rows');
+  assert.deepEqual(out['me export'], ['tenant:' + A, 'global'], 'ATL-108: the subject export also reads the global object, which can still hold the person\'s rows');
   assert.deepEqual(out.cron, ['registry'], 'the cron asks the registry to walk the tenant list; it opens no store itself');
 });
 
