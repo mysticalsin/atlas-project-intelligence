@@ -134,6 +134,14 @@ The workflow is draft, validate, simulate and evaluate, try live, publish, roll 
   - a `voice_runs` table with one summary per session (numbers only, keyed by the persona pseudonym, purged and erased with telemetry);
   - an admin **Voice health** view per config version.
 
+### ATL-66 build notes (2026-12-09)
+
+- Resolution happens before the WebSocket is accepted, not after: a client `start` message sent while the 1,500 ms call was pending would otherwise reach a socket with no listener. The wait is bounded and usually a few milliseconds.
+- Every runtime answer is re-validated with `forPublish: true` and its hash recomputed. A published row that names a sandbox-only talker or voice therefore never reaches a consultant; it falls to last-known-good, then v0.
+- The last-known-good copy carries the tenant it was resolved for and is used only for that tenant.
+- Tenant scoping: under `LIBRARY_ROUTING=tenant` each interview reads its own tenant's LibraryStore object, so a tenant's published version never reaches another tenant. Under `global` routing (the default) versions and the active pointer are global (only drafts carry a tenant), so every tenant reads the same published config. That is the existing ATL-65 scoping and is unchanged.
+- `voice_runs.config_source` values: `published`, `last-known-good`, `v0` (plus the older `default`, `draft`).
+
 ## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
 
 ```sql
@@ -188,7 +196,7 @@ Worker changes:
 | ATL-63 | `TALKER_SECTIONS` and `OPENING_PARTS`; `interaction.js` (DEFAULT_V0, validate, assemble, allowlists, SERVER RULES) |
 | ATL-64 | Session consumes the config (policy, opening, greetings, fillers, pacing, language mode, question bank, voice, talker options) |
 | ATL-65 | Studio store and admin API (drafts, versions, pointer, triggers, audit) |
-| ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded |
+| ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded. **Built** (`src/interaction-runtime.js`, see ATL-66 notes below) |
 | ATL-67 | Simulate, replay evaluation and publish gate |
 | ATL-68 | Sandbox live interview |
 | ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |

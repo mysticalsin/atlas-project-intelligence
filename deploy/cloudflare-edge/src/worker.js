@@ -18,6 +18,7 @@ import { limitRoute } from './ratelimit.js';
 import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
 import { postRun } from './voice-runs.js';
+import { resolveInteraction } from './interaction-runtime.js';
 import { HEARTBEAT_MS } from './voice-gate-core.js';
 import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
 import { routeTemplate } from './security-log.js';
@@ -56,10 +57,13 @@ export class Interview extends DurableObject {
       metric('memory_recall', { ms: Date.now() - t0, found: n, kept: found.length, jev_checked: checked });
       return memoryNote(found);
     } : null;
+    // The verified identity the Worker forwarded (always overwritten there), for gap requests, the win hint and the interaction config.
+    const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
+    // ATL-66: the interaction config is resolved once, here, before the socket is accepted (so no client message can arrive before the listener
+    // exists), within 1,500 ms and never failing: published, else this object's last-known-good copy, else compiled v0. The Session pins it.
+    const interaction = await resolveInteraction({ env: this.env, identity, storage: this.ctx.storage });
     const pair = new WebSocketPair(), [client, server] = Object.values(pair);
     server.accept();
-    // The verified identity the Worker forwarded (always overwritten there), for gap requests and the win hint.
-    const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
     // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a stale session must never block
     // the person from starting again. Replacement is serialised (session-slot.js): two connects can never both install a session.
     const REPLACED = 'This interview continued in another window. Nothing was approved.';
@@ -72,7 +76,7 @@ export class Interview extends DurableObject {
     const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
-      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory,
+      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory, interaction,
       metric: (name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })),
       gaps: this.env.LIBRARY ? id => resolveForInterview(this.env, identity, id) : null,
       winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,

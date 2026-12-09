@@ -131,7 +131,9 @@ export class Session {
   // winHint: async () => ({hint: 'quantified'|'confirmed'|null}) | null (aggregate win-loop guidance, never awaited).
   constructor({ io, ai, csrf, voice, voices = null, captureRequired = false, model, maxSeconds = MAX_SECONDS, admin = false, memory = null, speakingLimit = SPEAKING_LIMIT_S, now = () => Date.now() / 1000, sleep = ms => new Promise(r => setTimeout(r, ms)), metric = () => {}, sttTimeout = STT_TIMEOUT_MS,
     ttsTimeout = TTS_TIMEOUT_MS, llmFirstTimeout = LLM_FIRST_TIMEOUT_MS, llmGapTimeout = LLM_GAP_TIMEOUT_MS,
-    gaps = null, winHint = null, gapTimeout = GAP_RESOLVE_MS, configVersion = 0, configSource = 'default', configHash = '', sandbox = false, sttModel = '', onRun = null }) {
+    gaps = null, winHint = null, gapTimeout = GAP_RESOLVE_MS, configVersion = 0, configSource = 'default', configHash = '', interaction = null, sandbox = false, sttModel = '', onRun = null }) {
+    // ATL-66: the config the Interview Durable Object resolved at the upgrade ({version, hash, source, ms, data}), pinned for this whole session.
+    if (interaction) ({ version: configVersion, hash: configHash, source: configSource } = interaction);
     // metric(name, numbers): timings and counts only, never transcript or project content.
     Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sttModel, onRun });
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
@@ -154,6 +156,8 @@ export class Session {
     this.sttChain = Promise.resolve(); this.turnDetector = new EnergyTurns(THINKING_PAUSE); this.bytesIn = 0; this.startedAt = 0; this.lastInput = 0;
     this.nextTime = 0; this.currentItem = null; this.timer = null; this.lastAudio = -1e9; this.cutOff = false; this.sentMs = {}; this.playedMs = {};
     this.ackStalled = false; this.mute = 0; this.ttsFails = 0; this.ctls = new Map(); this.wrapped = false;
+    // One line per interview: which config it runs on and where it came from (numbers and an enum label; no tenant, no person, no text).
+    if (interaction) this.metric('interaction', { version: interaction.version, hash8: String(interaction.hash).slice(0, 8), source: interaction.source, ms: interaction.ms });
   }
 
   // Lifecycle (session-phase.js). finished / starting / alive are views of the phase, never stored.
@@ -458,6 +462,7 @@ export class Session {
     else if (name === 'reply_gap') keep(this.gapMs, v.ms); else if (name === 'reply') keep(this.firstAudioMs, v.first_audio_ms);
     else if (name === 'stall' && typeof v.stage === 'string') t.stalls[v.stage] = (t.stalls[v.stage] || 0) + 1;
   }
+  configRecord() { return { version: this.configVersion, hash: this.configHash }; }
   // The one run summary per session (numbers and enum labels only; ids of the configured models, never text). It never breaks the end.
   emitRun(reason) {
     if (this.runDone) return; this.runDone = true;
@@ -976,10 +981,10 @@ export class Session {
       if (clean && this.capture && this.ledger) {
         // Gap mode writes no report: its answers go back only through the consultant's explicit clicks (§F2.1 step 6).
         const gap = this.mode === 'gap', report = gap ? null : await this.report();
-        this.event('notes', { transcript: [...this.ledger.transcripts.values()].join('\n\n'), sections: this.ledger.notes(), status: 'candidate', report, mode: this.mode,
+        this.event('notes', { transcript: [...this.ledger.transcripts.values()].join('\n\n'), sections: this.ledger.notes(), status: 'candidate', report, mode: this.mode, config: this.configRecord(),
           ...(gap ? { gap: { requestId: this.gapRequest, results: this.gapResults() } } : {}),
           message: 'Unverified speech recognition and quote-linked candidate notes. Correct omissions and errors before adding to the project. The final cut-off utterance may be incomplete.' });
-      } else if (clean) this.event('notes', { transcript: '', sections: null, status: 'not-enabled', mode: this.mode, message: 'Transcript capture was off. No consultant notes were stored.' });
+      } else if (clean) this.event('notes', { transcript: '', sections: null, status: 'not-enabled', mode: this.mode, config: this.configRecord(), message: 'Transcript capture was off. No consultant notes were stored.' });
       this.event('ended', { message: 'Microphone and voice service closed.' });
       this.io.close();
     })();
