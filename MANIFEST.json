@@ -1136,6 +1136,11 @@
       "sha256": "89c47db7851f89caec72da4f215ebc21cf1e294aeef3b45d2583562d846ab035"
     },
     {
+      "path": "deploy/cloudflare-edge/src/playback-machine.js",
+      "bytes": 4780,
+      "sha256": "6b86177115248bb990c35f2792c2e4cde6521e0eb0bc8575d2436b5d3e861c1e"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/policy.generated.js",
       "bytes": 41855,
       "sha256": "74e9fc4c81004e6b62e33207f938b0fe49521d4bafca76dbdf2821153303d16c"
@@ -1216,9 +1221,19 @@
       "sha256": "d870b16cc160cd2ba1c0c7d47b7f61619efbcf43a90d1905b90d29939501ae47"
     },
     {
+      "path": "deploy/cloudflare-edge/src/session-phase.js",
+      "bytes": 1620,
+      "sha256": "2c5cd6a3fff02c35154289b1c22fce35e360c361027d6fa35dc8307705ec23af"
+    },
+    {
+      "path": "deploy/cloudflare-edge/src/session-slot.js",
+      "bytes": 1231,
+      "sha256": "ee2e82f19c824005122356f366feaa172ec36f278e8ee9bea8afb5137091422a"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/session.js",
-      "bytes": 75976,
-      "sha256": "1d2f81bddf3dac639ce5ef28dff069d08d5190c055b0c6800a642eff21aacb87"
+      "bytes": 78427,
+      "sha256": "fef8aa2cac2b6afdac3e27dca861a703301b7dae758b28c9dc244145d65cd8b7"
     },
     {
       "path": "deploy/cloudflare-edge/src/sheet.js",
@@ -1257,8 +1272,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/studio.js",
-      "bytes": 23652,
-      "sha256": "22d66b6388294b6d199c90238dd789dfa46d9cb7895bd5d0235be5cb90c97efa"
+      "bytes": 24427,
+      "sha256": "8390c215391c09ead02878a77939d1fa696a3a6e2177d40701629f33f062764f"
     },
     {
       "path": "deploy/cloudflare-edge/src/subject-rights.js",
@@ -1307,8 +1322,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/worker.js",
-      "bytes": 7002,
-      "sha256": "0013dcfdbb0e709576628f1391564d116307ecf973d88b84eec463437d14060e"
+      "bytes": 7415,
+      "sha256": "f06fe4188df71545fcf76170a50d3ad7e478be1e3264cb0f5373085bb38a0c39"
     },
     {
       "path": "deploy/cloudflare-edge/teams/.gitignore",
@@ -1611,6 +1626,11 @@
       "sha256": "85defa8f347078017dd0d6718edbbc45add77ddf156853aeb09d79493c80d7d6"
     },
     {
+      "path": "deploy/cloudflare-edge/test/playback-machine.test.js",
+      "bytes": 5984,
+      "sha256": "4337cf7fbab256011cb65d7f2a6e0a0c3a9a0b512411a554afcbfb7f9ea88699"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/policy.test.js",
       "bytes": 138544,
       "sha256": "18103612486673a972d0d22fafc33173fa6eb829a9bb95a4193b80530f7614f4"
@@ -1791,6 +1811,21 @@
       "sha256": "c903f6715877311f4448e5a11a2c7a157e4aa7dc03c546c0b405d61ec23aba7b"
     },
     {
+      "path": "deploy/cloudflare-edge/test/session-machines.test.js",
+      "bytes": 8958,
+      "sha256": "a406c12711df8ab1227cc25c1faff7aee4bd0ac0cc1d95d8931d4ffa4d95ff8c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/session-phase.test.js",
+      "bytes": 2052,
+      "sha256": "3ae41bc6762488b86d7032376426685b0cb4da03774de4d34b3b70c1fe799d6f"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/session-slot.test.js",
+      "bytes": 2697,
+      "sha256": "5a93afb45ab74445aa0df44493954fc618cb469be6ecc314334b8b9eb24b40a5"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/session.test.js",
       "bytes": 111518,
       "sha256": "18c16d9f501fa5ff5ddcee67bb43ead1d5454232e7f9f20909f614340e7fb31f"
@@ -1834,6 +1869,11 @@
       "path": "deploy/cloudflare-edge/test/studio-audition.test.js",
       "bytes": 8153,
       "sha256": "d3bffd93c5d7240205d010ec5d0dacab2a9eb7079f613c309913ae2456ad0f22"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/studio-guards.test.js",
+      "bytes": 5294,
+      "sha256": "1e9f9d639d0b03ae549756ffdc2e48ab38e8af3bf888811512f231948997ca21"
     },
     {
       "path": "deploy/cloudflare-edge/test/studio-scenarios.test.js",
@@ -2422,8 +2462,8 @@
     },
     {
       "path": "docs/state-machines.md",
-      "bytes": 36413,
-      "sha256": "539433097004d7c60ca526e287eb14d67ca7e466a6f9209d9cf81eb80798c68a"
+      "bytes": 45396,
+      "sha256": "56ab74c36322b2d6a0b1192aee7467db93f27ebac0f8aacea202524ab5f0b7f8"
     },
     {
       "path": "examples/claude_customer_brief.json",
@@ -2452,8 +2492,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 387772,
-      "sha256": "cc5dabef5d5a2cbbe673c1f8cecae91431c662764c379086cdeb53d9bdfd04db"
+      "bytes": 390394,
+      "sha256": "f8711942f226577ee027a18e88eed82ea2df7196389738d4a8ceb5a415c329dc"
     },
     {
       "path": "handoff/CHANGELOG.md",

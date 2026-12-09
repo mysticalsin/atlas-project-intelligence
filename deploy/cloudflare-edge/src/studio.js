@@ -151,6 +151,7 @@ function validateDraft(lib, user, id, body) {
   }
   return { body: { hash: row.hash, errors: r.errors, warnings: r.warnings, preview } };
 }
+const EVAL_NEEDED = 'Publishing needs a passing replay evaluation of this exact draft. Run the evaluation, and run it again after any edit.';
 async function publishDraft(lib, user, id, body) {
   const row = draftRow(lib, user, id);
   const want = expected(body), note = clean(body.note, NOTE_CHARS);
@@ -162,19 +163,22 @@ async function publishDraft(lib, user, id, body) {
   if (!data || await hashConfig(data) !== row.hash) throw fail(409, 'The stored draft does not match its hash.');
   const r = validate(data, { forPublish: true });
   if (r.errors.length) return rejected('The config cannot be published.', r);
-  const ev = parse(row.eval);
-  if (row.eval_hash !== row.hash || ev?.passed !== true) throw fail(409, 'Publishing needs a passing replay evaluation of this exact draft. Run the evaluation, and run it again after any edit.');
+  if (row.eval_hash !== row.hash || parse(row.eval)?.passed !== true) throw fail(409, EVAL_NEEDED); // checked again in the transaction below
   const current = activeOf(lib), live = await configOf(lib, current.version);
   if (audioPathChanged((live || { data: DEFAULT_V0 }).data, data)) {
     const runs = Number(await hooks.sandboxRunsFor(lib, row.hash)) || 0;
     if (runs < SANDBOX_RUNS_NEEDED) throw fail(409, `This changes the voice, the pacing timings or the turn engine, so it needs at least ${SANDBOX_RUNS_NEEDED} sandbox runs of this exact draft that ended with no failure (found ${runs}).`);
   }
   const out = lib.recorded(() => {
-    const now = lib.rows('SELECT hash, status FROM interaction_drafts WHERE id = ?', row.id)[0];
+    // Everything the publish depends on is read again here, in the transaction: the evaluation and the active version can change while
+    // the checks above await (the stored hash, a sandbox count), and what is published must be what passed, on top of what is live.
+    const now = lib.rows('SELECT hash, status, base_version, eval, eval_hash FROM interaction_drafts WHERE id = ?', row.id)[0];
     if (!now || now.hash !== row.hash || now.status !== 'open') throw fail(409, 'The draft changed since you loaded it. Reload and try again.');
+    if (now.eval_hash !== now.hash || parse(now.eval)?.passed !== true) throw fail(409, EVAL_NEEDED);
+    if (Number(now.base_version) !== activeOf(lib).version) throw fail(409, 'A newer version was published since this draft was made; start a new draft from it.');
     const next = Number(lib.rows('SELECT COALESCE(MAX(version), 0) AS v FROM interaction_versions')[0].v) + 1;
     lib.exec('INSERT INTO interaction_versions (version, data, hash, base_version, author, note, eval, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      next, row.data, row.hash, row.base_version, user.email, note, row.eval, lib.now());
+      next, row.data, row.hash, row.base_version, user.email, note, now.eval, lib.now());
     setPointer(lib, user, next, note);
     lib.exec("UPDATE interaction_drafts SET status = 'published', updated_at = ? WHERE id = ?", lib.now(), row.id);
     lib.log('library', user.email, 'interaction publish', `v${next} ${hash8(row.hash)} from v${current.version}: ${note}`);
@@ -297,7 +301,9 @@ async function evaluate(ctx, id) {
 // The store side of the replay evaluation (ATL-67 runs it). The result is kept against the hash it was run on.
 export function recordEval(lib, id, hash, result, by = 'atlas') {
   ensure(lib);
-  if (!ID.test(String(id)) || !lib.rows('SELECT 1 AS x FROM interaction_drafts WHERE id = ?', String(id)).length) throw fail(404, 'Draft not found.');
+  const found = ID.test(String(id)) ? lib.rows('SELECT status FROM interaction_drafts WHERE id = ?', String(id))[0] : null;
+  if (!found) throw fail(404, 'Draft not found.');
+  if (found.status !== 'open') throw fail(409, 'This draft is ' + found.status + ' and its evaluation can no longer change.');
   if (typeof hash !== 'string' || !HASH.test(hash)) throw fail(400, 'An evaluation is recorded against a draft hash.');
   if (!result || typeof result !== 'object' || Array.isArray(result)) throw fail(400, 'An evaluation result is an object.');
   const text = canonical(result);

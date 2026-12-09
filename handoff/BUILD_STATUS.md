@@ -1,6 +1,17 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — ATL-76 three implicit state machines (on `day1/atl-00-03-05-foundations`, from bbff3d1)
+
+An independent audit found three implicit state machines with reachable illegal states. Fixed fail first, one reducer or guard each. Local and synthetic; nothing deployed.
+
+**Echo gate** (`deploy/cloudflare-edge/src/playback-machine.js`, writer `Session.play()`): states idle, playing_acked, playing_unacked, tail. Bug: acks stopped, her reply ended by wall-clock pacing, `playbackDone` stayed false, and every later onset was echoable with no tail limit, so an answer such as "the migration project I owned" was dropped as echo. Now the wall-clock end enters a 0.5 s tail and the onset test is the pure `echoable(state, onset)`. One added event, `ack`, beyond the ticket's six (a partial report moves unacked to acked).
+**Session lifecycle** (`src/session-phase.js`, writer `Session.go()`, plus `src/session-slot.js` used by `worker.js`): phase new, resolving, open, closing, closed replaces starting, started, ending, finished. Microphone audio is ignored (not queued) until the opening is requested; `fail` is a no-op once closing; the Durable Object serialises replacement so two connects cannot both install a session (the older pending one is refused with the usual "continued in another window" error). Decision recorded: a closing session is not failed and the new window does not wait for its report. `Session.stage` is now derived from the reply's stage, an in-flight transcription and listening.
+**Studio publish guards** (`src/studio.js`): the publish transaction re-reads the evaluation and requires `eval_hash === hash` with `passed`, stores the re-read evaluation, and refuses a stale `base_version` with 409; `recordEval` refuses a draft that is not open.
+
+Touched: `src/session.js`, `src/worker.js`, `src/studio.js`, new `src/playback-machine.js`, `src/session-phase.js`, `src/session-slot.js`, new tests `test/playback-machine.test.js`, `session-phase.test.js`, `session-slot.test.js`, `session-machines.test.js`, `studio-guards.test.js`, `docs/state-machines.md` (rows 1, 22 to 24 and four sections).
+Evidence: edge `node --test test/*.test.js` 1376 tests, 1372 pass, 0 fail, 4 skipped (baseline 1352, 24 new); root `node --test tests/*.test.js` 453 pass; `pytest tests/test_edge.py tests/test_privacy_config.py` 31 pass; `dev/voice-bench.mjs --md` rows identical to the same bench on the HEAD sources. Remaining: turn-taking in `session.js` (row 1) is still implicit. The Durable Object wiring in `worker.js` is not exercised by a Node test (it imports `cloudflare:workers`); `SessionSlot` is.
+
 ## 2026-12-09 — ATL-77 library query performance (`worktree-agent-af564afd2cd0a82ee`, on `day1/atl-00-03-05-foundations` 20642fc)
 
 Benchmark first, fail first, no behaviour change. Local, synthetic, in-memory SQLite (the edge test harness). Not a Durable Object timing and not a production claim.

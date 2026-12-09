@@ -4,6 +4,7 @@ import page from './atlas.html';
 import { handle, scheduled, workersAI } from './app.js';
 import { jevRanker } from './jev.js';
 import { Session } from './session.js';
+import { SessionSlot } from './session-slot.js';
 import { storyRater } from './rating.js';
 import { libraryRoutes } from './library-routes.js';
 import { hindsight, recallQuery, memoryNote, jevRelevant } from './memory.js';
@@ -24,7 +25,7 @@ export default {
 };
 
 export class Interview extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.env = env; this.session = null; this.hs = hindsight(env); }
+  constructor(ctx, env) { super(ctx, env); this.env = env; this.slot = new SessionSlot(); this.hs = hindsight(env); }
 
   async fetch(request) {
     const url = new URL(request.url);
@@ -51,14 +52,12 @@ export class Interview extends DurableObject {
     } : null;
     const pair = new WebSocketPair(), [client, server] = Object.values(pair);
     server.accept();
-    if (this.session && !this.session.finished) {
-      // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a
-      // stale session must never block the person from starting again.
-      await this.session.fail('This interview continued in another window. Nothing was approved.', 'voice-contract', 'newest_window');
-    }
     // The verified identity the Worker forwarded (always overwritten there), for gap requests and the win hint.
     const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
-    const session = new Session({
+    // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a stale session must never block
+    // the person from starting again. Replacement is serialised (session-slot.js): two connects can never both install a session.
+    const REPLACED = 'This interview continued in another window. Nothing was approved.';
+    const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
       ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory,
@@ -67,8 +66,11 @@ export class Interview extends DurableObject {
       winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
       // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
       sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
-    });
-    this.session = session;
+    }), REPLACED);
+    if (!session) { // a newer window connected while this one waited: this one is refused, never a second live interview
+      try { server.send(JSON.stringify({ type: 'error', message: REPLACED, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }
+      return new Response(null, { status: 101, webSocket: client });
+    }
     server.addEventListener('message', e => {
       try {
         if (typeof e.data === 'string') session.onText(e.data);
