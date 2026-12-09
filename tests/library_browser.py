@@ -119,6 +119,22 @@ try:
   txt=k.locator('#recordBody').inner_text()+k.locator('#recordEyebrow').inner_text()
   check('client hidden and scrubbed for colleagues','CLIENT HIDDEN' in txt and 'Zebracorp' not in txt and 'Lyon' not in txt and 'the client had claims' in txt)
   check('no validate / audit trail for colleagues',k.locator('[data-rec-validate]').count()==0 and 'Who did what' not in txt)
+  # --- paging (ATL-103): the server answers one page and a nextCursor; "Load more" asks for the next page with that cursor
+  seen=[]
+  def paged(route):
+    u=route.request.url
+    if route.request.method!='GET' or '/api/library?' not in u:return route.continue_()
+    seen.append(u);first='cursor=' not in u
+    item=lambda i:{'id':f'p{i}','title':f'Paged {i}','status':'published','revision':1,'access':'public','mine':False,'practice':'','industry':'Insurance','country':'France','serviceLines':[],'technologies':[],'headline':'','impact':None,'qualityScore':None,'qualityStatus':'','updatedAt':'2026-01-01T00:00:00Z','nextReview':None,'owner':'x@mantu.com','client':''}
+    body={'items':[item(i) for i in (range(0,50) if first else range(50,60))],'total':None,'nextCursor':'c1' if first else None}
+    if first:body['facets']={'status':{'published':60},'practice':{},'country':{'France':60},'industry':{'Insurance':60},'serviceLines':{},'technologies':{}}
+    route.fulfill(status=200,content_type='application/json',body=json.dumps(body))
+  k.route('**/api/library?*',paged)
+  k.locator('#libraryStatus').select_option('published');k.wait_for_timeout(700)
+  check('first page: 50 cards, a Load more button, a "+" count',k.locator('#libraryList .project-card').count()==50 and k.locator('#libraryMore').is_visible() and k.locator('#libraryStatusLine').inner_text().startswith('50+'))
+  k.locator('#libraryMore').click();k.wait_for_timeout(700)
+  check('Load more appends the next page with the cursor and then hides itself',k.locator('#libraryList .project-card').count()==60 and not k.locator('#libraryMore').is_visible() and 'cursor=c1' in seen[-1] and k.locator('#libraryStatusLine').inner_text().startswith('60 '))
+  k.unroute('**/api/library?*',paged);k.locator('#libraryStatus').select_option('');k.wait_for_timeout(700)
   # --- owner edits -> revision 2, review reopened
   o.evaluate("([n])=>{const b=window.ATLAS_VOICE_BRIDGE;const c=b.context();n[3]=n[3]+' Payouts were faster.';return b.autoSave(c,[null,null,null,' Payouts were faster.',null,null],'More words.',null);}",[NOTES]);o.wait_for_timeout(1200);settle()
   o.locator('header [data-view=library]').click();o.wait_for_timeout(600);o.locator('#libraryList [data-open-record]').first.click();o.wait_for_timeout(700)
