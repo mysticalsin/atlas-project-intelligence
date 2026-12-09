@@ -32,7 +32,11 @@ test('the table: llama 300 rpm, deepseek 20 rpm (50 prepaid), anything else unkn
 test('gate cap: VOICE_GATE_CAP wins; otherwise the minimum over talker, analyst and speech-to-text capacity', () => {
   assert.equal(gateCap({ VOICE_GATE_CAP: '7' }), 7);
   assert.equal(gateCap({ VOICE_GATE_CAP: '-3', TALKER_MODEL: LLAMA }), gateCap({ TALKER_MODEL: LLAMA }), 'a bad value is ignored');
-  assert.equal(gateCap({ TALKER_MODEL: LLAMA }), Math.min(talkerCapacity(LLAMA, {}).sessions, Math.floor(300 * 0.8 / 2), Math.floor(720 * 0.8 / 2.5)));
+  // Workers AI default limits are per TASK TYPE (limits page, checked 2026-12-09): a non-paid talker and the gpt-oss analyst both draw on
+  // the one 300 rpm text-generation pool, so the cap divides it by their combined calls: floor(300 x 0.8 / (2.2 + 2)) = 57.
+  assert.equal(gateCap({ TALKER_MODEL: LLAMA }), Math.min(Math.floor(300 * 0.8 / (2.2 + 2)), Math.floor(720 * 0.8 / 2.5)));
+  assert.equal(gateCap({ TALKER_MODEL: LLAMA }), 57);
+  assert.equal(gateCap({ TALKER_MODEL: LLAMA, TALKER_CALLS_PER_SESSION: '1' }), Math.floor(240 / 3), 'the shared pool follows the measured talker rate');
   assert.equal(gateCap({ TALKER_MODEL: DEEPSEEK }), 7, 'a smaller talker lowers the cap');
   assert.equal(gateCap({}), gateCap({ TALKER_MODEL: LLAMA }), 'no model configured: the documented production default');
   assert.equal(GATE_CAP_FALLBACK, gateCap({}));

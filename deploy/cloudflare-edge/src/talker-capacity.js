@@ -11,11 +11,12 @@ export const CALLS_PER_SESSION = 2.2; // talker requests per session per minute
 export const SAFETY = 0.8; // never plan above 80% of a documented limit
 
 const LIMITS = Object.freeze({
-  [LLAMA]: Object.freeze({ rpm: 300 }),
+  [LLAMA]: Object.freeze({ rpm: 300, pool: 'text' }), // the default text-generation pool, shared with the analyst
   [DEEPSEEK]: Object.freeze({ rpm: 20, prepaidRpm: 50 }),
 });
-// Other models on the path, for the default gate cap (plan 6.2). Whether the 300 rpm text-generation limit is shared between the talker and
-// the analyst is UNVERIFIED; the cap below treats them as separate. VOICE_GATE_CAP is the override once ATL-111 measures it.
+// Other models on the path, for the default gate cap (plan 6.2). Workers AI default limits apply per TASK TYPE (limits page, checked
+// 2026-12-09); only paid models (DeepSeek) get their own per-model limit. So a non-paid talker and the gpt-oss analyst share ONE 300 rpm
+// text-generation pool and the cap divides it by their combined calls. VOICE_GATE_CAP is the override once ATL-111 measures it.
 const OTHER = Object.freeze({ analyst: Object.freeze({ rpm: 300, calls: 2 }), stt: Object.freeze({ rpm: 720, calls: 2.5 }) });
 
 const positive = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : null; };
@@ -37,7 +38,8 @@ export function gateCap(env = {}) {
   if (set) return Math.floor(set) || 1;
   const t = talkerCapacity(env?.TALKER_MODEL || LLAMA, env);
   const bounds = [sessionsFor(OTHER.analyst), sessionsFor(OTHER.stt)];
-  if (t.known) bounds.push(t.sessions);
+  if (t.known && LIMITS[t.model].pool === 'text') bounds.push(Math.floor(t.rpm * SAFETY / (t.callsPerSession + OTHER.analyst.calls)));
+  else if (t.known) bounds.push(t.sessions);
   return Math.min(...bounds);
 }
 export const GATE_CAP_FALLBACK = gateCap({});

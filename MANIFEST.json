@@ -1372,8 +1372,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/talker-capacity.js",
-      "bytes": 3780,
-      "sha256": "8ced75dcd4c2f36ae884b90964100a766d05f575ef71487f851807a69755c641"
+      "bytes": 4129,
+      "sha256": "50777b54fc2bc0e6864c9dfc8a5e12519620c5407f380c1dc795f5024bd42d4f"
     },
     {
       "path": "deploy/cloudflare-edge/src/teams-routes.js",
@@ -2067,8 +2067,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/talker-capacity.test.js",
-      "bytes": 8648,
-      "sha256": "58d024dc927367cfc330f7a5761e8973b2820fd544b527e65a87541484371099"
+      "bytes": 9092,
+      "sha256": "5ced9860fc353bbc5e2fbedba5a2f9f708f9107c4adff5fe07841b5c70a15391"
     },
     {
       "path": "deploy/cloudflare-edge/test/teams.test.js",
@@ -2677,8 +2677,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 404053,
-      "sha256": "ce9d361ee99055802262a48447b518076ceb2aad9c76c9a508326f6df60ba366"
+      "bytes": 405861,
+      "sha256": "eadf17b5a755ef52a9435d2df381dc1a35b0742fc0c68cece67b131a2c0f652d"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -2697,8 +2697,8 @@
     },
     {
       "path": "handoff/CONFIGURATION.md",
-      "bytes": 23101,
-      "sha256": "958a320bb59ac278ef8cfb68a8d832f6f0ec0792c0a891e762eac5b98e884083"
+      "bytes": 23223,
+      "sha256": "4bcfaca66f7caf8e1153348f3c5bf646b0c2ad7c3ac2a2022fba8f7f3d85f200"
     },
     {
       "path": "handoff/CURRENT_STATUS.md",

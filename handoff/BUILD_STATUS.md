@@ -1,6 +1,13 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-09 — merges of ATL-82, ATL-83, ATL-109/110; stale page rebuilt; voice gate cap on the shared text pool (on `day1/atl-00-03-05-foundations`)
+- `14302f9`: f0764b7 changed `src/studio-machine.js` without rebuilding the four HTML aliases, so a clean build of HEAD differed from the committed page (`verify_page_build.sh` exit 24, two `page-guard.test.js` failures). Aliases rebuilt, `PAGE_SHA256.txt` line 1 and `csp.generated.js` refreshed.
+- Merged `98d4e84` ATL-83 scoring backend, `bb048c4` ATL-82 Rust resampler, `114dedb` ATL-109/110 voice gate and Llama default. Generated files (aliases, CSP hashes, page hash, MANIFEST) regenerated from the merged sources, not hand-picked; the rebuilt page matched the ATL-109 branch byte for byte.
+- Voice gate cap: Cloudflare's Workers AI limits page (checked 2026-12-09) states default limits apply per task type and only paid models get a per-model limit. The Llama talker and the gpt-oss-120b analyst therefore share one 300 rpm text-generation pool. `gateCap` now divides that pool by the combined calls (2.2 + 2): floor(300 x 0.8 / 4.2) = 57, down from 109 under the earlier separate-pool assumption. A paid talker (DeepSeek) keeps its own per-model bound. Fail-first: `talker-capacity.test.js` expected 57, got 109; now passes. `handoff/CONFIGURATION.md` updated. Earlier entries that say 109 are superseded by this one.
+- Browser: `tests/zero_config_edge_browser.py` (ATL-109 wait screen and Retry, never run by its author because Chromium cannot launch in the agent sandbox) passes in Chromium here, with `studio_browser.py` (81) and `interaction_studio_browser.py`.
+- Gates on `114dedb`: edge 1480 tests, 1476 pass, 0 fail, 4 skipped; root 457/457; pytest edge + privacy 31; `verify_page_build.sh` 0; voice bench 11 survive + 1 expected fatal.
+
 ## 2026-12-09 — fixes for the three property-test findings (on `day1/atl-00-03-05-foundations`, from d4a2d54)
 - `src/studio-machine.js`: `studioTransition` looked events up with `FROM[type]`, so `constructor`, `__proto__`, `toString` and friends threw a TypeError and an array type was coerced. It now rejects any non-string type and reads only own keys (`Object.hasOwn`).
 - `deploy/cloudflare-edge/src/security-log.js`: `errorFingerprint` read frame-looking lines from a message when the `message` field no longer matched the stack header. It still cuts the header, then reads only the trailing run of frame lines, so message text cannot reach the fingerprint.
