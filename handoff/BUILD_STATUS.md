@@ -1806,3 +1806,11 @@ winloop.js:68 1
 - Red, before the fixes: `s2s-engines.test.js` 12 failing tests, `voice-providers.test.js` 7 failing tests (see the report for excerpts).
 - Green: `test/s2s-engines.test.js` 22 pass, `test/voice-providers.test.js` 21 pass; edge `node --test test/*.test.js` 1310 tests, 1306 pass, 0 fail, 4 skipped; root `node --test tests/*.test.js` 441 pass, 0 fail; `pytest tests/test_edge.py tests/test_privacy_config.py` 31 passed.
 - Still UNVERIFIED: that Gemini Live accepts `x-goog-api-key` on the upgrade; Google direct TTS stream form (SSE would need a parser); the real host of the Workers AI URL form. Not a production-ready claim.
+
+### Session: 2026-12-09 / ATL-78 admin motion and interaction polish (worktree branch worktree-agent-a4b52e8a332719e5c, from day1/atl-00-03-05-foundations)
+
+- Touched: `src/journey.css` (tokens and rules), `src/studio-ui.js` (`replay`, `flag`; called from the field, publish-note and rollback-reason error paths), `src/journey-ui.js` (directional tab class), `tests/interaction_studio_browser.py`, `DESIGN.md`, rebuilt the four page aliases, `deploy/cloudflare-edge/generated/PAGE_SHA256.txt`.
+- Copy: "New draft" is "Create draft", "Open" is "Open draft".
+- Not run: `tests/interaction_studio_browser.py` (Chromium cannot launch in the build sandbox); it compiles with `python3 -m py_compile`. Tony runs it.
+- Not done: the Simulate panel is a `div`, not a `<details>`, so it has no height animation. No custom tooltips and no theme toggle exist, so both rules are skipped.
+

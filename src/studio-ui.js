@@ -25,6 +25,9 @@ const fmt=n=>Number(n).toLocaleString('en-US');
 const dname=id=>'d-'+String(id).slice(0,4);
 const when=s=>String(s||'').slice(0,10);
 const idOf=p=>'sf-'+p.replace(/[^a-z0-9]+/gi,'-');
+/* Motion cues (ATL-78): restart a CSS animation class and drop it on animationend. The red border and the message text stay; the shake only adds movement. */
+function replay(node,cls){node.classList.remove(cls);void node.offsetWidth;node.classList.add(cls);node.addEventListener('animationend',()=>node.classList.remove(cls),{once:true});}
+function flag(control){if(!control)return;control.classList.add('studio-invalid');replay(control,'studio-shake');control.addEventListener('input',()=>control.classList.remove('studio-invalid'),{once:true});}
 const nice=k=>k.replace(/_/g,' ').replace(/^./,c=>c.toUpperCase());
 
 /* ---- the Studio test banner on the voice view (set by Try live) ---- */
@@ -69,8 +72,9 @@ function createStudio(){
  function issueSlot(path){let p=path;while(p){if(slots.has(p))return slots.get(p);const i=p.lastIndexOf('.');p=i<0?'':p.slice(0,i);}return null;}
  function paintIssues(){
   for(const s of slots.values())s.replaceChildren();
+  root.querySelectorAll('.studio-invalid').forEach(n=>n.classList.remove('studio-invalid'));
   const loose=[];
-  const put=(i,cls)=>{const s=issueSlot(i.path||'');const line=h('p',{class:cls,text:(i.path&&!s?i.path+': ':'')+i.msg});if(s)s.append(line);else loose.push(line);};
+  const put=(i,cls)=>{const s=issueSlot(i.path||'');const line=h('p',{class:cls,text:(i.path&&!s?i.path+': ':'')+i.msg});if(s)s.append(line);else loose.push(line);if(s&&cls==='studio-error')flag(s.parentNode.querySelector('textarea,select,input'));};
   for(const i of issues.errors)put(i,'studio-error');for(const i of issues.warnings)put(i,'studio-warn');
   el.issues.replaceChildren(...loose);
  }
@@ -272,7 +276,7 @@ function createStudio(){
  }
  async function publish(){
   const note=el.note.value.trim();
-  if(!note||Array.from(note).length>200){msg(!note?'Add a note for the history before publishing.':'The note is at most 200 characters.','error');el.note.focus();return;}
+  if(!note||Array.from(note).length>200){msg(!note?'Add a note for the history before publishing.':'The note is at most 200 characters.','error');flag(el.note);el.note.focus();return;}
   msg('');const d=draft;
   // The diff is against the version that is active now, read fresh, not the one loaded when the page opened.
   try{const o=await api('/admin/studio');const a=await api('/admin/studio/versions/'+o.active.version);if(draft!==d)return;ov=o;activeCfg=a;}
@@ -334,13 +338,13 @@ function createStudio(){
   const sel=el.rbVersion;sel.replaceChildren();
   for(const v of [...ov.versions.map(x=>x.version),0])if(v!==a.version)sel.append(h('option',{value:String(v),text:v===0?'v0 (built-in default)':'v'+v}));
   el.rbGo.disabled=!!frozen()||!sel.options.length;
-  el.newBtn.textContent='New draft from v'+a.version;el.newBtn.disabled=!!frozen()||busy();
+  el.newBtn.textContent='Create draft from v'+a.version;el.newBtn.disabled=!!frozen()||busy();
   const open=(ov.drafts||[]).filter(d=>d.status==='open');
-  el.resume.replaceChildren(...(open.length?[h('label',{for:'studioOpen',class:'tiny',text:'Open drafts'}),(()=>{const s=h('select',{id:'studioOpen'},open.map(d=>h('option',{value:d.id,text:dname(d.id)+' (from v'+d.baseVersion+')'})));return s;})(),(()=>{const b=h('button',{type:'button',class:'btn',id:'studioResume',text:'Open'});el.openBtn=b;b.disabled=!!frozen()||busy();b.addEventListener('click',()=>resume(document.getElementById('studioOpen').value));return b;})()]:[]));
+  el.resume.replaceChildren(...(open.length?[h('label',{for:'studioOpen',class:'tiny',text:'Open drafts'}),(()=>{const s=h('select',{id:'studioOpen'},open.map(d=>h('option',{value:d.id,text:dname(d.id)+' (from v'+d.baseVersion+')'})));return s;})(),(()=>{const b=h('button',{type:'button',class:'btn',id:'studioResume',text:'Open draft'});el.openBtn=b;b.disabled=!!frozen()||busy();b.addEventListener('click',()=>resume(document.getElementById('studioOpen').value));return b;})()]:[]));
  }
  function rollbackGo(){
   const reason=el.rbReason.value.trim(),version=Number(el.rbVersion.value);el.rbMsg.textContent='';
-  if(!reason||Array.from(reason).length>200){el.rbMsg.textContent=!reason?'A reason is required.':'The reason is at most 200 characters.';el.rbMsg.className='studio-error';el.rbReason.focus();return;}
+  if(!reason||Array.from(reason).length>200){el.rbMsg.textContent=!reason?'A reason is required.':'The reason is at most 200 characters.';el.rbMsg.className='studio-error';flag(el.rbReason);replay(el.rbMsg,'studio-pop');el.rbReason.focus();return;}
   ask(el.rbGo,'Roll back to '+(version===0?'v0':'v'+version)+'?','This takes effect on the next interview; interviews in progress keep their version. Reason: '+reason,async()=>{
    try{await api('/admin/studio/rollback',{method:'POST',body:{version,reason}});}
    catch(e){el.rbMsg.textContent=e.message||'The rollback failed.';el.rbMsg.className='studio-error';return;}
@@ -371,7 +375,7 @@ function createStudio(){
  function skeleton(){
   el.banner=h('p',{id:'studioBanner',class:'studio-banner',role:'status'});
   el.frozenBox=h('div',{id:'studioFrozen',role:'status'});
-  el.newBtn=h('button',{type:'button',class:'btn primary',id:'studioNew',text:'New draft'});el.newBtn.addEventListener('click',newDraft);
+  el.newBtn=h('button',{type:'button',class:'btn primary',id:'studioNew',text:'Create draft'});el.newBtn.addEventListener('click',newDraft);
   el.resume=h('span',{class:'studio-resume'});
   el.rbVersion=h('select',{id:'studioRollbackVersion','aria-label':'Version to roll back to'});el.rbReason=h('input',{type:'text',id:'studioRollbackReason','aria-label':'Reason for the rollback (required)',placeholder:'Reason (required, up to 200 characters)'});
   el.rbGo=h('button',{type:'button',class:'btn',id:'studioRollbackGo',text:'Roll back…'});el.rbGo.addEventListener('click',rollbackGo);el.rbMsg=h('p',{class:'tiny',role:'status'});

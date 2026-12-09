@@ -66,3 +66,51 @@ option.muted{color:var(--g5)}
 .studio-test-banner{margin:0 0 12px;padding:8px 14px;border:2px solid var(--y);border-radius:12px;font-weight:700;letter-spacing:.04em;display:flex;gap:12px;align-items:center;justify-content:space-between}
 .spark{height:28px;width:120px;margin:0;gap:2px}
 @media(max-width:800px){.studio-work,.studio-grid{grid-template-columns:1fr}.studio-top{display:block}}
+
+/* Admin motion tokens and interaction polish (ATL-78). Admin views and the shared confirm dialog only: the orb, the sculpture and the voice view are untouched.
+   Only transform and opacity animate (the details height is the one progressive-enhancement exception). The global prefers-reduced-motion rule in styles.css
+   already sets animation:none and transition:none on everything; the block at the end repeats it for the pieces that rule cannot reach. */
+:root{--ease-out:cubic-bezier(0.22,1,0.36,1);--ease-spring:cubic-bezier(0.34,1.45,0.64,1);--dur-enter:300ms;--dur-press:150ms;--dur-release:240ms;--dur-shake:360ms;--err:#E5484D}
+@keyframes atlas-enter{from{opacity:0;transform:scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-from-right{from{opacity:0;transform:translateX(28px) scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-from-left{from{opacity:0;transform:translateX(-28px) scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-shake{0%,100%{transform:translateX(0)}16%{transform:translateX(-10px)}33%{transform:translateX(10px)}50%{transform:translateX(-6px)}66%{transform:translateX(6px)}83%{transform:translateX(-3px)}}
+/* Press: scale down fast, release with a soft spring. */
+#admin .btn,#confirmDialog .btn{transition:transform var(--dur-release) var(--ease-spring)}
+#admin .btn:active:not(:disabled),#confirmDialog .btn:active:not(:disabled){transform:scale(0.97);transition:transform var(--dur-press) var(--ease-out)}
+#admin .btn.primary:active:not(:disabled),#confirmDialog .btn.primary:active:not(:disabled){transform:scale(0.96)}
+/* Entrances: dialog, status lines, messages. Never from scale(0). */
+#confirmDialog[open]{animation:atlas-enter var(--dur-enter) var(--ease-out)}
+.studio-error,.studio-warn,.studio-pop,#studioMsg>p,#studioEvalOut>p,#healthOut>p{animation:atlas-enter var(--dur-enter) var(--ease-out)}
+/* Directional tab panels. The class is set by journey-ui.js on a tab change and removed on animationend. */
+#admin [role=tabpanel].tab-from-right{animation:atlas-slide-from-right var(--dur-enter) var(--ease-out)}
+#admin [role=tabpanel].tab-from-left{animation:atlas-slide-from-left var(--dur-enter) var(--ease-out)}
+/* Errors: shake AND a red border; the message text stays. Classes are set by studio-ui.js. */
+.studio-invalid{border-color:var(--err)!important;outline:1px solid var(--err)}
+.studio-shake{animation:atlas-shake var(--dur-shake) var(--ease-out)}
+/* No layout shift when a status line appears. */
+#studioMsg,#studioEvalOut,.studio-rollback [role=status]{min-height:1.6em}
+/* Numbers line up. */
+#admin .record-table,#admin .metric b,#admin .studio-counter,#admin .studio-slider-row input[type=number],#admin .studio-history,#studioGate{font-variant-numeric:tabular-nums}
+/* Stagger the first eight rows of the history and the health table; slightly uneven on purpose. */
+.studio-history li,#healthOut tbody tr{animation:atlas-enter var(--dur-enter) var(--ease-out) both}
+.studio-history li:nth-child(1),#healthOut tbody tr:nth-child(1){animation-delay:0ms}
+.studio-history li:nth-child(2),#healthOut tbody tr:nth-child(2){animation-delay:26ms}
+.studio-history li:nth-child(3),#healthOut tbody tr:nth-child(3){animation-delay:58ms}
+.studio-history li:nth-child(4),#healthOut tbody tr:nth-child(4){animation-delay:84ms}
+.studio-history li:nth-child(5),#healthOut tbody tr:nth-child(5){animation-delay:118ms}
+.studio-history li:nth-child(6),#healthOut tbody tr:nth-child(6){animation-delay:146ms}
+.studio-history li:nth-child(7),#healthOut tbody tr:nth-child(7){animation-delay:180ms}
+.studio-history li:nth-child(8),#healthOut tbody tr:nth-child(8){animation-delay:208ms}
+.studio-history li:nth-child(n+9),#healthOut tbody tr:nth-child(n+9){animation:none}
+/* Collapsible details animate their height where the browser supports it; elsewhere they open instantly. */
+@supports (interpolate-size:allow-keywords) and selector(::details-content){
+ .studio-rollback,.studio details{interpolate-size:allow-keywords}
+ .studio-rollback::details-content,.studio details::details-content{block-size:0;overflow:clip;transition:block-size var(--dur-enter) var(--ease-out),content-visibility var(--dur-enter) allow-discrete}
+ .studio-rollback[open]::details-content,.studio details[open]::details-content{block-size:auto}
+}
+@media(prefers-reduced-motion:reduce){
+ #admin .btn,#confirmDialog .btn,#admin .btn:active,#confirmDialog .btn:active{transition:none!important;transform:none!important}
+ .studio-rollback::details-content,.studio details::details-content{transition:none!important}
+ .studio-shake,.studio-pop,#confirmDialog[open],.studio-history li,#healthOut tbody tr,#admin [role=tabpanel]{animation:none!important}
+}

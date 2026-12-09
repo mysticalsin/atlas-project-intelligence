@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 981553,
-      "sha256": "22cd4a9a220383b7c96c536d0372e86ec728b46b6497080aadbbf2a9b839bbfc"
+      "bytes": 987553,
+      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 981553,
-      "sha256": "22cd4a9a220383b7c96c536d0372e86ec728b46b6497080aadbbf2a9b839bbfc"
+      "bytes": 987553,
+      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 981553,
-      "sha256": "22cd4a9a220383b7c96c536d0372e86ec728b46b6497080aadbbf2a9b839bbfc"
+      "bytes": 987553,
+      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 981553,
-      "sha256": "22cd4a9a220383b7c96c536d0372e86ec728b46b6497080aadbbf2a9b839bbfc"
+      "bytes": 987553,
+      "sha256": "0ab11f8661f763d139fc1635cf50f5bc20cbdd3a5f82a472e8bbfab7cb632e31"
     },
     {
       "path": "CLAUDE.md",
@@ -652,8 +652,8 @@
     },
     {
       "path": "DESIGN.md",
-      "bytes": 6130,
-      "sha256": "9ee0a555f73a86de5a8972805854328606235b231023e4dec638e21e523718b1"
+      "bytes": 7533,
+      "sha256": "6900f2a61fe82c980e4f105c788d80654df5723893ac6c2cb80f4d6cc35ddf67"
     },
     {
       "path": "Makefile",
@@ -958,7 +958,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 146,
-      "sha256": "bf1aa7e690272ef420a3e9383c5ca94f274cc8c6dc05a4b0d6223657d4cf32d5"
+      "sha256": "0c17f06fac3892c2ff3aed2ab56149392ef29b8e5781e5160b0238741cd27afc"
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
@@ -1023,7 +1023,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "ee85fd9af0852149d3bc5d424ac53cf910a0c93b81bbed6169ce18c64db5d82c"
+      "sha256": "05d8617a7937124381ae0b8ddab3887dd072efb2a86c6f31dcf61a05f0878abd"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -2452,8 +2452,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 387772,
-      "sha256": "cc5dabef5d5a2cbbe673c1f8cecae91431c662764c379086cdeb53d9bdfd04db"
+      "bytes": 388649,
+      "sha256": "ce5ecb9915d788dd91b694cc6d3ddbcc2313732bf3fcabc662255a1c22d013b3"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3037,13 +3037,13 @@
     },
     {
       "path": "src/journey-ui.js",
-      "bytes": 20149,
-      "sha256": "64311cbe8015b4ba66973da08334b2d93b5a80e20a6c427d1d62ff4a7f52827b"
+      "bytes": 20641,
+      "sha256": "e853829aaac0601f1dedd64414a8ef49cf7cbb54e80102535b4ddd8706bdb478"
     },
     {
       "path": "src/journey.css",
-      "bytes": 5210,
-      "sha256": "869a1f6d690ccad834e393b0bc2b4441d19fcea932ab64fcf4073c2e49c24cbc"
+      "bytes": 9917,
+      "sha256": "9482895b0b0ee060109c7b8f486a0059aecfef50e790e123f3f8fa816a80cf8a"
     },
     {
       "path": "src/office.js",
@@ -3142,8 +3142,8 @@
     },
     {
       "path": "src/studio-ui.js",
-      "bytes": 40324,
-      "sha256": "39adf9e408350b505399af380ff5841dc466ad971eeff010ac263e3869df89d7"
+      "bytes": 41125,
+      "sha256": "8f845df1b5079b234d44d5226ee771a3aa693beca6487362ddd2aba6a5879a55"
     },
     {
       "path": "src/styles.css",
@@ -3362,8 +3362,8 @@
     },
     {
       "path": "tests/interaction_studio_browser.py",
-      "bytes": 24441,
-      "sha256": "c0de4eff08bba8871da17bfc79da766cd329f1a4b2281bbbf977cdece311353a"
+      "bytes": 31391,
+      "sha256": "d49f513c1ec2f25462344c5690b1e90d683ef1d5429220f56a5e711b60819946"
     },
     {
       "path": "tests/jev_rating_browser.py",

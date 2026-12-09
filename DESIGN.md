@@ -17,7 +17,7 @@ UI design notes, written before a UI is built. Keep the selected dark Mantu inte
 ### Layout (desktop; it stacks on mobile)
 
 ```
-[ Active: v7 "Warmer opening" · published 9 Dec by Tony · Roll back ▾ ]   [ New draft from v7 ]
+[ Active: v7 "Warmer opening" · published 9 Dec by Tony · Roll back ▾ ]   [ Create draft from v7 ]
 ┌ Draft d-3f2a (from v7) ─ unsaved ● ──────────────────────────────┬ Preview ───────────────────┐
 │ Persona & tone        [textarea · 1,500 · counter]               │ Assembled prompt (read-only)│
 │ Probing style         [textarea]                                 │  editable parts highlighted │
@@ -74,3 +74,23 @@ History: v7 · v6 · v5 … author, date, note, eval summary, [View] [Roll back 
 - States: `loading → idle → dirty → saving → saved → validating → validated → evaluating → evaluated → publishable → publishing → published`, plus `error`.
 - Editing any field returns the draft to `dirty` and clears the evaluation, because the evaluation is tied to the draft hash.
 - It is unit-tested in `tests/studio-machine.test.js`.
+
+## Admin motion (ATL-78)
+
+Scope: the admin tabs, the Studio, Voice health and the shared confirm dialog. The orb, the sculpture and the voice view are not touched. Tokens live in `src/journey.css` as CSS custom properties.
+
+| Token | Value | Use |
+|---|---|---|
+| `--ease-out` | `cubic-bezier(0.22,1,0.36,1)` | every enter and press |
+| `--ease-spring` | `cubic-bezier(0.34,1.45,0.64,1)` | soft release of a pressed button |
+| `--dur-enter` | `300ms` | tab panels, dialog, status lines, rows |
+| `--dur-press` | `150ms` | button `:active`, scale 0.97 (0.96 for primary) |
+| `--dur-shake` | `360ms` | error shake: `translateX` 0, -10, 10, -6, 6, -3, 0 |
+
+- Enter from `scale(0.97)` and opacity 0, never from `scale(0)`. Only transform and opacity animate.
+- Tabs slide in from the side they sit on (Operations, Studio, Voice health); no cross-fade.
+- Errors shake, turn red and keep their text, so colour is never the only cue. The shake class is removed on `animationend`.
+- Collapsible `<details>` animate height only where `interpolate-size` is supported; elsewhere they open instantly.
+- History and health rows stagger 26 to 208 ms, first eight only.
+- `prefers-reduced-motion: reduce` turns all movement off; the red border and the message stay. There is no theme toggle, so no theme-switching rule.
+- Tables and metrics use tabular numerals. Status lines reserve their space so nothing jumps.

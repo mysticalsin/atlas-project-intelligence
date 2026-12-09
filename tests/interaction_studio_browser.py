@@ -75,7 +75,7 @@ def route_for(role, **bootextra):
             STATE['draft'] = body['data']; return r.fulfill(json=draft_view(body['data']))
         if m == 'POST' and path == f'/drafts/{DID}/validate':
             VALIDATES.append(body)
-            return r.fulfill(json={'hash': sha(STATE['draft']), 'errors': [], 'warnings': [{'path': 'turnEngine', 'msg': 'flux-en is English only.'}] if STATE['draft'].get('turnEngine') == 'flux-en' else [],
+            return r.fulfill(json={'hash': sha(STATE['draft']), 'errors': STATE.get('errors', []), 'warnings': [{'path': 'turnEngine', 'msg': 'flux-en is English only.'}] if STATE['draft'].get('turnEngine') == 'flux-en' else [],
                                    'preview': {'parts': PARTS, 'openingParts': [{'key': 'rule', 'locked': True, 'text': 'Opp ID rule.'}, {'key': 'invitation', 'locked': False, 'text': 'Tell me about a project.'}], 'talkerPolicy': '', 'opening': ''}})
         if m == 'POST' and path == f'/drafts/{DID}/eval':
             return r.fulfill(json={'passed': True, 'scenarios': 8, 'passedCount': 8, 'failed': [], 'hash': sha(STATE['draft']), 'results': []})
@@ -245,6 +245,57 @@ with sync_playwright() as pw:
     check('Voice health shows one row per config version with runs, completed %, gaps, stalls and end reasons',
           'v7' in row and '12' in row and '92%' in row and '850 ms' in row and '2,100 ms' in row and 'synthesizing 2' in row and 'client_end 11' in row)
     check('Voice health has the filters and the numbers-only footnote', hv.locator('#healthSandbox').count() == 1 and hv.locator('#healthRange').count() == 1 and 'Numbers only; no transcripts.' in hv.locator('#admin').inner_text())
+    # 11. motion and interaction polish (ATL-78): shared tokens, press, shake with kept message, directional tabs, reduced motion, tabular numerals
+    CSS = "([sel, prop]) => getComputedStyle(document.querySelector(sel))[prop]"
+    TOK = "(n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim()"
+    m = new_page(b); open_studio(m)
+    check('the motion tokens exist as CSS custom properties', m.evaluate(TOK, '--ease-out') == 'cubic-bezier(0.22,1,0.36,1)' and m.evaluate(TOK, '--dur-enter') == '300ms'
+          and m.evaluate(TOK, '--dur-press') == '150ms' and m.evaluate(TOK, '--dur-shake') == '360ms' and m.evaluate(TOK, '--ease-spring').startswith('cubic-bezier('))
+    def held_matrix(page, sel):
+        box = page.locator(sel).bounding_box(); page.mouse.move(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2); page.mouse.down(); page.wait_for_timeout(260)
+        t = page.evaluate(CSS, [sel, 'transform']); page.mouse.move(0, 0); page.mouse.up(); return t
+    check('a pressed button scales to 0.97 and a large primary button to 0.96', held_matrix(m, '#adminTab-ops') == 'matrix(0.97, 0, 0, 0.97, 0, 0)' and held_matrix(m, '#studioNew') == 'matrix(0.96, 0, 0, 0.96, 0, 0)')
+    check('the press runs 150 ms ease-out and the release is a spring', m.evaluate(CSS, ['#studioNew', 'transitionDuration']) == '0.24s' and 'cubic-bezier(0.34, 1.45' in m.evaluate(CSS, ['#studioNew', 'transitionTimingFunction']))
+    m.evaluate("() => { window.__cls = []; for (const el of document.querySelectorAll('[role=tabpanel]')) new MutationObserver(() => window.__cls.push(el.id + ':' + el.className)).observe(el, {attributes: true, attributeFilter: ['class']}); }")
+    m.locator('#adminTab-health').click(); m.wait_for_timeout(50)
+    m.locator('#adminTab-ops').click(); m.wait_for_timeout(50)
+    log = m.evaluate('window.__cls')
+    check('moving right slides the new panel in from the right, moving left from the left (no cross-fade)', 'adminPanel-health:tab-from-right' in log and 'adminPanel-ops:tab-from-left' in log)
+    m.evaluate("() => document.querySelector('#adminPanel-ops').classList.add('tab-from-right')")
+    check('the slide animation is transform and opacity from a start scale of 0.97', m.evaluate(CSS, ['#adminPanel-ops', 'animationName']) == 'atlas-slide-from-right' and m.evaluate(CSS, ['#adminPanel-ops', 'animationDuration']) == '0.3s')
+    m.evaluate("() => document.querySelector('#adminPanel-ops').classList.remove('tab-from-right')")
+    check('the metric numbers use tabular numerals', 'tabular-nums' in m.evaluate(CSS, ['#adminPanel-ops .metric b', 'fontVariantNumeric']))
+    m.locator('#adminTab-studio').click(); m.locator('#studioBanner').wait_for(); make_draft(m)
+    STATE['errors'] = [{'path': 'persona.style', 'msg': 'Persona style is too long.'}]
+    m.evaluate("() => { window.__shook = false; new MutationObserver(() => { if (document.querySelector('.studio-shake')) window.__shook = true; }).observe(document.body, {attributes: true, subtree: true, attributeFilter: ['class']}); }")
+    m.locator('#studioValidate').click(); m.locator('[data-path="persona.style"].studio-invalid').wait_for()
+    check('a validation error shakes the field, changes its border and keeps the message text',
+          m.evaluate('window.__shook') and 'Persona style is too long.' in m.locator('.studio-error').first.inner_text()
+          and m.evaluate(CSS, ['[data-path="persona.style"]', 'borderTopColor']) == 'rgb(229, 72, 77)')
+    m.evaluate("() => document.querySelector('[data-path=\"persona.style\"]').classList.add('studio-shake')")
+    check('the shake runs 360 ms', m.evaluate(CSS, ['[data-path="persona.style"]', 'animationName']) == 'atlas-shake' and m.evaluate(CSS, ['[data-path="persona.style"]', 'animationDuration']) == '0.36s')
+    m.locator('[data-path="persona.style"]').fill('Fixed.'); STATE['errors'] = []
+    check('editing the field clears the red border', m.locator('[data-path="persona.style"].studio-invalid').count() == 0)
+    m.locator('#studioRollback summary').click(); m.locator('#studioRollbackGo').click()
+    check('an empty rollback reason shakes, turns red and says why', m.locator('#studioRollbackReason.studio-invalid').count() == 1 and 'A reason is required.' in m.locator('#studioRollback [role=status]').inner_text())
+    m.locator('#studioRollbackReason').fill('Tone regression in the new greeting'); m.locator('#studioRollbackGo').click(); m.locator('#confirmDialog').wait_for(state='visible')
+    check('the confirm dialog enters with the shared scale and opacity animation', m.evaluate(CSS, ['#confirmDialog', 'animationName']) == 'atlas-enter')
+    m.locator('#confirmDialog button', has_text='Cancel').click()
+    m.locator('#adminTab-health').click(); m.locator('#healthOut table').wait_for()
+    check('the health table uses tabular numerals and its rows stagger in', 'tabular-nums' in m.evaluate(CSS, ['#healthOut td', 'fontVariantNumeric']) and m.evaluate(CSS, ['#healthOut tbody tr', 'animationName']) == 'atlas-enter')
+    check('no element id is used twice with a draft open and every tab built', m.evaluate("() => { const ids=[...document.querySelectorAll('[id]')].map(e => e.id); return ids.length === new Set(ids).size; }"))
+    # reduced motion: everything above is instant, the colour and text error cues stay
+    rm = new_page(b); rm.emulate_media(reduced_motion='reduce'); open_studio(rm); make_draft(rm)
+    STATE['errors'] = [{'path': 'persona.style', 'msg': 'Persona style is too long.'}]
+    rm.locator('#studioValidate').click(); rm.locator('[data-path="persona.style"].studio-invalid').wait_for(); STATE['errors'] = []
+    rm.evaluate("() => document.querySelector('[data-path=\"persona.style\"]').classList.add('studio-shake')")
+    check('reduced motion: the shake has no animation but the red border and the message stay', rm.evaluate(CSS, ['[data-path="persona.style"]', 'animationName']) == 'none'
+          and rm.evaluate(CSS, ['[data-path="persona.style"]', 'borderTopColor']) == 'rgb(229, 72, 77)' and 'Persona style is too long.' in rm.locator('.studio-error').first.inner_text())
+    check('reduced motion: the press and tab transitions take 0 s', rm.evaluate(CSS, ['#studioNew', 'transitionDuration']) == '0s' and held_matrix(rm, '#adminTab-ops') == 'none')
+    rm.evaluate("() => document.querySelector('#adminPanel-ops').classList.add('tab-from-left')")
+    check('reduced motion: the tab slide and the history stagger are off', rm.evaluate(CSS, ['#adminPanel-ops', 'animationName']) == 'none' and rm.evaluate(CSS, ['.studio-history li', 'animationName']) == 'none')
+    rm.locator('#studioRollback summary').click(); rm.locator('#studioRollbackReason').fill('x'); rm.locator('#studioRollbackGo').click(); rm.locator('#confirmDialog').wait_for(state='visible')
+    check('reduced motion: the confirm dialog opens without animation', rm.evaluate(CSS, ['#confirmDialog', 'animationName']) == 'none')
     check('no page errors', not ERR)
     if ERR: print(ERR)
     b.close()
