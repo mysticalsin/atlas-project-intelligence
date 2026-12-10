@@ -78,6 +78,11 @@ already knows.
 - Never automatic: a reviewer or presales user approves each write, the same pattern as Teams outreach. The note is
   shown before it is sent. Private memory, drafts and withdrawn stories can never be written.
 - Audit line per write (who approved, which opportunity ref, which story ids), no note text in logs.
+- Review fixes (2026-12-10): the opportunity ref, the outcome read-back and the note are for the bid author's view only (owner or admin); a reviewer's
+  masked view of another person's bid gets no ref and 403 `not_author`. After the CRM accepts a note, the Worker records it in the library through the
+  system word `crm-sent` (digest and time on the bid, one hash-chained audit row with provider, story ids and digest, never the text); a browser cannot
+  reach that word. A send whose digest equals the last recorded one is 409 `already_sent` with no CRM call and no rate-limit spend; a failed send records
+  nothing. If recording fails after a successful send, the CRM result is still returned and `CRM:SENT_NOT_RECORDED` is logged.
 
 ### ATL-124 ATLAS as a source: API and MCP
 

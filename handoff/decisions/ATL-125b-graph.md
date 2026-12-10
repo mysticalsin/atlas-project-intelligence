@@ -66,7 +66,11 @@ Errors are codes only: `auth` (401, 403, a rejected credential, a missing token)
   not stored (the key is the sign-in address, already held in the profile).
 - Rows are tenant-scoped, covered by the existing subject erasure (the directory rows are removed by key) and removed by the daily
   housekeeping when not refreshed for 30 days (`graphCachePurged` in the daily counts).
-- A person who is not found is stored as an empty row for the window, so a deleted or hidden account is not re-queried every read.
+- Review fix (2026-12-10): the lookup is by the verified oid, but the row key is the sign-in email claim, which is not verified for a B2B guest. A row is
+  written only when Graph's own `mail` or `userPrincipalName` for that oid (trimmed, case-insensitive) equals the key. Otherwise nothing is written, the
+  attempt counts for the window, and the `graph_lookup` metric carries `reason: GRAPH:IDENTITY_MISMATCH` (no address, no name).
+- A person who is not found is a miss for the window (in memory) and nothing is stored: a not-found answer cannot confirm the key, and an empty row
+  could blank the owner of that address. After an object restart such a person may be looked up once more.
 
 ## Refresh
 

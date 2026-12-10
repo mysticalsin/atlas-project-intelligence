@@ -15,10 +15,12 @@ Entra sends `PATCH active=false` or `DELETE`. ATLAS then (1) refuses that person
 | Name | Meaning |
 |---|---|
 | `SCIM_ENABLED` | `1` turns it on. Needs `IDENTITY_SOURCE` = `entra` or `entra-direct`, else the endpoint is a 404. |
-| `SCIM_TOKEN` (secret) | Bearer secret, at least 32 characters; shorter or missing is a 503 naming `SCIM_TOKEN`. One per deployment. |
+| `SCIM_TOKEN` (secret) | Bearer secret, at least 32 characters; shorter or missing is a 503. One per deployment. |
 | `SCIM_TENANT` | The tenant GUID SCIM provisions; must be in `ENTRA_TENANTS`. SCIM writes only this tenant. |
 
 The admin Integrations report gets one row, `provisioning: { status: on | off | BLOCKED_EXTERNAL, needs }`.
+
+Review fix (2026-12-10): the 503 for an incomplete configuration is answered before the bearer check, so it names no setting ("SCIM is not configured."). The missing names are in the security log, one `internal_error` line each with reason `CONFIG:SCIM:<NAME>` (never a value), and in the admin report's `needs`.
 
 Authentication note: Entra's provisioning "secret token" for a non-gallery app is a static bearer. UNVERIFIED: Entra also documents an OAuth
 client-credentials option for SCIM provisioning; if IT prefers it, it could replace the static token later (the endpoint would verify an Entra app-only
@@ -68,7 +70,9 @@ token the way `src/api-caller.js` does). Not built.
 ## Not covered (open)
 
 - An interview WebSocket already connected keeps running until it ends (at most the session limit); only new connections are refused.
-- Teams bot and Teams tab paths identify people through Microsoft 365, not through this check; they rely on the account being disabled in Entra.
+- Teams tab: a static launcher with no data; it opens the signed-in page, which is checked. The Teams bot is checked since the 2026-12-10 review fix: an event
+  whose actor (directory tenant : aadObjectId) is deprovisioned gets the same 403 `BLOCKED` answer, is not forwarded to `teams-event`, and is logged as
+  `subject_blocked` / `SCIM_DEPROVISIONED` with no subject. Same fail mode as the page (`SCIM:CHECK_UNAVAILABLE`, nobody blocked).
 - Invitations created later for a leaver (the daily scan from staffing rows) are not suppressed; a reviewer approves every send, and the person cannot sign in.
 - Groups are not provisioned (`GET /Groups` is an empty list). Roles still come from app roles in the token.
 - No rate limit on failed SCIM authentication (a 32+ character secret compared by digest); put a Cloudflare rate-limiting rule on `/scim/v2/*` if wanted.
