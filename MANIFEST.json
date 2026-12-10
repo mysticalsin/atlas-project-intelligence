@@ -1322,8 +1322,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 161761,
-      "sha256": "3601aead177cae6175ff70f24ecc682d68c1faded8e1dd220cc993839414d180"
+      "bytes": 161938,
+      "sha256": "63e4ea9086199f3a51d01c1c54bc49d802f3224cd977bcbe3a9160e6ca32a154"
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
@@ -1347,8 +1347,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-plan.js",
-      "bytes": 13040,
-      "sha256": "142a85ac69e3de63f57ac7ea4316f1883e7a5240ab5285cbc44f5899d9d5d0b7"
+      "bytes": 13053,
+      "sha256": "e03fe5432fd9093a8af64a0e5457f685ea84684fff705f276643ad29d9d4b40e"
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-routes.js",
@@ -1407,8 +1407,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/profile.js",
-      "bytes": 55290,
-      "sha256": "bbfb75f449f3f482a613d055e8ff8dab5a7de926e91287f9a1d4b11846af7cd0"
+      "bytes": 56767,
+      "sha256": "1a89eaa9d8daab24856b2523d31073d1f91f93694a4135f6840a7dcddef0838b"
     },
     {
       "path": "deploy/cloudflare-edge/src/publication.js",
@@ -1972,8 +1972,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/graph-directory.test.js",
-      "bytes": 14358,
-      "sha256": "9e65e47353649d6ad3a26a248c24f123679afc424b4765c22c57c12f913cd238"
+      "bytes": 19890,
+      "sha256": "727569180c00742a95854def3d2ec696ea379c4fa29a2bb160e955715b70a4ff"
     },
     {
       "path": "deploy/cloudflare-edge/test/graph-routes.test.js",
@@ -3227,8 +3227,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 470861,
-      "sha256": "509c6707486708112e09eef1ba222c9f0238b629089924f51ba8e086538fe544"
+      "bytes": 471697,
+      "sha256": "87cbe804ec2ac205b1f00932c7045fd1195493ec13e96c3bc2ad493e7f629d28"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3332,8 +3332,8 @@
     },
     {
       "path": "handoff/decisions/ATL-125b-graph.md",
-      "bytes": 7948,
-      "sha256": "b1f23b649fdfe3805df0491b318eb8b4f70a3bab62f396c75d7c43bc0965ca88"
+      "bytes": 8708,
+      "sha256": "f92b70764a995e11233f546e6ec85c17655d556bd7c387f70454ad910007b894"
     },
     {
       "path": "handoff/decisions/ATL-125b-scim.md",

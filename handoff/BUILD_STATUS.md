@@ -2145,3 +2145,9 @@ Fresh read-only reviewer on `git diff fa038c6...HEAD`: 0 high, 2 medium, 5 low, 
 - **L5** the Teams bot path skipped the SCIM lockout: a deprovisioned actor gets 403 `BLOCKED`, nothing forwarded (`teams-routes.js`).
 - **L6/L7** an approved note could be replayed and was audited only in a log line: system word `crm-sent` records `crm_sent_digest`/`crm_sent_at` on the bid and one hash-chained library audit row (provider, story ids, digest, never text); the same digest again is 409 `already_sent` with no CRM call; a browser cannot reach the word (guard test). `audit_crm_write` log line kept.
 Not changed, recorded: L4 SCIM lockout fails open on a store error for a subject the isolate has not seen (owner decision; one-line switch); the directory read side still selects rows by the sign-in address, so a B2B guest whose unverified `email` claim names another person could read that person's stored name, title and manager (pre-existing for DNA rows too; follow-up: key reads on a verified address or `oid`); Salesforce note write is two calls and can leave an unlinked note.
+
+### 2026-12-10: PR #172 merged; directory reads bound to the verified oid; PR #173 opened
+
+- PR #172 merged at its reviewed head (`04f6550`, CI green). This branch pushed as PR #173, retargeted to `main`.
+- Review follow-up (commit 0a01821): the person's own directory row is served only when its stored Entra objectId matches the reader's verified oid; a mismatch is treated as absent and logs `DIRECTORY:OID_MISMATCH` with no address or name. Graph rows now store `entra_oid` (additive column, migration `directory-entra-oid`, tenant-copy list). DNA rows keyed `oid:<oid>` were already bound. Residual: DNA push, CSV export and pull-by-email rows carry no oid and keep the address match (pinned by a test). Access mode (address verified by Access) is unchanged.
+- Gates: edge 2137 tests, 2132 pass, 0 fail, 5 skipped; root 486 pass.
