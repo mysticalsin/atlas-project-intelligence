@@ -465,19 +465,22 @@ const graphAttempts = new WeakMap(); // per LibraryStore instance: key -> { at, 
 const GRAPH_ATTEMPTS_MAX = 2000;
 async function graphRefresh(lib, env, deps, key, oid, tenant, now) {
   const t0 = Date.now(), attempts = graphAttempts.get(lib), at = Date.parse(now);
-  let outcome = 'ok', row;
+  let outcome = 'ok', row, reason = '';
   try { row = await graphClient(env, deps).lookup(oid); }
   catch (e) { outcome = e?.code === 'not_found' ? 'not_found' : (e?.code || 'upstream'); }
+  // Review fix: the key is the sign-in email claim (not verified for a B2B guest); the oid is verified. A row is written only when Graph's own
+  // mail or userPrincipalName for this oid IS the key. Otherwise (another address, or not found) nothing is written for the key, and the
+  // attempt still counts for the window. The reason is a code only: no address, no name.
+  if (outcome === 'ok' && validEmail(row?.mail) !== key && validEmail(row?.upn) !== key) { outcome = 'mismatch'; reason = 'GRAPH:IDENTITY_MISMATCH'; }
   try {
-    if (outcome === 'ok' || outcome === 'not_found') {
-      const r = outcome === 'ok' ? row : { name: '', givenName: '', title: '', managerName: '', managerEmail: '' };
-      const mgr = validEmail(r.managerEmail);
+    if (outcome === 'ok') {
+      const mgr = validEmail(row.managerEmail);
       lib.housekeeping('graph-cache', () => lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
-        VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`, key, str(r.name, 100), str(r.givenName, 40), str(r.title, 100), str(r.managerName, 100), mgr && mgr !== key ? mgr : '', now, tenant));
+        VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`, key, str(row.name, 100), str(row.givenName, 40), str(row.title, 100), str(row.managerName, 100), mgr && mgr !== key ? mgr : '', now, tenant));
       attempts?.set(key, { at, error: false });
-    } else attempts?.set(key, { at, error: true });
+    } else attempts?.set(key, { at, error: outcome !== 'not_found' && outcome !== 'mismatch' });
   } catch { attempts?.set(key, { at, error: true }); outcome = 'failed'; }
-  console.log(JSON.stringify({ atlas_metric: 'graph_lookup', ms: Date.now() - t0, outcome })); // a number and a code only
+  console.log(JSON.stringify({ atlas_metric: 'graph_lookup', ms: Date.now() - t0, outcome, ...(reason ? { reason } : {}) })); // a number and codes only
 }
 function graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) {
   const key = validEmail(user.mail), oid = oidOf(user.email), tenant = tenantKey(user), at = Date.parse(now);

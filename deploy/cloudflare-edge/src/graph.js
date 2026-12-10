@@ -63,7 +63,9 @@ export function graphClient(env = {}, deps = {}) {
     // The person's own record: the admin connection test and the first half of lookup.
     getUser: oid => run(async () => {
       const u = object(await call('users.get', need(oid, 'users.get'), USER_SELECT), 'users.get');
-      return { name: str(u.displayName, 100), givenName: str(u.givenName, 40), title: str(u.jobTitle, 100), mail: validEmail(u.mail) || validEmail(u.userPrincipalName) || '' };
+      // upn: kept apart so a caller can check that this oid owns an address (mail or userPrincipalName), as the directory row key needs.
+      return { name: str(u.displayName, 100), givenName: str(u.givenName, 40), title: str(u.jobTitle, 100), mail: validEmail(u.mail) || validEmail(u.userPrincipalName) || '',
+        upn: validEmail(u.userPrincipalName) };
     }),
     // The person's manager, or null when there is none (Graph answers 404 for a user without one).
     getManager: oid => run(async () => {

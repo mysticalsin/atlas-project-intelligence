@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as profile from '../src/profile.js';
-import { Library } from './hold.js';
+import { Library, sqlOf } from './hold.js';
 import { memorySql } from './sqlite.js';
 import { fakeFetch, jsonRes, assertNoLeak } from './connectors-fake.js';
 
@@ -27,7 +27,7 @@ function world(handler) {
     try { return await profile.resolveProfile(t.l, env, user, {}, { fetcher: t.fetch, waitUntil: p => t.pending.push(p), graphDeps: { fetch: t.fetch, tokens: new Map(), sleep: async () => {} } }); }
     finally { console.log = prev; }
   };
-  t.settle = async () => { const p = t.pending.splice(0); await Promise.all(p); };
+  t.settle = async () => { const p = t.pending.splice(0), prev = console.log; console.log = (...a) => t.logs.push(a.join(' ')); try { await Promise.all(p); } finally { console.log = prev; } };
   return t;
 }
 const SCAN = { tenantEnforced: true, tenant: TID };
@@ -76,11 +76,52 @@ test('a failed lookup is not retried inside the window and stores nothing; the s
   t.clock += 25 * HOUR; await t.resolve(); assert.equal(t.pending.length, 1, 'tried again after the window');
 });
 
-test('a person Graph does not know is a cached miss (empty row) for the window', async () => {
+// Review fix: a not-found answer cannot confirm the address the row is keyed by, so it writes nothing (an empty row keyed by an unchecked
+// sign-in address would blank whoever owns that address). It is still a miss for the window: no second lookup.
+test('a person Graph does not know is a miss for the window: nothing is stored, the state reads not_found', async () => {
   const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : jsonRes({}, 404)));
   await t.resolve(); await t.settle();
-  const [row] = stored(t); assert.equal(row.name, ''); assert.equal(row.manager_email, '');
-  const calls = t.fetch.calls.length; await t.resolve(); assert.equal(t.fetch.calls.length, calls);
+  assert.equal(stored(t).length, 0);
+  const calls = t.fetch.calls.length, again = await t.resolve(); assert.equal(t.fetch.calls.length, calls); assert.equal(t.pending.length, 0);
+  assert.deepEqual(again.sources.find(s => s.id === 'graph'), { id: 'graph', state: 'not_found' });
+});
+
+// Review fix (ATL-125b): the lookup is by the verified oid, but the row is keyed by the sign-in email claim, which is not verified for a
+// B2B guest. A row is written only when Graph's own mail or userPrincipalName for that oid is the key; otherwise nothing is written.
+const VICTIM = 'victim@example.com';
+const seedVictim = (t, at) => { profile.ensure(t.l); sqlOf(t.l).exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
+  VALUES (?, 'graph', 'Vic Tim', 'Vic', 'Chief Financial Officer', 'Real Boss', 'real.boss@example.com', 'pull', ?, ?)`, VICTIM, at, TID); };
+test('a guest whose email claim names someone else cannot overwrite that person\'s row: Graph says guest@, nothing is written, a mismatch reason is logged', async () => {
+  const GUEST = { ...USER, displayName: 'Gus Guest', jobTitle: 'Intruder', mail: 'guest@partner.example', userPrincipalName: 'guest_partner.example#EXT#@tenant.onmicrosoft.com' };
+  const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : c.url.includes('/manager') ? MANAGER : GUEST));
+  const old = new Date(Date.parse(NOW) - 2 * DAY).toISOString();
+  seedVictim(t, old);
+  const guest = { ...ALEX, mail: VICTIM };
+  await t.resolve(GRAPH, guest); assert.equal(t.pending.length, 1, 'the stale row schedules one lookup'); await t.settle();
+  const [row] = stored(t);
+  assert.deepEqual([row.key, row.name, row.title, row.manager_email, row.fetched_at], [VICTIM, 'Vic Tim', 'Chief Financial Officer', 'real.boss@example.com', old], 'the victim row is untouched');
+  assert.equal(stored(t).length, 1, 'no row for any other key either');
+  const metric = t.logs.map(l => { try { return JSON.parse(l); } catch { return null; } }).find(x => x?.atlas_metric === 'graph_lookup');
+  assert.equal(metric.reason, 'GRAPH:IDENTITY_MISMATCH');
+  assertNoLeak(assert, [t.logs], [VICTIM, 'guest@partner.example', 'Gus Guest', 'Vic Tim', 'Intruder', OID]);
+  const calls = t.fetch.calls.length; await t.resolve(GRAPH, guest);
+  assert.equal(t.pending.length, 0, 'the mismatch counts as this subject\'s lookup for the window'); assert.equal(t.fetch.calls.length, calls);
+});
+
+test('the address check is case-insensitive and trimmed, and the userPrincipalName counts when mail is another address', async () => {
+  for (const u of [{ mail: '  Alex.Martin@EXAMPLE.com ', userPrincipalName: 'x@tenant.onmicrosoft.com' }, { mail: 'alias@example.com', userPrincipalName: 'ALEX.MARTIN@example.com' }]) {
+    const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : c.url.includes('/manager') ? MANAGER : { ...USER, ...u }));
+    await t.resolve(); await t.settle();
+    const [row] = stored(t); assert.equal(row?.key, 'alex.martin@example.com', JSON.stringify(u)); assert.equal(row.name, 'Alex Martin');
+  }
+});
+
+test('a Graph not-found for a guest claiming another address does not blank that person\'s row', async () => {
+  const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : jsonRes({}, 404)));
+  const old = new Date(Date.parse(NOW) - 2 * DAY).toISOString();
+  seedVictim(t, old);
+  await t.resolve(GRAPH, { ...ALEX, mail: VICTIM }); await t.settle();
+  const [row] = stored(t); assert.deepEqual([row.name, row.title, row.fetched_at], ['Vic Tim', 'Chief Financial Officer', old]);
 });
 
 test('no lookup unless: production data mode, the person is in the Graph tenant, the oid is a GUID, config complete', async () => {

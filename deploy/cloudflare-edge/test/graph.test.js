@@ -42,7 +42,7 @@ test('graphConfig: names only, never a value; the tenant must be a GUID in ENTRA
 test('lookup: one token request, then exactly the two permitted reads with $select, bearer token, no redirect following', async () => {
   const f = graph(), deps = makeDeps(f), c = graphClient(ENV, deps);
   const row = await c.lookup(OID);
-  assert.deepEqual(row, { name: 'Alex Martin', givenName: 'Alex', title: 'Consultant', mail: 'alex.martin@example.com', managerName: 'Bea Boss', managerEmail: 'bea.boss@example.com' });
+  assert.deepEqual(row, { name: 'Alex Martin', givenName: 'Alex', title: 'Consultant', mail: 'alex.martin@example.com', upn: 'alex.martin@example.com', managerName: 'Bea Boss', managerEmail: 'bea.boss@example.com' });
   assert.equal(f.calls.length, 3);
   const [tok, user, mgr] = f.calls;
   assert.equal(tok.url, `https://login.microsoftonline.com/${TID}/oauth2/v2.0/token`);
@@ -57,7 +57,7 @@ test('lookup: one token request, then exactly the two permitted reads with $sele
 test('only the selected fields are kept: extra Graph properties never reach the row', async () => {
   const f = graph({ user: () => ({ ...USER, mobilePhone: '+33 600000000', department: 'Secret', onPremisesSamAccountName: 'x' }), manager: () => ({ ...MANAGER, mobilePhone: '+33 7' }) });
   const row = await graphClient(ENV, makeDeps(f)).lookup(OID);
-  assert.deepEqual(Object.keys(row).sort(), ['givenName', 'mail', 'managerEmail', 'managerName', 'name', 'title']);
+  assert.deepEqual(Object.keys(row).sort(), ['givenName', 'mail', 'managerEmail', 'managerName', 'name', 'title', 'upn']);
   assert.equal(JSON.stringify(row).includes('600000000'), false);
 });
 
