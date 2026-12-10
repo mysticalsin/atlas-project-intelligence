@@ -2051,3 +2051,10 @@ winloop.js:68 1
 - UI: Personality and skills section in the Studio draft form (segmented radio dials, skills with on/off, add, edit, delete, copy to customise, inline server errors), "Start a draft from preset" button, evaluation button shows the scenario count. Page rebuilt, `PAGE_SHA256.txt` line 1 and `csp.generated.js` regenerated.
 - Tests: `deploy/cloudflare-edge/test/personality-skills.test.js` (31), `tests/interaction_studio_browser.py` extended (py_compile only here: Chromium cannot launch in the sandbox).
 - Not verified: a real model's behaviour under the Challenging preset (evaluation uses deterministic rules and a fake talker), the browser test in Chromium, layout and mobile appearance.
+
+## 2026-12-09: review fixes and ATL-115 merged, gates before the PR
+- Merged on `day1/atl-00-03-05-foundations`: independent-review fixes F2/F3/F8/F9 (migration), F1/F11 (restore, F7 pinned by a test), F4/F5/F6/F10 (erasure and deletes across both objects), and ATL-115 (personality and skills).
+- Integration fixes found at merge: `test/sealed-rights.test.js` starts its migration as the operator with `ATLAS_MIGRATION_ENABLED=1` (the F2 contract); `tests/interaction_studio_browser.py` gives the added alternates real text (the mock now answers through the real validate), clears the shared call log before the ATL-115 section, and reads the `<pre>` of View the instructions (Chromium's innerText of `<details>` leaves its content out).
+- ATL-115 is now verified in Chromium: `interaction_studio_browser` 96 pass (dials, keyboard, preset draft, custom skill, inline refusals, preview blocks, 11 scenarios, phone width, no own animation).
+- Gates: edge 1,780 tests, 1,776 pass, 0 fail, 4 skip; root 457; pytest 31; `verify_page_build.sh` 0; `dev/migrate-local.mjs` verified equal; `dev/restore-drill.mjs` 15 of 15; browsers 28 suites, 940 pass, 0 fail; real-HTTP smoke against `dev/local-server.mjs --tenant` 12 of 12.
+- Open for Tony: whether to require `TEAMS_TENANT_ID == ATLAS_SYSTEM_TENANT` under tenant routing (F7 residual), plus the earlier staging, Workers AI, Kev host and migration decisions. Nothing deployed; pushed to GitHub only.
