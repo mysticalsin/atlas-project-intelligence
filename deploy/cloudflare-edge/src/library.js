@@ -443,6 +443,7 @@ export const MIGRATIONS = freezeMap({
   'gap-tenant': "ALTER TABLE gap_requests ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
   'confirmation-tenant': "ALTER TABLE confirmation_requests ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
   'bids-tenant': "ALTER TABLE bids ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
+  'bids-opportunity-ref': 'ALTER TABLE bids ADD COLUMN opportunity_ref TEXT', // ATL-122: { provider, id } of the CRM opportunity, nothing else
   'drop-profiles': 'DROP TABLE profiles',
   'rename-profiles': 'ALTER TABLE profiles_v2 RENAME TO profiles',
   'drop-profiles-v2': 'DROP TABLE profiles_v2',

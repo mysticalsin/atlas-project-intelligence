@@ -3,6 +3,9 @@
 //   integrationsReport(env)   GET /api/admin/integrations: statuses only, no network call
 //   crmTestPlan(env)          POST /api/admin/integrations/crm/test: one searchAccounts('', {limit: 1}) -> {ok, ms} | {ok: false, code}
 //   crmReadPlan(kind, url, env)  GET /api/crm/accounts and /api/crm/opportunities: normalised items only
+//   crmPublicStatus(env)      GET /api/crm/status: { status, provider, write } from config only (ATL-122)
+//   crmOutcomePlan(ref, env)  GET /api/library/bids/:id/crm: one getOpportunity -> stage and won/lost/open (ATL-122)
+//   crmNoteSendPlan(ref, text, env)  POST /api/library/bids/:id/crm-note: exactly one addOpportunityNote, never retried (ATL-123)
 // A plan is { refuse: {status, body} } (nothing was spent) or { run(deps) } (the caller spends the rate limit, then runs it).
 import { crmClient, crmStatus, crmTenantNeeds } from './index.js';
 import { ConnectorError } from './http.js';
@@ -60,3 +63,41 @@ export function crmReadPlan(kind, url, env = {}) {
     } catch (e) { return failure(e); }
   } };
 }
+
+// ---- ATL-122/123 ------------------------------------------------------------------------------------------------------------------------
+// Config only: no CRM call and no rate-limit spend. `write` is 'approval' only when the CRM is on, CRM_WRITE_ENABLED is exactly 1 and the
+// provider can write (the generic REST adapter never can); otherwise 'off'. `status` is on | off | BLOCKED_EXTERNAL, as in the admin report.
+export function crmPublicStatus(env = {}) {
+  const s = crmStatus(env);
+  return { status: s.status, provider: s.provider, write: s.status === 'on' && s.capabilities.includes('notes.write') ? 'approval' : 'off' };
+}
+
+// A ref stored on a bid names the provider that was connected when it was saved: if the deployment now uses another CRM, it is not read or written.
+const changed = (ref, s) => (ref?.provider !== s.provider ? { status: 409, body: { error: 'This bid points at a different CRM than the connected one.', code: 'crm_changed' } } : null);
+
+export function crmOutcomePlan(ref, env = {}) {
+  const s = crmStatus(env);
+  if (s.status !== 'on') return { refuse: blocked(s) };
+  const gone = changed(ref, s); if (gone) return { refuse: gone };
+  return { async run(deps) {
+    try {
+      const o = await crmClient(env, deps).getOpportunity(ref.id);
+      return { status: 200, body: { provider: o.ref.provider, id: o.ref.id, name: o.name, stage: o.stage, status: o.status, closeDate: o.closeDate, url: o.url }, headers: {} };
+    } catch (e) { return failure(e); }
+  } };
+}
+
+// The only caller of addOpportunityNote. The text is whatever the library built; the Worker route has already compared the approved digest to it.
+// One call. A write is never retried (connectorFetch does not retry a `.write` op) and a failure is the code only.
+export function crmNoteSendPlan(ref, text, env = {}) {
+  const s = crmStatus(env);
+  if (s.status !== 'on') return { refuse: blocked(s) };
+  if (env.CRM_WRITE_ENABLED !== '1') return { refuse: writeOff() };
+  if (!s.capabilities.includes('notes.write')) return { refuse: { status: 503, body: { error: 'The connected CRM is read only: ATLAS cannot add a note.', code: 'read_only' } } };
+  const gone = changed(ref, s); if (gone) return { refuse: gone };
+  return { async run(deps) {
+    try { await crmClient(env, deps).addOpportunityNote(ref.id, text); return { status: 200, body: { ok: true, at: new Date(deps?.now ? deps.now() : Date.now()).toISOString() }, headers: {} }; }
+    catch (e) { const f = failure(e); return { ...f, body: { ok: false, ...f.body } }; }
+  } };
+}
+export const writeOff = () => ({ status: 503, body: { error: 'CRM write-back is off. The deployment setting CRM_WRITE_ENABLED must be 1.', setting: 'CRM_WRITE_ENABLED' } });

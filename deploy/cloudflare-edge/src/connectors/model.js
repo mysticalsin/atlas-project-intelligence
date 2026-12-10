@@ -42,7 +42,7 @@ export function normaliseOpportunity(provider, f) {
   if (!ref || !name) return null;
   const currency = String(f.currency ?? '').trim().toUpperCase();
   return {
-    ref, accountRef: refOf(provider, f.accountRef), name, stage: str(f.stage, 100), status: ['open', 'won', 'lost'].includes(f.status) ? f.status : 'open',
+    ref, accountRef: refOf(provider, f.accountRef), accountName: str(f.accountName, 200), name, stage: str(f.stage, 100), status: ['open', 'won', 'lost'].includes(f.status) ? f.status : 'open',
     closeDate: day(f.closeDate), amount: amountOf(f.amount), currency: /^[A-Z]{3}$/.test(currency) ? currency : '', description: para(f.description, 2000), url: url(f.url),
   };
 }

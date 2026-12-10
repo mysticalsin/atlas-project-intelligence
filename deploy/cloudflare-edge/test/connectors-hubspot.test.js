@@ -52,7 +52,7 @@ test('searchOpportunities: deals/search, account filter (association filter UNVE
   assert.equal(c.url, 'https://api.hubapi.com/crm/objects/2026-09/deals/search');
   assert.deepEqual(JSON.parse(c.body), { filterGroups: [{ filters: [{ propertyName: 'dealname', operator: 'CONTAINS_TOKEN', value: '*big*' }, { propertyName: 'dealname', operator: 'CONTAINS_TOKEN', value: '*deal*' }, { propertyName: 'associations.company', operator: 'EQ', value: '101' }] }], properties: DEAL_PROPS, limit: 3 });
   assert.deepEqual(out.map(o => o.status), ['open', 'won', 'lost']);
-  assert.deepEqual(out[0], { ref: { provider: 'hubspot', id: '55' }, accountRef: null, name: 'Big deal', stage: 'appointmentscheduled', status: 'open', closeDate: '2026-11-30', amount: 1250.5, currency: 'EUR', description: 'Brief', url: '' });
+  assert.deepEqual(out[0], { ref: { provider: 'hubspot', id: '55' }, accountRef: null, accountName: '', name: 'Big deal', stage: 'appointmentscheduled', status: 'open', closeDate: '2026-11-30', amount: 1250.5, currency: 'EUR', description: 'Brief', url: '' });
   await assert.rejects(client.searchOpportunities({ accountId: 'x' }), e => e.code === 'not_found');
 });
 

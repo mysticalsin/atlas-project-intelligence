@@ -1,5 +1,5 @@
 // ATL-120: the shared plumbing every CRM adapter uses. Nothing here knows a vendor.
-//   connectorFetch  bounded fetch: timeout, at most 2 retries on 429/503 (Retry-After honoured, capped at 10 s), typed errors,
+//   connectorFetch  bounded fetch: timeout, at most 2 retries on 429/503 (Retry-After honoured, capped at 10 s; none for a `.write` op), typed errors,
 //                   one metric line per call, redirects never followed
 //   ConnectorError  a code and a status. The message never carries a response body, a URL, a query or a token.
 //   checkUrl        the SSRF guard: https only, no credentials or port, a per-provider host rule
@@ -84,6 +84,7 @@ const STATUS_CODE = { 401: 'auth', 403: 'forbidden', 404: 'not_found', 429: 'rat
 export async function connectorFetch(deps, { provider, op, url, init = {}, timeoutMs, rule = provider }) {
   const d = withDefaults(deps), start = d.now(), where = { provider, op };
   let status = 0, retries = 0;
+  const maxRetries = /\.write$/.test(String(op)) ? 0 : MAX_RETRIES; // a write is never retried automatically: a person decides whether to send again
   const run = async () => {
     checkUrl(rule, url, where);
     for (let attempt = 0; ; attempt++) {
@@ -93,7 +94,7 @@ export async function connectorFetch(deps, { provider, op, url, init = {}, timeo
       try {
         res = await d.fetch(url, { ...init, redirect: 'manual', signal: ctl.signal });
         status = res.status;
-        if (RETRYABLE.has(status) && attempt < MAX_RETRIES) { await res.text().catch(() => ''); }
+        if (RETRYABLE.has(status) && attempt < maxRetries) { await res.text().catch(() => ''); }
         else text = await res.text();
       } catch (e) {
         if (e instanceof ConnectorError) throw e;

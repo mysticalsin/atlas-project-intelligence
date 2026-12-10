@@ -6,7 +6,8 @@
 // `hs_object_id GT 0` list-everything filter; the `associations.company` search filter; that `?associations=companies` on a GET
 // returns associations.companies.results[].id; association type id 214 (note to deal, HUBSPOT_DEFINED) instead of the default
 // association; that closedwon and closedlost are the stage ids of the account's pipeline (custom pipelines use other ids, those
-// deals read as open). No portal id is configured, so a record url is empty.
+// deals read as open). No portal id is configured, so a record url is empty. The account name is omitted on purpose: it would cost a second read (the
+// company by association id) on every search, so a HubSpot opportunity prefills without a prospect name.
 import { connectorFetch, withDefaults, requireWrite, notConfigured, notFound, listOf, val } from './http.js';
 import { normaliseAccount, normaliseOpportunity, clampLimit, NUMERIC_ID, noteHtml } from './model.js';
 import { str } from '../util.js';
@@ -21,6 +22,7 @@ const filterGroups = filters => [{ filters: filters.length ? filters : [{ proper
 
 export default {
   id: P, label: 'HubSpot',
+  validId: id => NUMERIC_ID.test(String(id ?? '')),
   needs: env => (val(env, 'HUBSPOT_SERVICE_KEY') ? [] : ['HUBSPOT_SERVICE_KEY']),
   client(env, deps) {
     const key = val(env, 'HUBSPOT_SERVICE_KEY');

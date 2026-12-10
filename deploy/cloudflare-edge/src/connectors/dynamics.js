@@ -5,7 +5,8 @@
 // UNVERIFIED: the `opportunities` entity set name (a Sales table, not in the base entity reference): confirm on the customer's
 // /api/data/v9.2/. Also UNVERIFIED because they were not read from an official page: the opportunity columns (statecode 0 open,
 // 1 won, 2 lost; stepname; estimatedclosedate; actualclosedate; estimatedvalue; _parentaccountid_value), the expands
-// `owninguser($select=internalemailaddress)` and `transactioncurrencyid($select=isocurrencycode)`, the annotation bind name
+// `owninguser($select=internalemailaddress)`, `transactioncurrencyid($select=isocurrencycode)` and `parentaccountid($select=name)` (the
+// account name on an opportunity: the navigation property name is UNVERIFIED), the annotation bind name
 // `objectid_opportunity@odata.bind` and the main.aspx record link.
 import { connectorFetch, getToken, dropToken, baseUrl, requireWrite, notConfigured, notFound, listOf, urlOk, val, qs, form } from './http.js';
 import { normaliseAccount, normaliseOpportunity, clampLimit, GUID, noteText } from './model.js';
@@ -13,12 +14,13 @@ import { str } from '../util.js';
 
 const P = 'dynamics', API = '/api/data/v9.2', FORMATTED = 'OData.Community.Display.V1.FormattedValue';
 const ACCOUNT = { $select: 'accountid,name,websiteurl,address1_country,industrycode', $expand: 'owninguser($select=internalemailaddress)' };
-const OPP = { $select: 'opportunityid,name,statecode,stepname,estimatedclosedate,actualclosedate,estimatedvalue,description,_parentaccountid_value', $expand: 'transactioncurrencyid($select=isocurrencycode)' };
+const OPP = { $select: 'opportunityid,name,statecode,stepname,estimatedclosedate,actualclosedate,estimatedvalue,description,_parentaccountid_value', $expand: 'transactioncurrencyid($select=isocurrencycode),parentaccountid($select=name)' };
 const STATE = { 1: 'won', 2: 'lost' };
 const lit = s => s.replace(/'/g, "''"); // OData: a single quote inside a string literal is doubled
 
 export default {
   id: P, label: 'Dynamics 365 Sales',
+  validId: id => GUID.test(String(id ?? '')),
   needs(env) {
     return [!urlOk(P, val(env, 'DYNAMICS_URL')) && 'DYNAMICS_URL', !GUID.test(val(env, 'DYNAMICS_TENANT_ID')) && 'DYNAMICS_TENANT_ID',
       !val(env, 'DYNAMICS_CLIENT_ID') && 'DYNAMICS_CLIENT_ID', !val(env, 'DYNAMICS_CLIENT_SECRET') && 'DYNAMICS_CLIENT_SECRET'].filter(Boolean);
@@ -43,7 +45,7 @@ export default {
     };
     const link = (etn, id) => `${base}/main.aspx?etn=${etn}&id=${id}&pagetype=entityrecord`;
     const account = r => r && normaliseAccount(P, { id: r.accountid, name: r.name, domain: r.websiteurl, industry: r[`industrycode@${FORMATTED}`], country: r.address1_country, ownerEmail: r.owninguser?.internalemailaddress, url: r.accountid && link('account', r.accountid) });
-    const opportunity = r => r && normaliseOpportunity(P, { id: r.opportunityid, accountRef: r._parentaccountid_value, name: r.name, stage: r.stepname, status: STATE[r.statecode] || 'open',
+    const opportunity = r => r && normaliseOpportunity(P, { id: r.opportunityid, accountRef: r._parentaccountid_value, accountName: r.parentaccountid?.name, name: r.name, stage: r.stepname, status: STATE[r.statecode] || 'open',
       closeDate: r.actualclosedate || r.estimatedclosedate, amount: r.estimatedvalue, currency: r.transactioncurrencyid?.isocurrencycode, description: r.description, url: r.opportunityid && link('opportunity', r.opportunityid) });
     const need = (id, op) => { if (!GUID.test(String(id ?? ''))) throw notFound(P, op); return String(id); };
 

@@ -6,14 +6,14 @@
 // ContentDocumentLink. UNVERIFIED (official page was blocked to the research fetcher): the REST paths
 // /services/data/v68.0/query and /services/data/v68.0/sobjects/..., the token lifetime (a missing `expires_in` is treated as
 // 5 minutes), that a ContentNote id is also its ContentDocumentId, that a ContentNote body is escaped HTML, and the record link
-// https://<domain>/<id>. CurrencyIsoCode is not selected: it exists only in multi-currency orgs, so the currency stays empty.
+// https://<domain>/<id>. Account.Name (the relationship name on Opportunity) is UNVERIFIED. CurrencyIsoCode is not selected: it exists only in multi-currency orgs, so the currency stays empty.
 import { connectorFetch, getToken, dropToken, baseUrl, requireWrite, notConfigured, notFound, listOf, urlOk, val, qs, form } from './http.js';
 import { normaliseAccount, normaliseOpportunity, clampLimit, SF_ID, noteHtml } from './model.js';
 import { str } from '../util.js';
 
 const P = 'salesforce', API_VERSION = 'v68.0', API = `/services/data/${API_VERSION}`;
 const ACCOUNT_SOQL = 'SELECT Id, Name, Website, Industry, BillingCountry, Owner.Email FROM Account';
-const OPP_SOQL = 'SELECT Id, Name, AccountId, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity';
+const OPP_SOQL = 'SELECT Id, Name, AccountId, Account.Name, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity';
 
 // A SOQL string literal: backslash first, then the quote and the control characters. For LIKE, `%` and `_` are escaped too.
 const ESC = { '\\': '\\\\', "'": "\\'", '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\b': '\\b', '\f': '\\f' };
@@ -22,6 +22,7 @@ export const soqlLike = s => soqlString(s).replace(/[%_]/g, c => '\\' + c);
 
 export default {
   id: P, label: 'Salesforce',
+  validId: id => SF_ID.test(String(id ?? '')),
   needs(env) {
     return [!urlOk(P, 'https://' + val(env, 'SALESFORCE_DOMAIN')) && 'SALESFORCE_DOMAIN', !val(env, 'SALESFORCE_CLIENT_ID') && 'SALESFORCE_CLIENT_ID', !val(env, 'SALESFORCE_CLIENT_SECRET') && 'SALESFORCE_CLIENT_SECRET'].filter(Boolean);
   },
@@ -45,7 +46,7 @@ export default {
     const query = async (op, soql) => listOf((await call(op, `${API}/query?${qs({ q: soql })}`))?.records, P, op);
     const link = id => `${base}/${id}`;
     const account = r => r && normaliseAccount(P, { id: r.Id, name: r.Name, domain: r.Website, industry: r.Industry, country: r.BillingCountry, ownerEmail: r.Owner?.Email, url: r.Id && link(r.Id) });
-    const opportunity = r => r && normaliseOpportunity(P, { id: r.Id, accountRef: r.AccountId, name: r.Name, stage: r.StageName, status: r.IsWon ? 'won' : r.IsClosed ? 'lost' : 'open',
+    const opportunity = r => r && normaliseOpportunity(P, { id: r.Id, accountRef: r.AccountId, accountName: r.Account?.Name, name: r.Name, stage: r.StageName, status: r.IsWon ? 'won' : r.IsClosed ? 'lost' : 'open',
       closeDate: r.CloseDate, amount: r.Amount, description: r.Description, url: r.Id && link(r.Id) });
     const need = (id, op) => { if (!SF_ID.test(String(id ?? ''))) throw notFound(P, op); return String(id); }; // an id is alphanumeric, so it can never close a SOQL string
     const one = async (op, soql, map) => { const r = map((await query(op, soql))[0]); if (!r) throw notFound(P, op); return r; };

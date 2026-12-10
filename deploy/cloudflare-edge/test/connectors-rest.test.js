@@ -67,7 +67,7 @@ test('searchOpportunities and getOpportunity: mapped fields, status words, accou
   const u = new URL(f.calls[0].url);
   assert.equal(u.pathname, '/api/deals'); assert.deepEqual([u.searchParams.get('q'), u.searchParams.get('accountId'), u.searchParams.get('limit')], ['D', 'u-1', '3']);
   assert.deepEqual(out.map(o => o.status), ['open', 'won', 'lost'], 'limit applied to the result too');
-  assert.deepEqual(out[0], { ref: { provider: 'rest', id: 'o-1' }, accountRef: { provider: 'rest', id: 'u-1' }, name: 'D1', stage: 'Proposal', status: 'open', closeDate: '2026-12-31', amount: 10, currency: 'EUR', description: '', url: '' });
+  assert.deepEqual(out[0], { ref: { provider: 'rest', id: 'o-1' }, accountRef: { provider: 'rest', id: 'u-1' }, accountName: '', name: 'D1', stage: 'Proposal', status: 'open', closeDate: '2026-12-31', amount: 10, currency: 'EUR', description: '', url: '' });
   assert.equal((await world(() => items[1]).client.getOpportunity('o-2')).status, 'won');
   assert.equal((await world(() => ({ data: { items: [{ uid: 'o-4', title: 'D4', state: 'x' }] } })).client.searchOpportunities({})).length, 1);
   await assert.rejects(client.searchOpportunities({ accountId: '../x' }), e => e.code === 'not_found');
