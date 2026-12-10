@@ -281,3 +281,21 @@ export async function store({ lib, user, method, parts, body, env }) {
   throw fail(404, 'Not found.');
 }
 
+// ---- data subject rights (subject-rights.js): an admin's own rows -------------------------------------------------------------
+// set_by is the admin's pseudonymous subject key (the same HMAC the Worker forwards as x-atlas-subj). The export lists provider and set time;
+// last4 is not about the person and is left out. Erasure clears set_by on those rows; the key stays (it is the deployment's), and the
+// hash-chained audit rows are not rewritten. Both run inside the caller's export or erasure, in the tenant the Worker verified.
+const keysTable = lib => lib.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").length > 0;
+const subjOk = subj => typeof subj === 'string' && /^[0-9a-f]{16,64}$/.test(subj);
+export function aiKeysSetBy(lib, tenant, subj) {
+  if (!subjOk(subj) || !keysTable(lib)) return [];
+  return lib.rows("SELECT provider, set_at FROM ai_keys WHERE lower(COALESCE(tenant, '')) = ? AND set_by = ? ORDER BY provider", lc(tenant), subj)
+    .map(r => ({ provider: r.provider, setAt: r.set_at }));
+}
+export function eraseAiKeysSetBy(lib, user, { tenant, subj } = {}) {
+  if (!subjOk(subj) || !keysTable(lib)) return 0;
+  const where = "lower(COALESCE(tenant, '')) = ? AND set_by = ?";
+  const n = Number(lib.rows(`SELECT COUNT(*) AS n FROM ai_keys WHERE ${where}`, lc(tenant), subj)[0].n);
+  if (n) lib.exec(`UPDATE ai_keys SET set_by = '' WHERE ${where}`, lc(tenant), subj);
+  return n;
+}

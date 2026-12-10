@@ -167,3 +167,29 @@ test('security log: the ai-live bucket and the ai_live_session fields pass the w
   assert.equal((await secEvent({}, 'rate_limited', { bucket: 'ai-live' }, () => {})).bucket, 'ai-live');
 });
 
+test('data rights: the admin export lists the ai_keys rows they set (provider, setAt, never last4); erasure clears set_by; audit rows untouched', async () => {
+  const w = world();
+  const me = await as(w.env, 'ATLAS.Admin'), other = await as(w.env, 'ATLAS.Admin', TID, OID2);
+  assert.equal((await me.go(`${P}/openai/key`, { method: 'PUT', body: JSON.stringify({ key: KEY }) })).status, 200);
+  assert.equal((await other.go(`${P}/google/key`, { method: 'PUT', body: JSON.stringify({ key: 'test-google-not-real-BBBBBBBBBBBBBBBBBBB' }) })).status, 200);
+  const exportOf = async who => (await who.go('/api/me/export', { headers: { Origin: ORIGIN, 'X-Atlas-CSRF': who.csrf } })).json();
+  const mine = await exportOf(me);
+  assert.deepEqual(mine.aiProviderKeys.map(k => k.provider), ['openai']);
+  assert.deepEqual(Object.keys(mine.aiProviderKeys[0]).sort(), ['provider', 'setAt']);
+  assert.ok(Number.isFinite(mine.aiProviderKeys[0].setAt));
+  assert.equal(JSON.stringify(mine).includes('Q2f7'), false, 'last4 is not personal data and is not exported');
+  assert.deepEqual((await exportOf(other)).aiProviderKeys.map(k => k.provider), ['google']);
+  const before = lib(w).exec("SELECT seq, actor, action, detail, hash FROM audit WHERE id = 'ai-keys' ORDER BY seq").toArray();
+  const mineBy = tableRows(w, 'ai_keys').find(r => r.provider === 'openai').set_by;
+  assert.match(mineBy, /^[0-9a-f]{32}$/);
+  assert.ok(before.length >= 2 && before.some(a => a.actor === mineBy && a.action === 'ai key set'), 'the audit trail names the setter by pseudonym');
+  const erased = await me.go('/api/me/erase', { method: 'POST', body: JSON.stringify({ confirmed: true }) });
+  assert.equal(erased.status, 200, await erased.clone().text());
+  assert.equal((await erased.json()).counts.aiProviderKeys, 1);
+  const after = tableRows(w, 'ai_keys');
+  assert.equal(after.find(r => r.provider === 'openai').set_by, '', 'their pseudonym is cleared from the key row');
+  assert.ok(after.find(r => r.provider === 'openai').ct, 'the key itself stays: it is the deployment\'s, not the person\'s');
+  assert.match(after.find(r => r.provider === 'google').set_by, /^[0-9a-f]{32}$/, 'another admin\'s row is not touched');
+  assert.deepEqual(lib(w).exec("SELECT seq, actor, action, detail, hash FROM audit WHERE id = 'ai-keys' ORDER BY seq").toArray(), before, 'the hash-chained audit rows are untouched');
+  assert.deepEqual((await exportOf(me)).aiProviderKeys, []);
+});
