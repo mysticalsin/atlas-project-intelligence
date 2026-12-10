@@ -1,6 +1,9 @@
 // Verified admin and reviewer binding. Privilege comes from the signed token's roles or an
 // operator subject list. Email lists, the manager-staff checkbox and typed personas grant nothing.
 // An explicit empty ATLAS_ADMIN_ROLES / ATLAS_ADMIN_SUBJECTS pair means nobody is an admin.
+// ATL-125: in the Entra modes only (entra, entra-direct) an UNSET list falls back to the canonical app role name of the Entra
+// app registration (see entra/README.md). A set value, even an empty or a deliberately different one, always wins. Access mode: no fallback.
+import { entraMode } from './identity-mode.js';
 
 export const CANONICAL_ADMIN_ROLES = Object.freeze(['ATLAS.Admin']);
 export const CANONICAL_PRESALES_ROLES = Object.freeze(['ATLAS.Presales', 'ATLAS.Publish']);
@@ -8,9 +11,11 @@ export const CANONICAL_REVIEWER_ROLES = Object.freeze(['ATLAS.Reviewer', 'ATLAS.
 
 const split = value => String(value ?? '').split(',').map(s => s.trim()).filter(Boolean);
 
-// No fallback. A missing or blank variable is an empty list, never a built-in role name.
+// Access mode: no fallback, a missing or blank variable is an empty list. Entra modes: only a MISSING variable (null or undefined) uses the default.
+const ENTRA_DEFAULT_ROLES = Object.freeze({ ATLAS_ADMIN_ROLES: ['ATLAS.Admin'], ATLAS_REVIEWER_ROLES: ['ATLAS.Reviewer'], ATLAS_PRESALES_ROLES: ['ATLAS.Presales'] });
 export function configuredRoles(env, key) {
-  if (!env || env[key] == null) return [];
+  if (!env) return [];
+  if (env[key] == null) return entraMode(env) && ENTRA_DEFAULT_ROLES[key] ? [...ENTRA_DEFAULT_ROLES[key]] : [];
   return split(env[key]);
 }
 

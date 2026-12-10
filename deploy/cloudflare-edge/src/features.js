@@ -4,6 +4,7 @@
 import * as bids from './bids.js';      import * as ask from './ask.js';        import * as winloop from './winloop.js';
 import * as gaps from './gaps.js';      import * as claims from './claims.js';  import * as outreach from './outreach.js';
 import { teamsStatus } from './teams.js';
+import { entraMode } from './identity-mode.js';
 import { scoringConfigured } from './scoring-backend.js';
 import * as profile from './profile.js';
 
@@ -24,7 +25,7 @@ export const SPOKEN_ASK_APPROVED = true;
 
 // The identity-mode gate on top of a readiness test: email-authorised words are off in Entra mode (the email is a
 // mutable claim there). Tests pass their own `isReady` to exercise the gate before a module's READY flips.
-export const readyGate = (word, env, isReady) => !!isReady(word) && (env?.IDENTITY_SOURCE !== 'entra' || !EMAIL_AUTH_WORDS.has(word));
+export const readyGate = (word, env, isReady) => !!isReady(word) && (!entraMode(env) || !EMAIL_AUTH_WORDS.has(word));
 export const readyOf = (word, env) => readyGate(word, env, w => MODULE[w]?.READY);
 
 export async function featureRoutes(ctx, ready = readyOf) {

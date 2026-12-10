@@ -2,7 +2,7 @@
 
 ## Roles
 - Access mode: `ADMIN_EMAILS`, `REVIEWER_EMAILS` (comma separated, verified sign-in email). Everyone else is a consultant.
-- Entra mode (`IDENTITY_SOURCE=entra`): app roles `ATLAS.Admin`, `ATLAS.Reviewer`; the library identity is `tid:oid`.
+- Entra mode (`IDENTITY_SOURCE=entra`, or `entra-direct` where the Worker signs people in itself): app roles `ATLAS.Admin`, `ATLAS.Reviewer`, `ATLAS.Presales` (the defaults when the `ATLAS_*_ROLES` settings are unset; a set value wins); the library identity is `tid:oid`.
   Email lists are ignored in Entra mode.
 - The N+1 named on a record can validate that record. Record people (owner, listed consultants, N+1) and reviewers see
   client details; everyone else sees published references with client details removed and scrubbed.
@@ -11,6 +11,15 @@
   `POST /api/library/confirmations/:id`; `GET /` answers 303 to `/confirm` and everything else 403. Unset by default.
 - Gap requests (F2) and claim confirmations (F3) authorise people by the Access-verified email, so they run in Access
   mode only; with `IDENTITY_SOURCE=entra` their words answer 404 and their `features` flags are false.
+
+## Read API, MCP server and direct Entra sign-in (ATL-124, ATL-125): wired, not enabled
+Routes the Worker answers before its Access or session check, each with its own Entra authentication:
+- `GET /.well-known/oauth-protected-resource`, `GET /api/v1/openapi.json`, `GET /api/v1/stories`, `GET /api/v1/stories/{id}`, `POST /api/v1/match`, `POST /mcp`: Entra bearer tokens only (no cookie, no CORS), in every `IDENTITY_SOURCE`. Callers see what the page would show that identity (an app-only caller: published, masked stories of its own tenant). 503 `not_configured` with the missing setting names until configured. Limits: 120 calls per hour per caller (API and MCP together), match also 30 per hour.
+- Only when `IDENTITY_SOURCE=entra-direct`: `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`. In any other mode `/auth/*` is not a route.
+
+**When Cloudflare Access protects the host, IT must add an Access bypass (or service-auth) policy for exactly** `/api/v1/*`, `/mcp` and `/.well-known/oauth-protected-resource`, and in `entra-direct` also `/auth/*`. These routes do their own Entra authentication, so Access must not put its own login in front of them. Nothing else gets a bypass. In `entra-direct` the Worker does the sign-in, so the page itself no longer needs Access in front of it (decide with IT whether to keep it as an outer layer; if kept, the page needs its own sign-in exception for `/auth/*`).
+
+The read-only kill switch (`ATLAS_READ_ONLY`) also answers 503 to `POST /mcp` and `POST /api/v1/match`; `ATLAS_BLOCKED_SUBS` blocks a delegated or app caller by the same pseudonym as the page.
 
 ## Project-management system → interview invitations
 `POST https://<atlas>/api/triggers` with `Authorization: Bearer <TRIGGER_SECRET>` and JSON:
