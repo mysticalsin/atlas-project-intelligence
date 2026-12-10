@@ -54,6 +54,32 @@
   that refuses placeholders). TeamsJS 2.57.0 is vendored in `teams/vendor/` (version and SHA-256 in
   `docs/THIRD_PARTY.md` and `docs/SOURCE_LOCK.json`). No Microsoft endpoint has been called.
 
+## CRM connectors (ATL-120 and ATL-121): built, not connected
+- One CRM per deployment: `CRM_PROVIDER` is `dynamics`, `salesforce`, `hubspot`, `odoo` or `rest`. Unset is off. A selected
+  provider that is not fully configured is `BLOCKED_EXTERNAL` with the missing setting and secret NAMES. There is no fallback
+  to a second provider. Setting and secret names per vendor, and what IT must create: `handoff/CONFIGURATION.md`.
+- Code: `deploy/cloudflare-edge/src/connectors/`. `model.js` is the only shape ATLAS sees (`Account`, `Opportunity`, each with
+  `ref {provider, id}`; strings bounded, unknown fields dropped). `http.js` is the shared plumbing: an 8 s timeout, at most two
+  retries on 429 and 503 (Retry-After honoured, capped at 10 s), redirects never followed, typed errors (`not_configured`,
+  `auth`, `forbidden`, `not_found`, `rate_limited`, `timeout`, `upstream`, `bad_response`, `host_refused`) whose message never
+  holds a response body, URL, query or token, one `{atlas_metric:'connector', provider, op, status, ms, retries}` line per call,
+  and a client-credentials token cache (provider + tenant, refreshed 60 s before expiry, never logged).
+- SSRF guard: every address is https with no credentials or port. Dynamics `*.crm*.dynamics.com`, Salesforce
+  `*.my.salesforce.com`, HubSpot `api.hubapi.com`. Odoo and Generic REST accept any public https host an admin configured, and
+  refuse `localhost`, private, loopback and link-local addresses and every IPv6 literal. A server-supplied URL (a Salesforce
+  `instance_url`, a redirect) is never followed.
+- Routes (signed in; the verified tenant is required under tenant enforcement):
+  - `GET /api/admin/integrations` (admin): `{crm, teams, directory}` statuses, no network call.
+  - `POST /api/admin/integrations/crm/test` (admin, Origin and CSRF): one `searchAccounts('', {limit: 1})`; answers
+    `{ok: true, ms}` or `{ok: false, code}`, never an error body. 503 `BLOCKED_EXTERNAL` when not configured.
+  - `GET /api/crm/accounts?q=` and `GET /api/crm/opportunities?q=&accountId=` (pre-sales, reviewer, admin): `q` at most 100
+    characters, optional `limit` (default 10, at most 25), 60 per person per hour, normalised `{items}` only. 503
+    `BLOCKED_EXTERNAL` with `needs` when not configured (costs no rate-limit count).
+- Writes: each adapter has `addOpportunityNote`, refused (`forbidden`) unless `CRM_WRITE_ENABLED=1`, and no route calls it.
+  Generic REST never writes. Nothing from the CRM becomes evidence or a customer claim.
+- Status: every adapter is tested against recorded-shape fakes only. No live vendor call has been made; UNVERIFIED vendor
+  assumptions are listed in each adapter's header comment and in `handoff/BUILD_STATUS.md`.
+
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`
   (it answers 302 to `/confirm#<request id>`, also for an external confirmer): no claim text and no client name. The id
