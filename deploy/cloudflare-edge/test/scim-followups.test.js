@@ -431,3 +431,21 @@ test('review 6: lockoutWatch cuts off a check that never answers: busy is reset,
   assert.equal(calls, 2, 'busy was reset: the next interval checks again');
   assert.equal(stopped, 1);
 });
+
+// Review fix: a page-path lockout check whose store call never answers must not hang the page or leave a stuck in-flight entry.
+test('page lockout check: a hung store call times out, blocks nobody, logs, and the next request checks again', async () => {
+  resetLockoutCache();
+  const env = directEnv({ SCIM_ENABLED: '1', SCIM_TOKEN: TOKEN, SCIM_TENANT: TID });
+  const logs = []; const slog = { log: (...a) => logs.push(a) };
+  let calls = 0;
+  const hang = () => { calls++; return new Promise(() => {}); };
+  const t0 = Date.now();
+  const first = await scimModule.subjectDeprovisioned({ env, sub: SUB, check: hang, slog, timeoutMs: 50 });
+  assert.equal(first, false, 'a check that cannot answer blocks nobody');
+  assert.ok(Date.now() - t0 < 2000, 'the page is not held by a hung store call');
+  assert.ok(logs.some(l => l[1] === 'SCIM:CHECK_UNAVAILABLE'));
+  const answer = async () => { calls++; return { deprovisioned: true }; };
+  assert.equal(await scimModule.subjectDeprovisioned({ env, sub: SUB, check: answer, slog, timeoutMs: 50 }), true, 'the next request runs a fresh check instead of waiting on the hung one');
+  assert.equal(calls, 2);
+  resetLockoutCache();
+});

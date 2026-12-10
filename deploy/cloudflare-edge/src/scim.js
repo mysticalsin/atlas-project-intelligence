@@ -168,7 +168,10 @@ function remember(key, blocked, at) {
 export function noteVerdict(tenant, oid, blocked, now = Date.now) { remember(`${tenant}:${oid}`, !!blocked, now()); }
 
 // Is this subject deprovisioned? `check(oid)` asks the tenant store and returns { deprovisioned: boolean } or throws.
-export async function subjectDeprovisioned({ env, sub, check, now = Date.now, slog }) {
+// A store call that does not answer within timeoutMs counts as one that could not run, so a hung call never holds a page request or
+// leaves a stuck in-flight entry for later requests to wait on.
+export const CHECK_TIMEOUT_MS = 3000;
+export async function subjectDeprovisioned({ env, sub, check, now = Date.now, slog, timeoutMs = CHECK_TIMEOUT_MS }) {
   if (!scimOn(env)) return false;
   const m = SUBJECT.exec(String(sub ?? '').toLowerCase());
   if (!m || m[1] !== scimTenant(env)) return false; // only the SCIM tenant is governed; app callers (app:<client>) and other tenants are not
@@ -177,8 +180,9 @@ export async function subjectDeprovisioned({ env, sub, check, now = Date.now, sl
   let pending = inflight.get(key);
   if (!pending) {
     pending = (async () => {
+      let timer;
       try {
-        const r = await check(m[2]);
+        const r = await Promise.race([check(m[2]), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); })]);
         if (!r || typeof r.deprovisioned !== 'boolean') throw new Error('bad answer');
         remember(key, r.deprovisioned, at);
         return r.deprovisioned;
@@ -186,7 +190,7 @@ export async function subjectDeprovisioned({ env, sub, check, now = Date.now, sl
         // The check could not run: block nobody on that account, say so, and keep a known leaver blocked.
         try { slog?.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); } catch { /* logging never changes the decision */ }
         return hit ? hit.blocked : false;
-      }
+      } finally { clearTimeout(timer); }
     })().finally(() => inflight.delete(key));
     inflight.set(key, pending);
   }
