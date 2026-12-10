@@ -119,7 +119,8 @@ test('export: the person\'s SCIM record is in their subject-rights export; anoth
   await create(env, { userName: 'bob@example.test', displayName: 'Bob', externalId: OID2 });
   sqlOf(lib).exec("INSERT INTO scim_users (id, tenant, oid, user_name, display_name, active, deleted, created_at, updated_at) VALUES (?, ?, ?, 'other@example.test', 'Other', 1, 0, 'x', 'x')", 'ef01'.repeat(8), TID2, OID);
   const out = exportMine(lib, subjectUser(), 'f'.repeat(32));
-  assert.deepEqual(Object.keys(out.scim).sort(), ['active', 'createdAt', 'deleted', 'displayName', 'id', 'objectId', 'updatedAt', 'userName']);
+  assert.deepEqual(Object.keys(out.scim).sort(), ['active', 'createdAt', 'deactivatedAt', 'deleted', 'displayName', 'id', 'objectId', 'updatedAt', 'userName']);
+  assert.equal(out.scim.deactivatedAt, null, 'active: no deactivation time');
   assert.equal(out.scim.id, u.id); assert.equal(out.scim.objectId, OID); assert.equal(out.scim.userName, 'ada@example.test');
   assert.equal(out.scim.displayName, 'Ada Example'); assert.equal(out.scim.active, true); assert.equal(out.scim.deleted, false);
   assert.ok(!JSON.stringify(out).includes('bob@example.test') && !JSON.stringify(out).includes('other@example.test'));

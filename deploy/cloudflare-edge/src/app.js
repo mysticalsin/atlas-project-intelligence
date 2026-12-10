@@ -37,7 +37,7 @@ import { queuedFrame } from './voice-gate-core.js';
 import { entraDirect, entraMode } from './identity-mode.js';
 import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, sessionIdentity, wantsHtmlPage } from './entra-session.js';
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
-import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows } from './scim.js';
+import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows, eraseWait, eraseOutcome } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
@@ -438,7 +438,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const sealedSplit = action === 'export' && routing === 'tenant';
       let source = 'tenant', inner = cursor;
       if (sealedSplit && cursor) {
-        const m = /^([tg]):([A-Za-z0-9_-]{0,3990})$/.exec(cursor);
+        const m = /^([tg]):([A-Za-z0-9_-]{1,3990})$/.exec(cursor); // never empty after the prefix: 't:' or 'g:' would be a first page on the later-page allowance
         if (!m) return { body: { error: 'That export cursor is not valid.' }, status: 400 };
         source = m[1] === 'g' ? 'sealedStore' : 'tenant'; inner = m[2];
       }
@@ -597,7 +597,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     // ATL-125b follow-up 5 BEGIN: an admin runs the export or erasure of a LEAVER. A deprovisioned person is refused on /api/me/* like everywhere else,
     // so their right goes through an admin. Admin only, POST only, origin + CSRF, RL_ADMIN_DSAR_HOUR per admin (later pages of an export: 200 per
     // hour, as on /api/me/export). Only the admin's own verified tenant when it is SCIM_TENANT, and only an objectId that store holds as deprovisioned
-    // or deleted: an active person uses self-service (409), an unknown one is 404, a store that cannot answer is 503 (fail closed). The answer is
+    // or deleted: an active person uses self-service (409), an unknown one is 404, a store that cannot answer is 503 (fail closed). Erasure of a
+    // deprovisioned (not deleted) person waits ADMIN_ERASE_GRACE_DAYS after the deactivation (409 grace_period) and re-reads the state just before it runs. The answer is
     // rightsRun's with the leaver's identity, nothing more. A hash-chained audit row (pseudonyms and counts, never content) is written before an
     // export is released (no row, no export) and after an erasure. handoff/decisions/ATL-125b-scim.md, follow-up 5.
     if (url.pathname === '/api/admin/subject-rights/export' || url.pathname === '/api/admin/subject-rights/erase') {
@@ -621,31 +622,41 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       if (ask.error) return json(env, { error: ask.error, code: ask.code }, 400);
       const limited = await spend(ask.cursor ? 'admin-dsar-page' : 'admin-dsar', ask.cursor ? 200 : limitOf(env, 'ADMIN_DSAR_HOUR'));
       if (limited) return limited;
-      let leaver;
-      try { leaver = await leaverState(env, ask.oid); }
-      catch { slog.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); return json(env, { error: 'The SCIM record could not be read, so nothing was run.', code: 'SCIM_UNAVAILABLE' }, 503); }
-      if (leaver.state === 'unknown') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_UNKNOWN', 404); return json(env, { error: 'No SCIM record has that objectId.', code: 'SUBJECT_UNKNOWN' }, 404); }
-      if (leaver.state === 'active') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_ACTIVE', 409); return json(env, { error: 'That person is active and uses self-service (/api/me/export, /api/me/erase).', code: 'SUBJECT_ACTIVE' }, 409); }
+      // The state decides; an erasure reads it a second time just before it runs (review fix), so a person reactivated meanwhile is not erased.
+      const readLeaver = async () => {
+        let l;
+        try { l = await leaverState(env, ask.oid); }
+        catch { slog.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); return { refused: json(env, { error: 'The SCIM record could not be read, so nothing was run.', code: 'SCIM_UNAVAILABLE' }, 503) }; }
+        if (l.state === 'unknown') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_UNKNOWN', 404); return { refused: json(env, { error: 'No SCIM record has that objectId.', code: 'SUBJECT_UNKNOWN' }, 404) }; }
+        if (l.state === 'active') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_ACTIVE', 409); return { refused: json(env, { error: 'That person is active and uses self-service (/api/me/export, /api/me/erase).', code: 'SUBJECT_ACTIVE' }, 409) }; }
+        const wait = action === 'erase' ? eraseWait(env, l) : null;
+        if (wait) { slog.log('access_denied', 'ADMIN_DSAR:GRACE_PERIOD', 409); return { refused: json(env, { error: `A deprovisioned person is erased only ${wait.graceDays} days after the deactivation (ADMIN_ERASE_GRACE_DAYS); export is available now.`, code: 'grace_period', graceDays: wait.graceDays }, 409) }; }
+        return { leaver: l };
+      };
+      let state = await readLeaver();
+      if (state.refused) return state.refused;
       const sub = `${tenant}:${ask.oid}`, leaverKey = await subjectPseudonym(env, sub);
       if (!leaverKey) return json(env, { error: 'This deployment cannot record a subject pseudonym until LOG_SALT is set.', code: 'LOG_SALT' }, 503);
-      const ident = { user: sub, role: 'user', mail: validEmail(leaver.mail), subj: leaverKey };
       const row = n => ({ action, by: subjectKey.slice(0, 16), oid: ask.oid, n });
+      // When another person now holds the leaver's address, no address is forwarded (rows by tid:oid only) and the answer says rows by address were skipped.
+      const identOf = l => ({ user: sub, role: 'user', mail: validEmail(l.mail), subj: leaverKey });
       if (action === 'export') {
-        const out = await rightsRun({ action, routing, cursor: ask.cursor, eraseBody: undefined, ident });
+        const out = await rightsRun({ action, routing, cursor: ask.cursor, eraseBody: undefined, ident: identOf(state.leaver) });
         if (out.status !== 200) return json(env, out.body, out.status);
         const n = exportRows(out.body);
         if (!await leaverAudit(env, row(n))) { slog.log('internal_error', 'ADMIN_DSAR:AUDIT_UNAVAILABLE', 503); return json(env, { error: 'The audit row could not be written, so the export was not released.', code: 'AUDIT_UNAVAILABLE' }, 503); }
         slog.log('admin_subject_rights', 'ADMIN_DSAR_EXPORT', 200, { n });
-        return json(env, out.body, 200);
+        return json(env, { ...out.body, addressRowsSkipped: state.leaver.addressShared }, 200);
       }
-      const out = await rightsRun({ action, routing, cursor: '', eraseBody: JSON.stringify({ confirmed: true }), ident });
+      state = await readLeaver();
+      if (state.refused) return state.refused;
+      const out = await rightsRun({ action, routing, cursor: '', eraseBody: JSON.stringify({ confirmed: true }), ident: identOf(state.leaver) });
       if (out.status !== 200) return json(env, out.body, out.status);
-      const n = Object.values(out.body.counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
-      const held = Array.isArray(out.body.pendingReview) ? out.body.pendingReview.length : 0;
-      const audited = await leaverAudit(env, { ...row(n), held });
+      const { n, ...outcome } = eraseOutcome(out.body);
+      const audited = await leaverAudit(env, { ...row(n), ...outcome, addrSkipped: state.leaver.addressShared });
       if (!audited) slog.log('internal_error', 'ADMIN_DSAR:AUDIT_UNAVAILABLE', 503); // the erasure already ran: it is reported, with the missing row said
       slog.log('admin_subject_rights', 'ADMIN_DSAR_ERASE', 200, { n });
-      return json(env, audited ? out.body : { ...out.body, adminAuditWritten: false }, 200);
+      return json(env, { ...out.body, addressRowsSkipped: state.leaver.addressShared, ...(audited ? {} : { adminAuditWritten: false }) }, 200);
     }
     // ATL-125b follow-up 5 END
     // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,

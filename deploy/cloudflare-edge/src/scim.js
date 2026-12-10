@@ -7,7 +7,7 @@
 // OAuth client-credentials option for SCIM; it could replace the static token later (decision note ATL-125b-scim.md). The token is compared as
 // SHA-256 digests in constant time, so neither its value nor its length leaks.
 //
-// Data minimisation: the store keeps ATLAS id, tenant, Entra objectId, userName, displayName, active, deleted, two timestamps. No emails, no
+// Data minimisation: the store keeps ATLAS id, tenant, Entra objectId, userName, displayName, active, deleted, three timestamps. No emails, no
 // name parts, no phone, no manager, no groups. A DELETE keeps only the objectId and the flags (the lockout needs them); the names are erased.
 //
 // Lockout (the decision to review): a person is refused only when the store SAYS deprovisioned. When the check cannot run (store error, bad
@@ -27,6 +27,7 @@ import { OPEN_INVITATION_SQL } from './invitation.js';
 import { REASONS } from './outreach.js';
 import { limitOf, HOUR } from './ratelimit.js';
 import { ipHash } from './security-log.js';
+import { Library } from './library.js';
 
 const enc = new TextEncoder();
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -392,12 +393,16 @@ export async function scimRoutes(request, { env, slog, now = Date.now }) {
 //   GET  scim/check?oid=<guid>                    -> { deprovisioned }
 //   POST scim/list | get | create | update | delete
 const TABLE = `CREATE TABLE IF NOT EXISTS scim_users (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, oid TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT '',
-  display_name TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+  display_name TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  deactivated_at TEXT)`;
+// deactivated_at (follow-up 5 review): when `active` last flipped to false; NULL while active. The admin erasure's grace period counts from it.
 const ensured = new WeakSet();
 function ensure(lib) {
   if (ensured.has(lib)) return;
   lib.schema(() => {
     lib.exec(TABLE);
+    const cols = lib.rows("SELECT name FROM pragma_table_info('scim_users')").map(r => r.name);
+    if (cols.length && !cols.includes('deactivated_at')) Library.migrate(lib, 'scim-users-deactivated-at'); // additive: an older leaver reads as no time
     lib.exec('CREATE UNIQUE INDEX IF NOT EXISTS scim_users_tenant_oid ON scim_users(tenant, oid)');
     lib.exec('CREATE INDEX IF NOT EXISTS scim_users_name_lc ON scim_users(tenant, lower(user_name))');
   });
@@ -448,10 +453,10 @@ function createUser(lib, env, tenant, b) {
     let id;
     if (existing) { // the same person comes back after a DELETE: the record is revived
       id = existing.id;
-      lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, deleted = 0, updated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, now, id, tenant);
+      lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, deleted = 0, updated_at = ?, deactivated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, now, active ? null : now, id, tenant);
     } else {
       id = lib.newId();
-      lib.exec('INSERT INTO scim_users (id, tenant, oid, user_name, display_name, active, deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)', id, tenant, oid, userName, displayName, active ? 1 : 0, now, now);
+      lib.exec('INSERT INTO scim_users (id, tenant, oid, user_name, display_name, active, deleted, created_at, updated_at, deactivated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)', id, tenant, oid, userName, displayName, active ? 1 : 0, now, now, active ? null : now);
     }
     const row = lib.rows('SELECT * FROM scim_users WHERE id = ?', id)[0];
     const closed = active ? 0 : closeInvitations(lib, tenant, addressesOf(lib, tenant, oid, userName));
@@ -475,7 +480,8 @@ function updateUser(lib, env, tenant, id, changes) {
   const was = Number(row.active) === 1, renamed = userName !== row.user_name || displayName !== row.display_name;
   if (!renamed && active === was) return { body: { user: view(row) } };
   return lib.recorded(() => {
-    lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, updated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, lib.now(), row.id, tenant);
+    const now = lib.now(), since = active ? null : was ? now : row.deactivated_at; // set when active flips to false, cleared when it flips back
+    lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, updated_at = ?, deactivated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, now, since ?? null, row.id, tenant);
     const next = lib.rows('SELECT * FROM scim_users WHERE id = ?', row.id)[0];
     if (renamed) audit(lib, env, 'scim update', next, tenant);
     if (was && !active) audit(lib, env, 'scim deactivate', next, tenant, ` closed=${closeInvitations(lib, tenant, addressesOf(lib, tenant, row.oid, userName))}`);
@@ -490,7 +496,8 @@ function deleteUser(lib, env, tenant, id) {
   if (!row) return refuse(404, 'notFound');
   return lib.recorded(() => {
     const closed = closeInvitations(lib, tenant, addressesOf(lib, tenant, row.oid, row.user_name));
-    lib.exec("UPDATE scim_users SET user_name = '', display_name = '', active = 0, deleted = 1, updated_at = ? WHERE id = ? AND tenant = ?", lib.now(), row.id, tenant);
+    const now = lib.now();
+    lib.exec("UPDATE scim_users SET user_name = '', display_name = '', active = 0, deleted = 1, updated_at = ?, deactivated_at = COALESCE(deactivated_at, ?) WHERE id = ? AND tenant = ?", now, now, row.id, tenant);
     audit(lib, env, 'scim delete', row, tenant, ` closed=${closed}`);
     return { body: { oid: row.oid } };
   });
@@ -552,7 +559,7 @@ export function invitationSuppressor(lib, env, tenant, { max = SUPPRESS_MAX } = 
 }
 
 // ---- follow-up 2: subject rights ----
-// The record is part of the person's export. Erasure keeps the tombstone (ATLAS id, objectId, active, deleted, the two timestamps): deleting the row
+// The record is part of the person's export. Erasure keeps the tombstone (ATLAS id, objectId, active, deleted, the timestamps): deleting the row
 // would un-block a leaver, and for an active person it would turn Entra's later PATCH active=false on the id it holds into a 404. Review fix: while
 // the record is active and not deleted the userName is kept too, because Entra finds the record by `userName eq` before it patches; with no match it
 // POSTs a create, which is a 409 on the existing objectId, so the deactivation would never land and the leaver would never be locked out. Only the
@@ -562,7 +569,7 @@ const ownOid = (user, tenant) => { const m = SUBJECT.exec(String(user?.email || 
 export function scimRecordFor(lib, user, tenant) {
   const oid = ownOid(user, tenant);
   const r = oid && tableReady(lib, 'scim_users') ? byOid(lib, String(tenant).toLowerCase(), oid) : null;
-  return r ? { id: r.id, objectId: r.oid, userName: r.user_name, displayName: r.display_name, active: Number(r.active) === 1, deleted: Number(r.deleted) === 1, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+  return r ? { id: r.id, objectId: r.oid, userName: r.user_name, displayName: r.display_name, active: Number(r.active) === 1, deleted: Number(r.deleted) === 1, createdAt: r.created_at, updatedAt: r.updated_at, deactivatedAt: r.deactivated_at ?? null } : null;
 }
 // Runs inside the caller's erasure transaction. Returns 1 when a name was erased, else 0.
 export function eraseScimRecordFor(lib, user, { tenant } = {}) {
@@ -606,21 +613,44 @@ export function storeRoutes(ctx) {
 // A deprovisioned person is refused on /api/me/* like everywhere else, so an admin runs their export or erasure (POST /api/admin/subject-rights/*,
 // app.js). These are its two store calls and its request parsing. The route acts only on an objectId this store holds as deprovisioned or deleted.
 // Store half: the state of one objectId and, only for a leaver, the sign-in address of their profile row (the address their own erasure would use).
+// Review fix (address reuse): when that address now belongs to someone else in this tenant (another person's profile row, an active record's userName,
+// or any other SCIM record's userName), no address is given: the leaver's rows are then reached by tid:oid only, and `addressShared` says so. A recycled
+// mailbox must never let one person's erasure or export reach another person's invitations, outreach or stories.
+// `inactiveMs`: how long ago `active` flipped to false, on this store's clock (the one that stamped it); null when no time was recorded.
 function leaverSubject(lib, tenant, oid) {
   if (!oid) return { status: 400, body: { error: 'oid must be a GUID.' } };
   const r = tableReady(lib, 'scim_users') ? byOid(lib, tenant, oid) : null;
   if (!r) return { body: { state: 'unknown' } };
   if (Number(r.active) === 1 && Number(r.deleted) !== 1) return { body: { state: 'active' } }; // never an address for an active person
   const p = tableReady(lib, 'profiles') ? lib.rows("SELECT email FROM profiles WHERE lower(subject) = ? AND lower(COALESCE(tenant, '')) = ? AND COALESCE(email, '') != '' LIMIT 1", `${tenant}:${oid}`, tenant)[0] : null;
-  return { body: { state: Number(r.deleted) === 1 ? 'deleted' : 'deprovisioned', mail: p ? String(p.email) : '' } };
+  const mail = p ? String(p.email) : '', shared = !!mail && addressHeldByOther(lib, tenant, oid, mail);
+  const since = Date.parse(r.deactivated_at ?? ''), inactiveMs = Number.isFinite(since) ? Math.max(0, Date.parse(lib.now()) - since) : null;
+  return { body: { state: Number(r.deleted) === 1 ? 'deleted' : 'deprovisioned', mail: shared ? '' : mail, addressShared: shared, inactiveMs } };
+}
+// Index lookups only (profiles_email_lc, scim_users_name_lc).
+function addressHeldByOther(lib, tenant, oid, mail) {
+  const a = mail.trim().toLowerCase();
+  if (tableReady(lib, 'profiles') && lib.rows("SELECT 1 AS x FROM profiles WHERE lower(trim(email)) = ? AND lower(COALESCE(tenant, '')) = ? AND lower(trim(subject)) != ? LIMIT 1", a, tenant, `${tenant}:${oid}`)[0]) return true;
+  return !!lib.rows("SELECT 1 AS x FROM scim_users WHERE tenant = ? AND lower(user_name) = ? AND user_name != '' AND (oid != ? OR (active = 1 AND deleted = 0)) LIMIT 1", tenant, a, oid)[0];
 }
 // Store half: the hash-chained audit row. Actor and target are pseudonyms (the first 16 characters of the subject key), plus counts; never content.
+// An erasure row carries the whole outcome as numbers and 0/1 flags (review fix): this store's held items, erased flag, auditPending, auditRefused, whether
+// rows by address were skipped, and the second store's (`s2=1`, then its erased flag, rows, held items, auditPending, auditRefused) or `s2=0` when none.
 const PSEUDO = /^[0-9a-f]{16}$/;
+const count = v => { const x = Number(v); return Number.isInteger(x) && x >= 0 ? x : null; };
+const flag = v => (v === true ? 1 : v === false ? 0 : null);
+function eraseDetail(b) {
+  const head = [['held', count(b.held)], ['erased', flag(b.erased)], ['auditPending', flag(b.auditPending)], ['auditRefused', flag(b.auditRefused)], ['addrSkipped', flag(b.addrSkipped)]];
+  const s = b.s2, tail = s === null ? [['s2', 0]] : s && typeof s === 'object'
+    ? [['s2', 1], ['s2erased', flag(s.erased)], ['s2n', count(s.n)], ['s2held', count(s.held)], ['s2auditPending', flag(s.auditPending)], ['s2auditRefused', flag(s.auditRefused)]] : [['s2', null]];
+  const parts = [...head, ...tail];
+  return parts.every(([, v]) => v !== null) ? parts.map(([k, v]) => ` ${k}=${v}`).join('') : null;
+}
 function leaverAuditRow(lib, env, tenant, b) {
-  const oid = oidOf(b.oid), key = auditKey(env), n = Math.trunc(Number(b.n)), held = Math.trunc(Number(b.held ?? 0));
-  if (!oid || !['export', 'erase'].includes(b.action) || !PSEUDO.test(String(b.by)) || !(n >= 0) || !(held >= 0) || key == null) return { status: 400, body: { error: 'Bad audit row.' } };
+  const oid = oidOf(b.oid), key = auditKey(env), n = count(b.n), extra = b.action === 'erase' ? eraseDetail(b) : '';
+  if (!oid || !['export', 'erase'].includes(b.action) || !PSEUDO.test(String(b.by)) || n === null || extra === null || key == null) return { status: 400, body: { error: 'Bad audit row.' } };
   const subj = hmacHex(key, `${tenant}:${oid}`).slice(0, 16);
-  lib.recorded(() => lib.log('privacy', 'admin:' + b.by, b.action === 'erase' ? 'admin subject erasure' : 'admin subject export', `subj=${subj} n=${n}${b.action === 'erase' ? ` held=${held}` : ''}`));
+  lib.recorded(() => lib.log('privacy', 'admin:' + b.by, b.action === 'erase' ? 'admin subject erasure' : 'admin subject export', `subj=${subj} n=${n}${extra}`));
   return { body: { ok: true } };
 }
 // Worker half. The body: { objectId (GUID), cursor (export, optional), confirm: true (erase, required) }.
@@ -634,14 +664,37 @@ export function leaverRequest(text, action) {
   if (typeof cursor !== 'string' || cursor.length > 4000) return { error: 'That export cursor is not valid.', code: 'BAD_CURSOR' };
   return { oid, cursor };
 }
-// The SCIM state of one objectId: { state: unknown | active | deprovisioned | deleted, mail }. Throws when the store cannot answer within
-// timeoutMs or answers anything else; the route then refuses (fail closed, unlike the page lockout check).
+// Review fix: a deprovisioned (not deleted) person is erased only ADMIN_ERASE_GRACE_DAYS (default 30, 0 to 3650; anything else is the default) after
+// the deactivation, so a mistaken removal in Entra can still be undone; with no recorded time the wait has not passed. Export never waits, nor does a
+// deleted record. Returns null when the erasure may run, else { graceDays }.
+export const ADMIN_ERASE_GRACE_DAYS = 30;
+export function eraseGraceDays(env) {
+  const raw = String(env?.ADMIN_ERASE_GRACE_DAYS ?? '').trim(), n = Number(raw);
+  return raw !== '' && Number.isInteger(n) && n >= 0 && n <= 3650 ? n : ADMIN_ERASE_GRACE_DAYS;
+}
+export function eraseWait(env, leaver) {
+  if (leaver.state === 'deleted') return null;
+  const days = eraseGraceDays(env);
+  return leaver.inactiveMs !== null && leaver.inactiveMs >= days * 86400000 ? null : { graceDays: days };
+}
+// The outcome of an erasure answer (rightsRun's body) as the audit row records it: counts and flags only, never content or a reason text.
+const total = c => Object.values(c && typeof c === 'object' ? c : {}).reduce((a, v) => a + (Number(v) || 0), 0);
+const heldOf = v => (Array.isArray(v) ? v.length : 0);
+export function eraseOutcome(b) {
+  const key = ['sealedStore', 'tenantStore'].find(k => typeof b?.[k + 'Erased'] === 'boolean'), s = key && b[key] && typeof b[key] === 'object' ? b[key] : {};
+  return { n: total(b?.counts), held: heldOf(b?.pendingReview), erased: b?.libraryErased === true, auditPending: b?.auditPending === true, auditRefused: !!b?.auditRefused,
+    s2: key ? { erased: b[key + 'Erased'] === true, n: total(s.counts), held: heldOf(s.pendingReview), auditPending: s.auditPending === true, auditRefused: !!s.auditRefused } : null };
+}
+// The SCIM state of one objectId: { state: unknown | active | deprovisioned | deleted, mail, addressShared, inactiveMs }. Throws when the store cannot
+// answer within timeoutMs or answers anything else; the route then refuses (fail closed, unlike the page lockout check).
 export async function leaverState(env, oid, { timeoutMs = CHECK_TIMEOUT_MS } = {}) {
   let timer;
   try {
     const r = await Promise.race([storeFetch(env, scimTenant(env), 'subject?oid=' + oid, 'GET'), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); })]);
     if (!r.ok || !['unknown', 'active', 'deprovisioned', 'deleted'].includes(r.body?.state)) throw new Error('store');
-    return { state: r.body.state, mail: typeof r.body.mail === 'string' ? r.body.mail : '' };
+    const ms = r.body.inactiveMs;
+    return { state: r.body.state, mail: typeof r.body.mail === 'string' ? r.body.mail : '', addressShared: r.body.addressShared === true,
+      inactiveMs: typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null };
   } finally { clearTimeout(timer); }
 }
 // Writes the audit row in the SCIM tenant store. true when written; never throws.

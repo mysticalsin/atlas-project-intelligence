@@ -159,6 +159,34 @@ Code: `src/app.js` (the `/api/admin/subject-rights/*` block, and `rightsRun`, th
   reached, as for follow-up 2. (3) Not covered, as for self-service: the Interview object (checkpoint, consent, private memory) and Hindsight.
   (4) No UI; an admin calls the route directly (the DPO process decides who asks).
 
+### Follow-up 5 review fixes (2026-12-10)
+
+Code: `src/scim.js` (`leaverSubject`, `addressHeldByOther`, `eraseWait`, `eraseGraceDays`, `eraseOutcome`, `leaverAuditRow`, the `deactivated_at` stamping in
+`createUser`, `updateUser`, `deleteUser`), `src/app.js` (the admin route, and the cursor check in `rightsRun`), `src/library.js` (migration
+`scim-users-deactivated-at`). Tests: `test/admin-subject-rights.test.js` (19).
+
+- **Address reuse.** The leaver's profile address is forwarded only when nobody else in the tenant holds it: not another subject's profile row, not
+  the userName of an active non-deleted SCIM record, not the userName of any other SCIM record. Otherwise the address is not forwarded: the export and
+  the erasure reach the leaver's rows by `tid:oid` only (profile, own stories, SCIM record), and rows keyed only by that address (invitations,
+  outreach, staffing, mentions in stories) are not touched; the DPO decides them by hand. The answer carries `addressRowsSkipped` (true or false, never the address) and the erasure audit row
+  `addrSkipped=0|1`. Decision to review: a mailbox recycled to a new person cannot be told apart from the leaver's own past rows by address alone.
+- **Empty cursor.** In tenant routing `t:` and `g:` (nothing after the prefix) were taken as the first page of a store on the later-page allowance, so
+  the first-page limit could be skipped. The cursor now needs at least one character after the prefix; `t:` and `g:` are 400. This applies to
+  `/api/me/export` as well (the same gap there). In global routing the store already refused them.
+- **State re-check and erase grace.** An erasure reads the SCIM state a second time immediately before it runs (after the body, the confirmation, the
+  allowance and the first check); a person reactivated meanwhile is 409 `SUBJECT_ACTIVE`, a store that cannot answer is 503 `SCIM_UNAVAILABLE`, and
+  nothing is erased. Policy: export is allowed for a deprovisioned or deleted record; erasure only for a deleted record, or a deprovisioned one whose
+  `active=false` is at least `ADMIN_ERASE_GRACE_DAYS` old (default 30; 0 to 3650, anything else is the default). Inside the wait: 409 `grace_period`
+  with `graceDays`. The time is the new `scim_users.deactivated_at` column (additive, registered migration `scim-users-deactivated-at`), set when
+  `active` flips to false (create inactive, PATCH or PUT, DELETE keeps an earlier time), cleared when it flips back. The store measures it on its own
+  clock and answers `inactiveMs`. A record with no time (deactivated before this change) counts as not past the wait. The time is part of the SCIM
+  record in the person's export (`deactivatedAt`) and stays in the erasure tombstone. `scim_users` is not in the tenant-copy plan
+  (`src/migration-plan.js`, `PLAN` and `NOT_COPIED`): the table is created on first SCIM use in the SCIM tenant's object, so there was no column list to
+  extend; whether the global to tenant copy should carry SCIM records is still open.
+- **Full outcome in the audit row.** The erasure row is now `subj=<p> n=<rows> held=<n> erased=0|1 auditPending=0|1 auditRefused=0|1 addrSkipped=0|1`
+  then `s2=0` (no second store) or `s2=1 s2erased=0|1 s2n=<rows> s2held=<n> s2auditPending=0|1 s2auditRefused=0|1`. Numbers and flags only: no
+  reason text, no content. The store refuses a row with any of them missing or malformed (the answer then says `adminAuditWritten: false`).
+
 ## Test checklist (before enabling)
 
 1. `curl -H "Authorization: Bearer $SCIM_TOKEN" https://<ORIGIN>/scim/v2/ServiceProviderConfig` returns 200 `application/scim+json`; without the header, 401.
