@@ -15,6 +15,7 @@ import { eraseJourneyFor, eraseTelemetryFor, eraseManagerTrustFor, eraseDirector
 import { placeholders, readChunks } from './sql-bound.js';
 import { actorSlice, windowSeqs } from './audit-scrub.js';
 import { enqueue } from './maintenance.js';
+import { scimRecordFor, eraseScimRecordFor } from './scim.js';
 
 const randomToken = () => 'erased:' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
 const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
@@ -58,6 +59,8 @@ const SUBJECT_TABLES = [
   { table: 'manager_trust', key: 'managerTrust', erase: eraseManagerTrustFor },
   { table: 'directory', key: 'directory', erase: eraseDirectoryFor },
   { table: 'staffing', key: 'staffingManager', erase: eraseStaffingManager },
+  // ATL-125b follow-up: the SCIM record keeps its objectId tombstone (the lockout needs it); only the names are erased (src/scim.js).
+  { table: 'scim_users', key: 'scimRecord', erase: eraseScimRecordFor },
 ];
 function eraseStaffingManager(lib, user, { tenant, token }) {
   if (!ready(lib, 'staffing', ['manager_email', 'consultant_email', 'tenant'])) return 0;
@@ -273,6 +276,7 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
     schema: 'atlas.subject-export.v1', exportedAt: at, subject: email,
     note: 'Machine-readable copy of what this verified tenant holds about you in the shared library. Other tenants are not included. This is not a certification of GDPR compliance; wording and lawful bases still need the DPO. Audit rows list ids and actions only.',
     profile: prof ? { edits: parse(prof.edits, {}), signin: parse(prof.signin, {}), consents: parse(prof.consents, {}), createdAt: prof.created_at, updatedAt: prof.updated_at, seenAt: prof.seen_at } : null,
+    scim: scimRecordFor(lib, user, tenant), // ATL-125b follow-up: the provisioning record Entra sent (null when there is none)
     references: refs, revisions, listedOn, namedAsN1On: n1Of, validatedByMeOn: validatedByMe, evidence, approvalsMade: approvalsByMe,
     consentReceipts: privacy.receiptsOf(lib, subj), privacyFlags: privacy.flagsOf(lib, email),
     invitations: hasTenantColumn(lib, 'invitations') ? q('invitations', 'SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE email = ? AND ' + TENANT_SQL + ' ORDER BY created_at, id', email, tenant) : [],

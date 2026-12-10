@@ -15,6 +15,7 @@ import { ERASE_AUDIT_JOB } from './audit-scrub.js';
 import { walkStep } from './tenant-registry.js';
 import { migrationStep } from './tenant-migration.js';
 import { frozen } from './migration-plan.js';
+import { invitationSuppressor } from './scim.js';
 
 export const DAY_MS = 86400000;
 export const DEFAULTS = Object.freeze({ rows: 2000, ms: 200, gapMs: 1000, errorBackoffMs: 300000, blockedBackoffMs: 3600000 });
@@ -60,16 +61,19 @@ function sealedRetentionStep({ lib, budget, cursor }) {
 
 // A step is (ctx) => { done, cursor, rows, out? }. ctx: { lib, env, user, budget, cursor (parsed), now }. It does at most about budget.rows of work.
 // `every` is the wait after a finished run; an unfinished run is back after budget.gapMs. `readOnlyOk`: runs while ATLAS_READ_ONLY is on.
+// The tenant an invitation of this run is written under (the same rule scanStaleSlice and outreach.daily use).
+const scopedTenant = user => (user?.tenantEnforced === true ? String(user.tenant || '').toLowerCase() : '');
 export const JOBS = Object.freeze({
   'chain-verify': { every: DAY_MS, readOnlyOk: true, step: async ({ lib, env, user, budget }) => {
     const r = await reportChain(lib, env, user.tenant, { slice: budget.rows, maxSlices: 1 });
     return { done: r.done !== false, rows: Math.min(Number(r.checked) || 0, budget.rows), cursor: {}, error: r.ok ? '' : String(r.reason || 'VERIFY_FAILED'), out: { chain: r } };
   } },
-  'scan-stale': { every: DAY_MS, step: ({ lib, user, budget, cursor }) => {
-    const r = lib.scanStaleSlice(user, { after: cursor.after || null, units: budget.rows });
+  // ATL-125b follow-up: both invitation jobs skip a person SCIM deprovisioned (src/scim.js invitationSuppressor; null when SCIM is off).
+  'scan-stale': { every: DAY_MS, step: ({ lib, env, user, budget, cursor }) => {
+    const r = lib.scanStaleSlice(user, { after: cursor.after || null, units: budget.rows, skip: invitationSuppressor(lib, env, scopedTenant(user)) });
     return { done: r.done, rows: r.examined, cursor: r.done ? {} : { after: r.last }, out: { invited: r.invited } };
   } },
-  'outreach-daily': { every: DAY_MS, step: ({ lib, user }) => ({ done: true, rows: 1, cursor: {}, out: outreach.daily(lib, user) }) }, // not row-sliced: see the decision note
+  'outreach-daily': { every: DAY_MS, step: ({ lib, env, user }) => ({ done: true, rows: 1, cursor: {}, out: outreach.daily(lib, user, { skip: invitationSuppressor(lib, env, scopedTenant(user)) }) }) }, // not row-sliced: see the decision note
   'profile-daily': { every: DAY_MS, step: ({ lib, user, now }) => ({ done: true, rows: 1, cursor: {}, out: profile.READY ? profile.daily(lib, now, user) : {} }) }, // not row-sliced
   'retention': { every: DAY_MS, step: ({ lib, user, budget, cursor }) => {
     const r = retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', consent: false, budget: budget.rows, cursor });

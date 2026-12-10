@@ -15,6 +15,7 @@ import { interviewCard, messageCard } from './teams.js';
 import { invitationTransition, noteInvitation, INVITATION_CLOSED, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
 import { profileFold } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
+import { invitationSuppressor } from './scim.js';
 
 export const READY = true;
 
@@ -228,11 +229,13 @@ function inTransaction(lib, fn) {
 function consultantOwners(lib, address, tenant) {
   return personAliases(lib, address, tenant);
 }
-function inviteDue(lib, rows, today) {
+// `skip(address)` (ATL-125b follow-up, optional): true means a SCIM-deprovisioned person; no invitation and no outreach, counted as suppressed.
+function inviteDue(lib, rows, today, skip = null) {
   const ahead = addDays(today, DUE_AHEAD_DAYS), back = addDays(today, -DUE_BACK_DAYS);
-  let invited = 0, queued = 0;
+  let invited = 0, queued = 0, suppressed = 0;
   for (const s of rows) {
     if (!s.endDate || s.endDate > ahead || s.endDate < back) continue;
+    if (skip && skip(s.consultantEmail)) { suppressed++; continue; }
     const owners = consultantOwners(lib, s.consultantEmail, s.tenant);
     const hasRef = readChunks(lib, owners, {
       fixed: 3,
@@ -245,21 +248,26 @@ function inviteDue(lib, rows, today) {
     invited++;
     queued += queueInvite(lib, inv).created;
   }
-  return { invited, queued };
+  return { invited, queued, suppressed };
 }
 
 // ---- Webhook (system `trigger`): today's invitation, unchanged; then staffing and outreach when READY.
-export function onTrigger(lib, actor, body, user) {
+// `skip(address)` (ATL-125b review fix, optional): the SCIM suppressor. A deprovisioned person gets no invitation and no outreach; the staffing row
+// is still recorded. The answer is then { invited: false, scimSuppressed: 1 } instead of the invitation.
+const SUPPRESSED = Object.freeze({ invited: false, scimSuppressed: 1 });
+export function onTrigger(lib, actor, body, user, { skip = null } = {}) {
   const caller = user || (actor && typeof actor === 'object' ? actor : null);
   const name = typeof actor === 'string' ? actor : (caller?.email || 'system');
   if (caller?.tenantEnforced === true && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(caller.tenant || ''))) {
     throw fail(403, 'A verified tenant is required.');
   }
   const tenant = caller?.tenantEnforced === true ? String(caller.tenant || '').toLowerCase() : '';
-  if (!READY) return lib.invite(name, { ...body, source: name, tenant });
+  const suppressed = !!skip && skip(obj(body).email);
+  if (!READY) return suppressed ? { ...SUPPRESSED } : lib.invite(name, { ...body, source: name, tenant });
   ensure(lib);
   const b = obj(body), pid = assignmentProject(b.projectId), who = email(b.email), mgr = email(b.managerEmail);
   const finish = () => {
+    if (suppressed) return { ...SUPPRESSED };
     const inv = lib.invite(name, { ...body, source: name, tenant });
     if (['open', 'scheduled'].includes(inv.status)) queueInvite(lib, inv);
     return inv;
@@ -309,7 +317,7 @@ export function parseCsv(text) {
 
 // ---- POST /staffing/import (admin, reviewer). Only the six named columns are ever read: any other column (and so
 // any client, customer or account column) is dropped right after parsing and reported by name in ignoredColumns.
-function importCsv(lib, user, body) {
+function importCsv(lib, user, body, env) {
   const csv = typeof obj(body).csv === 'string' ? body.csv : '';
   if (csv.length > MAX_CHARS) throw fail(413, 'The CSV is larger than 200,000 characters.');
   if (!csv.trim()) throw fail(400, 'Paste or upload the staffing CSV.');
@@ -335,15 +343,16 @@ function importCsv(lib, user, body) {
   ensure(lib);
   // Each CSV row is its own transaction. An earlier row that committed stays.
   // A failed row writes no staffing, trust, or invitation. The request is not one atomic unit.
-  let trustSkipped = 0, invited = 0, queued = 0;
+  let trustSkipped = 0, invited = 0, queued = 0, scimSuppressed = 0;
   const applied = [], blocked = [];
   const today = lib.now().slice(0, 10);
+  const skip = invitationSuppressor(lib, env, tenant); // ATL-125b review fix: read once per import, like the daily job
   const actor = { email: 'staffing-csv', role: 'system', tenant, tenantEnforced: user.tenantEnforced === true };
   for (const s of staffed) {
     const write = () => {
       if (s.managerEmail && tenant && lib.bindTrust) applyStaffingAssignment(lib, actor, s);
       else reconcileStaffing(lib, s);
-      const due = inviteDue(lib, [s], today);
+      const due = inviteDue(lib, [s], today, skip);
       lib.log('library', user.email, 'staffing updated', 'csv: 1 row');
       return due;
     };
@@ -353,6 +362,7 @@ function importCsv(lib, user, body) {
       applied.push(s);
       invited += due.invited;
       queued += due.queued;
+      scimSuppressed += due.suppressed;
     } catch (error) {
       trustSkipped++;
       blocked.push({ line: s.line, projectId: s.projectId, error: error.message || 'The staffing row was not saved.' });
@@ -360,7 +370,7 @@ function importCsv(lib, user, body) {
   }
   // The summary is a request log. A blocked row does not change staffing, trust, invitations, or claims.
   lib.log('library', user.email, 'staffing import', `${applied.length} rows, ${rejected.length} rejected, ${invited} invited, ${blocked.length} blocked`);
-  return { rows: p.rows.length, staffed: applied.length, invited, outreachQueued: queued, ignoredColumns, trustSkipped, blocked, rejected: rejected.sort((a, b) => a.line - b.line) };
+  return { rows: p.rows.length, staffed: applied.length, invited, outreachQueued: queued, scimSuppressed, ignoredColumns, trustSkipped, blocked, rejected: rejected.sort((a, b) => a.line - b.line) };
 }
 
 function staffingPage(lib, user, { project = '', afterUpdatedAt = '', afterProjectId = '', afterConsultant = '' } = {}) {
@@ -520,7 +530,7 @@ export async function routes(ctx) {
   if (user.tenantEnforced === true && !TENANT_ID.test(String(user.tenant || ''))) return { status: 403, body: { error: 'A verified tenant is required.' } };
   ensure(lib);
   if (word === 'staffing') {
-    if (method === 'POST' && a === 'import' && !b) return { body: importCsv(lib, user, ctx.body) };
+    if (method === 'POST' && a === 'import' && !b) return { body: importCsv(lib, user, ctx.body, ctx.env) };
     if (method === 'GET' && !a) return staffingPage(lib, user, { project: str(q('project'), 60), afterUpdatedAt: q('afterUpdatedAt'), afterProjectId: q('afterProjectId'), afterConsultant: q('afterConsultant') });
   } else if (word === 'outreach') {
     if (method === 'GET' && !a) {
@@ -540,7 +550,7 @@ export async function routes(ctx) {
 
 // ---- Daily sweep (system `scan-stale`): expiries always run; staffing due dates and the Teams dedupe prune when READY.
 // Returns only the counts that are non-zero, so a quiet day adds nothing to the cron response. It never sends.
-export function daily(lib, user = {}) {
+export function daily(lib, user = {}, { skip = null } = {}) {
   const now = lib.now(), gapsExpired = gaps.expire(lib, now, user), claimsExpired = claims.expire(lib, now, user);
   if (!READY) return {};
   ensure(lib);
@@ -551,10 +561,10 @@ export function daily(lib, user = {}) {
     ? lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND end_date != '' AND end_date <= ? AND end_date >= ?", scoped, addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS))
     : lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = '' AND end_date != '' AND end_date <= ? AND end_date >= ?", addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS)))
     .map(s => ({ projectId: s.project_id, consultantEmail: s.consultant_email, projectTitle: s.project_title || '', endDate: s.end_date, source: s.source || 'staffing', tenant: user.tenantEnforced === true ? scoped : '' }));
-  const { invited, queued } = inviteDue(lib, due, today);
+  const { invited, queued, suppressed } = inviteDue(lib, due, today, skip);
   const cutoff = new Date(Date.parse(now) - SEEN_KEEP_MS).toISOString(), pruned = lib.rows('SELECT COUNT(*) AS n FROM teams_seen WHERE at < ?', cutoff)[0].n;
   if (pruned) lib.housekeeping('teams-seen', () => lib.exec('DELETE FROM teams_seen WHERE at < ?', cutoff));
-  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, teamsSeenPruned: pruned }).filter(([, n]) => n));
+  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, scimSuppressed: suppressed, teamsSeenPruned: pruned }).filter(([, n]) => n));
 }
 
 // The seen row and the audit line commit together. A 503 from lib.log rolls both back.
