@@ -96,6 +96,9 @@ export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audienc
     if (!UUID.test(oid)) fail('bad_claims');
 
     if (kind === 'id' && !(typeof nonce === 'string' && nonce && typeof payload.nonce === 'string' && payload.nonce.length === nonce.length && timingSafe(payload.nonce, nonce))) fail('bad_nonce');
+    // An id token carries the sign-in nonce; an API access token never needs one. Refusing it keeps an id token from passing as an access
+    // token when both share an audience (review L4).
+    if (kind === 'access' && payload.nonce !== undefined) fail('bad_token');
     const roles = Array.isArray(payload.roles) ? payload.roles.filter(r => typeof r === 'string') : [];
     if (kind === 'access' && requiredRoles?.length && !requiredRoles.some(r => roles.includes(r))) fail('missing_role');
     const scp = typeof payload.scp === 'string' ? payload.scp.split(/\s+/).filter(Boolean) : [];

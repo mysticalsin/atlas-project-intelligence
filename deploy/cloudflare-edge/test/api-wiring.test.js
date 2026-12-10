@@ -148,7 +148,7 @@ test('not configured: 503 {error:not_configured, needs:[names]} on all three rou
       for (const request of [get('/.well-known/oauth-protected-resource'), api('/api/v1/stories', 'x.y.z'), rpc('x.y.z', 'ping', {})]) {
         const res = await run(request, env, deps());
         assert.equal(res.status, 503, `${source} ${request.url}`);
-        assert.deepEqual(await res.json(), { error: 'not_configured', needs });
+        assert.deepEqual(await res.json(), { error: 'not_configured', needs: source === undefined ? ['IDENTITY_SOURCE', ...needs] : needs }); // review L3
       }
     }
   }
@@ -156,11 +156,13 @@ test('not configured: 503 {error:not_configured, needs:[names]} on all three rou
   assert.equal((await run(api('/api/v1/stories', await appToken()), audienceOnly, deps())).status, 200, 'ATLAS_API_AUDIENCE alone is enough');
 });
 
-test('the bearer routes answer in default (Access) mode too, before any Access check', async () => {
+// Review L3: outside an Entra identity mode the API would key people on an email claim, so it is not configured there.
+test('the bearer routes refuse in default (Access) mode: 503 needs IDENTITY_SOURCE, library never reached', async () => {
   const env = envFor(); delete env.IDENTITY_SOURCE; env.ACCESS_AUD = 'aud'; env.ACCESS_TEAM_DOMAIN = 'team.cloudflareaccess.com';
   const res = await run(api('/api/v1/stories', await appToken()), env, deps());
-  assert.equal(res.status, 200);
-  assert.equal(env.LIBRARY.requests[0].headers['x-atlas-user'], 'app:' + APP_CLIENT);
+  assert.equal(res.status, 503);
+  assert.deepEqual(await res.json(), { error: 'not_configured', needs: ['IDENTITY_SOURCE'] });
+  assert.equal(env.LIBRARY.requests.length, 0);
 });
 
 test('rate limit: a caller over budget gets 429 with Retry-After; a limiter that fails refuses the request (503) and the library is not opened', async () => {

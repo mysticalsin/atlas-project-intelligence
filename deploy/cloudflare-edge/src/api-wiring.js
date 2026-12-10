@@ -13,6 +13,7 @@ import { tenantEnforced } from './authz.js';
 import { blockedSubject } from './kill-switches.js';
 import { nameClaims } from './profile.js';
 import { csv, tenantList, verifierFor, DEFAULT_DEPS } from './entra-session.js';
+import { entraMode } from './identity-mode.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STORY_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -24,6 +25,8 @@ export const apiAudiences = env => { const a = csv(env?.ATLAS_API_AUDIENCE); ret
 // Setting names that are missing (never values).
 export function apiNeeds(env) {
   const needs = [], tenants = tenantList(env);
+  // The API keys people on the Entra tid:oid; outside an Entra identity mode it would key them on an email claim (review L3).
+  if (!entraMode(env)) needs.push('IDENTITY_SOURCE');
   if (!tenants.length || !tenants.every(t => UUID.test(t))) needs.push('ENTRA_TENANTS');
   if (!apiAudiences(env).length) needs.push('ATLAS_API_AUDIENCE');
   return needs;

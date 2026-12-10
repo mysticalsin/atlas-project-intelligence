@@ -2108,3 +2108,15 @@ Gates on the integrated branch (commands from `CLAUDE.md`): `node --test tests/*
 Not verified: nothing ran against a live Entra tenant, Cloudflare Access, a deployed Durable Object, Dynamics/Salesforce/HubSpot/Odoo, Copilot Studio or a real MCP client. UNVERIFIED vendor details are listed in each decision note and adapter header.
 
 Remaining, in order: ATL-123 approved CRM write-back route and "Prepare CRM note" UI; persisting the bid's opportunity reference in `bids.js`; account name for prefill; a light CRM status read for non-admins (the page probe currently spends one CRM rate count); Entra `end_session_endpoint` logout; SCIM and Graph (ATL-125b). BLOCKED_EXTERNAL until IT provides: Entra app registration with app roles and Expose an API, `ENTRA_CLIENT_SECRET`, `SESSION_SECRET`, a Dynamics sandbox with a Dataverse application user, an Access bypass policy for `/api/v1/*`, `/mcp`, `/.well-known/oauth-protected-resource` (and `/auth/*` in entra-direct).
+
+### 2026-12-10: independent review of the integrated branch, fixes
+
+Review (fresh reviewer, read-only, `git diff main...HEAD`) found 1 high, 2 medium, 9 low. Fixed with regression tests in `deploy/cloudflare-edge/test/review-fixes-atl120.test.js` (red first: module export missing; then 6/6 green):
+- **H1** `/api/v1` and `/mcp` skipped `ENTRA_REQUIRED_ROLE` for delegated callers; now refused `missing_role` as on the page (`api-caller.js`).
+- **M1** `safeReturnTo` checked the raw input only, so `/.//evil.com` and `/x/%2e%2e//evil.com` resolved to `//evil.com` after sign-in; the resolved path is now checked for `//`, backslash and `/auth` (`entra-session.js`).
+- **M2** one CRM served every allowed tenant; new `CRM_TENANT`, required (Needs IT) when `ENTRA_TENANTS` lists several, and other tenants get 403 `crm_tenant` (`connectors/index.js`, `connectors/routes.js`, `app.js`).
+- **L3** bearer routes now need `IDENTITY_SOURCE` `entra` or `entra-direct` (Access mode would key callers on an email claim). Two existing tests that asserted the old Access-mode behaviour were updated to the new rule.
+- **L4** an access-kind verification refuses any token carrying `nonce` (a sign-in id token never passes as an API token) (`entra.js`). UNVERIFIED: that Entra v2 access tokens for a custom API never carry a payload `nonce`.
+- **L5** `/api/admin/scale` no longer forwards the unverified Access header's claims in entra-direct (`app.js`).
+- **L7** app-only limiter key is `app:<tid>:<azp>` (per tenant); the library identity is unchanged. Two existing key assertions updated.
+Not changed, recorded: L1 direct sessions keep the roles of sign-in until the cookie expires (8 h default, at most 7 days) and logout clears only that browser; L2 Entra-mode default roles grant admin to `ATLAS.Admin` holders on upgrade (deliberate; release note); L6 `ATLAS_READ_ONLY` also stops `POST /mcp` and `/api/v1/match`; L8 prefill: `bids.js` does not yet store `opportunityRef`, no account name for the prospect, and match briefs are cut to 1,200 characters by the library while the API accepts 4,000; L9 CRM base URL guard is name-based (admin-set, Workers cannot reach private ranges).

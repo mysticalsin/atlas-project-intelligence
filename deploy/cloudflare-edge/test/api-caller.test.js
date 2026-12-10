@@ -39,7 +39,7 @@ test('app-only token needs the app role and is a plain user: never admin or revi
   const r = callerFromToken(await verify(appToken({ roles: ['ATLAS.Api.Read', 'ATLAS.Admin', 'ATLAS.Reviewer', 'ATLAS.Presales'] })), ENV);
   assert.equal(r.ok, true);
   assert.deepEqual(r.user, { email: 'app:' + APP_CLIENT, role: 'user', tenant: TID, tenantEnforced: true, via: 'app' });
-  assert.equal(r.key, 'app:' + APP_CLIENT);
+  assert.equal(r.key, `app:${TID}:${APP_CLIENT}`); // review L7: limiter key is per tenant
   assert.equal(callerFromToken(await verify(appToken({ roles: ['ATLAS.Admin'] })), ENV).code, 'missing_role');
   assert.equal(callerFromToken(await verify(appToken({ roles: [] })), ENV).code, 'missing_role');
   assert.equal(callerFromToken(await verify(appToken({ roles: ['Custom.Read'] })), { ...ENV, ATLAS_API_APP_ROLE: 'Custom.Read' }).ok, true);

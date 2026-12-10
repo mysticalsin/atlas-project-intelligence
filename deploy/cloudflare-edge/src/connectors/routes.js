@@ -4,7 +4,7 @@
 //   crmTestPlan(env)          POST /api/admin/integrations/crm/test: one searchAccounts('', {limit: 1}) -> {ok, ms} | {ok: false, code}
 //   crmReadPlan(kind, url, env)  GET /api/crm/accounts and /api/crm/opportunities: normalised items only
 // A plan is { refuse: {status, body} } (nothing was spent) or { run(deps) } (the caller spends the rate limit, then runs it).
-import { crmClient, crmStatus } from './index.js';
+import { crmClient, crmStatus, crmTenantNeeds } from './index.js';
 import { ConnectorError } from './http.js';
 import { clampLimit } from './model.js';
 import { pushConfig, dnaConfig } from '../profile.js';
@@ -20,6 +20,14 @@ export function failure(e) {
 }
 
 const blocked = s => ({ status: 503, body: { error: 'The CRM is not connected.', status: 'BLOCKED_EXTERNAL', provider: s.provider, reason: s.reason, needs: s.needs.length ? s.needs : ['CRM_PROVIDER'] } });
+
+// The CRM serves exactly one tenant: CRM_TENANT when set, else the only allowed tenant. null when `tenant` may use it (review M2).
+export function crmTenantRefusal(env = {}, tenant = '') {
+  if (crmTenantNeeds(env).length) return { status: 503, body: { error: 'The CRM is not connected.', status: 'BLOCKED_EXTERNAL', reason: 'Several tenants are allowed; CRM_TENANT names the one the CRM belongs to.', needs: ['CRM_TENANT'] } };
+  const owner = String(env.CRM_TENANT || '').trim().toLowerCase();
+  if (owner && String(tenant || '').toLowerCase() !== owner) return { status: 403, body: { error: 'The CRM belongs to another tenant.', code: 'crm_tenant' } };
+  return null;
+}
 
 export function integrationsReport(env = {}) {
   return {

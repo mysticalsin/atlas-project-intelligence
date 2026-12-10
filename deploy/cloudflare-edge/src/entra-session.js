@@ -49,7 +49,12 @@ export function safeReturnTo(value, origin) {
   if (v.length < 1 || v.length > 512 || !/^\/[\x21-\x7e]*$/.test(v) || v[1] === '/' || v.includes('\\')) return '/';
   if (/%(?:[01][0-9a-f]|7f|5c)/i.test(v)) return '/';
   if (v === '/auth' || /^\/auth[/?#]/.test(v)) return '/';
-  try { const u = new URL(v, origin); return u.origin === origin ? u.pathname + u.search : '/'; } catch { return '/'; }
+  try {
+    const u = new URL(v, origin);
+    // Check the RESOLVED path too: dot segments ('/.//evil.com', '/x/%2e%2e//evil.com') resolve to '//evil.com' or back into /auth (review M1).
+    if (u.origin !== origin || u.pathname.startsWith('//') || u.pathname.includes('\\') || /^\/auth(?:[/?#]|$)/.test(u.pathname)) return '/';
+    return u.pathname + u.search;
+  } catch { return '/'; }
 }
 const b64u = s => btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => { try { return atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)); } catch { return ''; } };

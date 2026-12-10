@@ -90,7 +90,7 @@ test('403: delegated token without the scope, app token without the role, tenant
   assert.deepEqual(await tenant.json(), { error: 'tenant_not_allowed' });
 });
 
-test('per-caller rate limit: 120 per hour keyed tid:oid or app:azp, then 429 with Retry-After', async () => {
+test('per-caller rate limit: 120 per hour keyed tid:oid or app:tid:azp, then 429 with Retry-After', async () => {
   const rl = limiter();
   const tok = await appToken(), other = await delegated();
   for (let i = 0; i < 120; i++) assert.equal((await run(req('/api/v1/stories/pub1', { token: tok }), { rateLimit: rl })).status, 200, 'call ' + i);
@@ -98,7 +98,7 @@ test('per-caller rate limit: 120 per hour keyed tid:oid or app:azp, then 429 wit
   assert.equal(over.status, 429);
   assert.ok(Number(over.headers.get('retry-after')) >= 1);
   assert.equal((await run(req('/api/v1/stories/pub1', { token: other }), { rateLimit: rl })).status, 200, 'another caller has its own budget');
-  assert.deepEqual([...new Set(rl.calls.map(c => c.key))].sort(), [`${TID}:${OID}`, 'app:' + APP_CLIENT].sort());
+  assert.deepEqual([...new Set(rl.calls.map(c => c.key))].sort(), [`${TID}:${OID}`, `app:${TID}:${APP_CLIENT}`].sort()); // review L7
   assert.ok(rl.calls.every(c => c.max === 120 && c.windowMs === 36e5));
 });
 

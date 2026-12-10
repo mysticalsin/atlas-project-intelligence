@@ -28,9 +28,12 @@ export function callerFromToken(verified, env = {}) {
     if (!Array.isArray(verified.roles) || !verified.roles.includes(role)) return refuse('missing_role');
     if (typeof verified.azp !== 'string' || !verified.azp) return refuse('invalid_caller');
     // Whatever other app roles the token carries, an app is the least-privileged reader.
-    return { ok: true, key: 'app:' + verified.azp.toLowerCase(), user: { email: 'app:' + verified.azp.toLowerCase(), role: 'user', tenant, tenantEnforced: true, via: 'app' } };
+    // The limiter key carries the tenant: a multi-tenant client must not spend another tenant's quota (review L7).
+    return { ok: true, key: `app:${tenant}:${verified.azp.toLowerCase()}`, user: { email: 'app:' + verified.azp.toLowerCase(), role: 'user', tenant, tenantEnforced: true, via: 'app' } };
   }
   const scope = env.ATLAS_API_SCOPE || 'Atlas.Read';
+  // The page refuses a person without ENTRA_REQUIRED_ROLE (entraIdentity); a person calling through a client is refused the same way (review H1).
+  if (env.ENTRA_REQUIRED_ROLE && !(Array.isArray(verified.roles) && verified.roles.includes(env.ENTRA_REQUIRED_ROLE))) return refuse('missing_role');
   if (!Array.isArray(verified.scp) || !verified.scp.includes(scope)) return refuse('insufficient_scope');
   const subject = String(verified.subject || `${tenant}:${verified.oid}`).toLowerCase();
   const mail = /^[^\s@]+@[^\s@]+$/.test(String(verified.email || '')) ? String(verified.email).toLowerCase() : '';

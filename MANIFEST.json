@@ -1067,8 +1067,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/api-caller.js",
-      "bytes": 6770,
-      "sha256": "a8d508806323950cd2059ae1ce98faa76b97890c98789f14d99f5bc781c28bec"
+      "bytes": 7193,
+      "sha256": "a500d3757e48d58818efd2894fcbbddab5b480c1cc8e10f6619675585db4334d"
     },
     {
       "path": "deploy/cloudflare-edge/src/api-v1.js",
@@ -1077,13 +1077,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/api-wiring.js",
-      "bytes": 6904,
-      "sha256": "f0e1800e2a177ed553dde1fa2255e4dc26d794a18cac4c338b639dbc4f75b178"
+      "bytes": 7133,
+      "sha256": "9c227e30feb685ba02f7f0a7b56697b996626e39c48ce9099889dfc3dc9db6db"
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 79914,
-      "sha256": "a596d37cbbc2f896391040ba554800a7dbfac59d8fc36ad57d3b462e0c226332"
+      "bytes": 80283,
+      "sha256": "80e8821c32a1772f63431ec78dd7c57c24c2013002f4ec226fd3aadaa4c690bc"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1162,8 +1162,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/index.js",
-      "bytes": 2170,
-      "sha256": "4dc2d9507c6dd15c6bb07ca93e5a2c2196094ab12421d142028dddfbb5cab5bd"
+      "bytes": 2687,
+      "sha256": "f5b7b05a930a8f96f80fc1f918c19bba6521cef6e4380be61d9c324d9f61bf9d"
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/model.js",
@@ -1182,8 +1182,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/routes.js",
-      "bytes": 3382,
-      "sha256": "697281263eed16155946682b99647411d6e08bab4115b14c55d60f2647acd855"
+      "bytes": 4073,
+      "sha256": "78f2d9efce0d421b5933a22099ccee3dd8c4e7a1534cb4ebdf742ff44582df88"
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/salesforce.js",
@@ -1217,13 +1217,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/entra-session.js",
-      "bytes": 9382,
-      "sha256": "89fca45ecbf6881cccc8299d1a274d4da444f7b052b926234816cc791b6fd11f"
+      "bytes": 9651,
+      "sha256": "5c2884100128233665ca700b9f431502474979bd5c4a8ad77ef282722a052f79"
     },
     {
       "path": "deploy/cloudflare-edge/src/entra.js",
-      "bytes": 13447,
-      "sha256": "8d7235e14ac8a1cdec3660e698502b8fe1887ba5715519dcf7599c12c9ffd823"
+      "bytes": 13717,
+      "sha256": "b5a4dbb8b818d18ff6d709a810f8c48aec29b358450ed13f7915e1a310cc8b50"
     },
     {
       "path": "deploy/cloudflare-edge/src/features.js",
@@ -1672,8 +1672,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/api-caller.test.js",
-      "bytes": 4019,
-      "sha256": "12b97fbfbfdeaa36de1e030ca0101ae3af8d216bc641319a0a28b5699014e3c0"
+      "bytes": 4066,
+      "sha256": "aec11e79512b2ee8f869211310f0e5c7e4778c2b3b634154357ddec84caf0cd8"
     },
     {
       "path": "deploy/cloudflare-edge/test/api-helpers.js",
@@ -1682,13 +1682,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/api-v1.test.js",
-      "bytes": 12449,
-      "sha256": "45a719341b2e45adcc79bc86be14d014273daf9e28071a987828564ce9cfa26a"
+      "bytes": 12473,
+      "sha256": "e354036a518b12a32c79da9631e8c7098e845d60d91440e749a90a1dc4e9062a"
     },
     {
       "path": "deploy/cloudflare-edge/test/api-wiring.test.js",
-      "bytes": 15756,
-      "sha256": "5c385acacb82646e215e7a27f44ee292a02376390c87acd2f4da560a208535fe"
+      "bytes": 16029,
+      "sha256": "9999a06120427669136bd333ea4aa1f2a5a99829fd572bbac641fe0fbac0ebcb"
     },
     {
       "path": "deploy/cloudflare-edge/test/app.test.js",
@@ -2259,6 +2259,11 @@
       "path": "deploy/cloudflare-edge/test/reuse.test.js",
       "bytes": 16440,
       "sha256": "13aee4de1f56dfcfb1dc6f9bc6689defbd3e17bd80921e521559be223d33e725"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/review-fixes-atl120.test.js",
+      "bytes": 4475,
+      "sha256": "32744acc49165b6f9a78a8a514c028b994dfb1e20ee226bbd1fd040c10215160"
     },
     {
       "path": "deploy/cloudflare-edge/test/s1-03046ed.test.js",
@@ -2962,8 +2967,8 @@
     },
     {
       "path": "docs/INTEGRATIONS.md",
-      "bytes": 25820,
-      "sha256": "cc172ec724e4bf80cdee44a8454e8fb266871c52cd60abf3d42cdedd78a05df0"
+      "bytes": 25954,
+      "sha256": "0ac9e5278ed2a1a76ffb79fb7db1dc373e293c3197c95a1015cd639b6cd36c95"
     },
     {
       "path": "docs/JEV_RATING.md",
@@ -3167,8 +3172,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 462521,
-      "sha256": "192cfe48437770b460d7bd082fe07b4c8635e3b9b208c284d2cebe0e60cd09d5"
+      "bytes": 464697,
+      "sha256": "f4c93ae0d56ba32b4cab9d2269a448ab42e981356e1db4549d4767153f3f2f3d"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -3187,8 +3192,8 @@
     },
     {
       "path": "handoff/CONFIGURATION.md",
-      "bytes": 35978,
-      "sha256": "06a95c4cf485aa36d06edffff033ba1e53e2b5fe2a213269bbc805a783af83bb"
+      "bytes": 36474,
+      "sha256": "500ae8df9aa55b05bdd35863bf58f150a08a61a616a9e10fdf3cc3b7181800da"
     },
     {
       "path": "handoff/CURRENT_STATUS.md",

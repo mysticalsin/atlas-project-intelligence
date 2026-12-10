@@ -21,7 +21,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
-import { crmReadPlan, crmTestPlan, integrationsReport } from './connectors/routes.js';
+import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
@@ -573,6 +573,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       if (!(adminRoute ? role === 'admin' : ['admin', 'presales', 'reviewer'].includes(role)) || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: adminRoute ? 'Integrations are only for a verified admin.' : 'The CRM is for pre-sales, reviewers and admins.' }, 403); }
       if (test) { const refused = sessionGuard(); if (refused) return refused; }
       if (url.pathname === '/api/admin/integrations') return json(env, integrationsReport(env), 200, { 'Cache-Control': 'no-store' });
+      const wrongTenant = crmTenantRefusal(env, tenant);
+      if (wrongTenant) { slog.log('access_denied', 'CRM_TENANT', wrongTenant.status); return json(env, wrongTenant.body, wrongTenant.status, { 'Cache-Control': 'no-store' }); }
       const plan = test ? crmTestPlan(env) : crmReadPlan(url.pathname.endsWith('/accounts') ? 'accounts' : 'opportunities', url, env);
       if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
       const limited = test ? await spend('crm-test', limitOf(env, 'CRM_TEST_HOUR')) : await spend('crm', limitOf(env, 'CRM_HOUR')); if (limited) return limited;
@@ -588,7 +590,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       if (env.VOICE_GATE) { try { const r = await env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/status?cap=' + gateCap(env))); if (r.ok) gate = await r.json(); } catch { gate = null; } }
       if (env.LIBRARY) {
         try {
-          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(signinClaims(request))) } });
+          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(entraDirect(env) ? nameClaims({ name: who.name }) : signinClaims(request))) } }); // review L5: never the unverified Access header in entra-direct
           const r = await libraryFetch(env, tenant, fwdScale, slog);
           if (r.ok) library = await r.json();
         } catch { library = null; }
