@@ -1,0 +1,62 @@
+// ATL-120/121: the pure parts of the CRM routes. app.js owns identity, role, tenant, origin/CSRF and the rate limiter, and calls
+// these for the rest. Nothing here reads the request body, writes anything or reaches the network except through `run`.
+//   integrationsReport(env)   GET /api/admin/integrations: statuses only, no network call
+//   crmTestPlan(env)          POST /api/admin/integrations/crm/test: one searchAccounts('', {limit: 1}) -> {ok, ms} | {ok: false, code}
+//   crmReadPlan(kind, url, env)  GET /api/crm/accounts and /api/crm/opportunities: normalised items only
+// A plan is { refuse: {status, body} } (nothing was spent) or { run(deps) } (the caller spends the rate limit, then runs it).
+import { crmClient, crmStatus, crmTenantNeeds } from './index.js';
+import { ConnectorError } from './http.js';
+import { clampLimit } from './model.js';
+import { pushConfig, dnaConfig } from '../profile.js';
+import { teamsStatus } from '../teams.js';
+
+const STATUS = { not_configured: 503, host_refused: 503, auth: 502, forbidden: 502, not_found: 404, rate_limited: 429, timeout: 504, upstream: 502, bad_response: 502 };
+const MESSAGE = { not_found: 'That record was not found in the CRM.', rate_limited: 'The CRM asked ATLAS to slow down. Try again shortly.', timeout: 'The CRM did not answer in time.' };
+
+// Only the code leaves: never a body, an address, a query or a key (ConnectorError carries none of them).
+export function failure(e) {
+  const code = e instanceof ConnectorError ? e.code : 'upstream';
+  return { status: STATUS[code] || 502, body: { error: MESSAGE[code] || 'The CRM could not be read.', code }, headers: code === 'rate_limited' ? { 'Retry-After': '10' } : {} };
+}
+
+const blocked = s => ({ status: 503, body: { error: 'The CRM is not connected.', status: 'BLOCKED_EXTERNAL', provider: s.provider, reason: s.reason, needs: s.needs.length ? s.needs : ['CRM_PROVIDER'] } });
+
+// The CRM serves exactly one tenant: CRM_TENANT when set, else the only allowed tenant. null when `tenant` may use it (review M2).
+export function crmTenantRefusal(env = {}, tenant = '') {
+  if (crmTenantNeeds(env).length) return { status: 503, body: { error: 'The CRM is not connected.', status: 'BLOCKED_EXTERNAL', reason: 'Several tenants are allowed; CRM_TENANT names the one the CRM belongs to.', needs: ['CRM_TENANT'] } };
+  const owner = String(env.CRM_TENANT || '').trim().toLowerCase();
+  if (owner && String(tenant || '').toLowerCase() !== owner) return { status: 403, body: { error: 'The CRM belongs to another tenant.', code: 'crm_tenant' } };
+  return null;
+}
+
+export function integrationsReport(env = {}) {
+  return {
+    crm: crmStatus(env),
+    teams: { status: teamsStatus(env) === 'connected' ? 'on' : 'BLOCKED_EXTERNAL', needs: ['TEAMS_APP_ID', 'TEAMS_TENANT_ID', 'TEAMS_BOT_SECRET'].filter(k => !env[k]) },
+    directory: { push: pushConfig(env), pull: dnaConfig(env) },
+  };
+}
+
+export function crmTestPlan(env = {}) {
+  const s = crmStatus(env);
+  if (s.status !== 'on') return { refuse: blocked(s) };
+  return { async run(deps) {
+    const t0 = Date.now();
+    try { await crmClient(env, deps).searchAccounts('', { limit: 1 }); return { status: 200, body: { ok: true, ms: Date.now() - t0 }, headers: {} }; }
+    catch (e) { return { status: 200, body: { ok: false, code: failure(e).body.code }, headers: {} }; }
+  } };
+}
+
+export function crmReadPlan(kind, url, env = {}) {
+  const s = crmStatus(env);
+  if (s.status !== 'on') return { refuse: blocked(s) };
+  const q = url.searchParams.get('q') ?? '';
+  if (q.length > 100) return { refuse: { status: 400, body: { error: 'The search text is at most 100 characters.' } } };
+  const limit = clampLimit(url.searchParams.get('limit')), accountId = url.searchParams.get('accountId') ?? undefined;
+  return { async run(deps) {
+    try {
+      const c = crmClient(env, deps);
+      return { status: 200, body: { items: kind === 'accounts' ? await c.searchAccounts(q, { limit }) : await c.searchOpportunities({ q, accountId, limit }) }, headers: {} };
+    } catch (e) { return failure(e); }
+  } };
+}

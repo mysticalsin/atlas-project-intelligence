@@ -21,6 +21,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
+import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
@@ -31,6 +32,9 @@ import { auditKey } from './audit-chain.js';
 import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
 import { scaleReport } from './scale-telemetry.js';
 import { queuedFrame } from './voice-gate-core.js';
+import { entraDirect, entraMode } from './identity-mode.js';
+import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, sessionIdentity, wantsHtmlPage } from './entra-session.js';
+import { bearerRoutes, isBearerRoute } from './api-wiring.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
@@ -42,6 +46,7 @@ const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, 
 let certs = { at: 0, keys: [] };
 
 export async function verifyAccess(request, env, fetcher = fetch) {
+  if (entraDirect(env)) return null; // entra-direct: the identity is the signed session cookie only; the Access header is never read
   const token = request.headers.get('cf-access-jwt-assertion');
   if (!token || !env.ACCESS_AUD || !env.ACCESS_TEAM_DOMAIN) return null;
   const [h, p, s] = token.split('.');
@@ -62,7 +67,7 @@ export async function verifyAccess(request, env, fetcher = fetch) {
   const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud], now = Date.now() / 1000;
   if (!aud.includes(env.ACCESS_AUD) || payload.iss !== `https://${env.ACCESS_TEAM_DOMAIN}` || !(payload.exp > now) || (payload.nbf && payload.nbf > now + 60) || !payload.sub) return null;
   const roles = tokenRoles({ roles: Array.isArray(payload.custom?.roles) ? payload.custom.roles : [] });
-  return entraIdentity(payload, env) ?? (env.IDENTITY_SOURCE === 'entra' ? null : { sub: payload.sub, email: payload.email || 'Access service identity', roles });
+  return entraIdentity(payload, env) ?? (entraMode(env) ? null : { sub: payload.sub, email: payload.email || 'Access service identity', roles });
 }
 
 // Microsoft Entra ID (Windows / Microsoft 365 sign-in) through Cloudflare Access. BUILT, NOT ENABLED:
@@ -70,7 +75,7 @@ export async function verifyAccess(request, env, fetcher = fetch) {
 // the OIDC claims `tid` and `oid` (see entra/README.md). The person's key is `tid:oid`, the same scheme as
 // the Python gateway's Entra mode, so private continuity maps 1:1. Only allow-listed tenants are admitted.
 export function entraIdentity(payload, env) {
-  if (env.IDENTITY_SOURCE !== 'entra') return null;
+  if (!entraMode(env)) return null;
   const c = payload.custom || {}, tenants = String(env.ENTRA_TENANTS || '').toLowerCase().split(',').map(t => t.trim()).filter(Boolean);
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!uuid.test(c.tid || '') || !uuid.test(c.oid || '') || !tenants.includes(c.tid.toLowerCase())) return null;
@@ -241,7 +246,7 @@ async function viaStore(stub, request) {
 export async function handle(request, env, page, opts = {}) {
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
   if (opts.log) await announceFlags(env, securityFlags(env), opts.log);
-  try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog })); }
+  try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog, entra: opts.entra || DEFAULT_DEPS })); }
   catch (e) {
     let salt = false; try { salt = e?.status === 503 && e?.code === 'LOG_SALT'; } catch { /* a hostile thrown object */ }
     if (salt) return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
@@ -250,7 +255,7 @@ export async function handle(request, env, page, opts = {}) {
   }
   finally { await slog.flush(); }
 }
-async function route(request, env, page, { waitUntil, flagsOf, slog }) {
+async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
   {
     const url = new URL(request.url);
     if (!env.ORIGIN || url.origin !== env.ORIGIN) return new Response('Host is not the configured ATLAS origin.', { status: 403, headers: headers(env) });
@@ -260,6 +265,13 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       if (hashed == null) return json(env, { error: 'Deployment is not configured (LOG_SALT).', code: 'LOG_SALT' }, 503);
       const name = 'csp:' + (hashed || 'anon');
       return cspReport(request, slog, (bucket, max, windowMs) => consumeLimit(env, slog, name, [{ bucket, max, windowMs }]));
+    }
+    // ATL-125: direct Entra sign-in routes, only under IDENTITY_SOURCE=entra-direct (in every other mode /auth/* is not a route). They run before
+    // the identity check and the read-only gate: signing in or out writes nothing. An incomplete configuration signs nobody in.
+    if (entraDirect(env) && (url.pathname === '/auth' || url.pathname.startsWith('/auth/'))) {
+      const missing = directMissing(env);
+      if (missing.length) { slog.log('internal_error', 'CONFIG:ENTRA_DIRECT', 503); return configRefusal(missing); }
+      return authRoutes(request, { env, deps: entra, identityOf: p => entraIdentity(p, env), slog });
     }
     const mutating = (request.method !== 'GET' && request.method !== 'HEAD') || request.headers.get('Upgrade') === 'websocket';
     if (readOnly(env) && mutating) { slog.log('kill_switch', 'READ_ONLY', 503); return json(env, { error: READ_ONLY_MESSAGE, code: 'READ_ONLY' }, 503, { 'Retry-After': '300' }); }
@@ -305,16 +317,31 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
     // /api/teams/* path falls through to the signed-in handling. BLOCKED_EXTERNAL until Teams is connected.
     if ((url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET')) return teamsRoutes(request, env, { waitUntil });
-    // Identity comes from the verified Access token only. ?as= and &idp= are not read here.
+    // ATL-124: the read API, the MCP server and the OAuth metadata do their own Entra bearer authentication, in every identity mode, and never read a cookie.
+    if (isBearerRoute(url.pathname)) {
+      const res = await bearerRoutes(request, { env, deps: entra, subjectKey: sub => subjectPseudonym(env, sub), slog });
+      if (res) return res;
+    }
+    // Identity comes from the verified Access token only (entra-direct: the signed session cookie only). ?as= and &idp= are not read here.
     let who = null;
-    try { who = await verifyAccess(request, env); } catch { who = null; }
-    if (!who) { slog.log('authn_fail', 'ACCESS_JWT_MISSING', 401); return new Response('Sign in to use ATLAS.', { status: 401, headers: headers(env) }); }
+    if (entraDirect(env)) {
+      const missing = directMissing(env);
+      if (missing.length) { slog.log('internal_error', 'CONFIG:ENTRA_DIRECT', 503); return configRefusal(missing); }
+      try { who = await sessionIdentity(request, { env, deps: entra, identityOf: p => entraIdentity(p, env) }); } catch { who = null; }
+    } else {
+      try { who = await verifyAccess(request, env); } catch { who = null; }
+    }
+    if (!who) {
+      slog.log('authn_fail', entraDirect(env) ? 'SESSION_MISSING' : 'ACCESS_JWT_MISSING', 401);
+      if (entraDirect(env) && wantsHtmlPage(request)) return loginRedirect(request);
+      return new Response('Sign in to use ATLAS.', { status: 401, headers: headers(env) });
+    }
     // Access email only: an Entra deployment must grant admin through an app role, never a username fallback.
     const elevated = elevatedRole(env, who);
     const admin = elevated === 'admin';
     // Elevated roles come from the verified token (or ATLAS_ADMIN_SUBJECTS). ADMIN_EMAILS and REVIEWER_EMAILS do not grant them.
     // External confirmers remain an explicit server email allow-list, and only when no elevated role matched.
-    const role = elevated || (env.IDENTITY_SOURCE === 'entra' ? 'user' : (inList(who.email, env.EXTERNAL_EMAILS) ? 'external' : 'user'));
+    const role = elevated || (entraMode(env) ? 'user' : (inList(who.email, env.EXTERNAL_EMAILS) ? 'external' : 'user'));
     const tenant = tenantOf(who);
     const tenantFlag = tenantEnforced(env) ? '1' : '0';
     const csrf = await hmac(env.CSRF_SECRET, who.sub), subjectKey = await subjectPseudonym(env, who.sub);
@@ -339,8 +366,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
     }
     // Forwarded identity: the library identity (Entra: stable tid:oid; Access: the verified email) and the verified
     // email when it is a valid address (else empty). Always overwritten on every forward.
-    const libraryUser = String(env.IDENTITY_SOURCE === 'entra' ? who.sub : who.email || who.sub).toLowerCase(), mail = validEmail(who.email);
-    const identity = { name: who.email, mode: env.IDENTITY_SOURCE === 'entra' ? 'entra' : 'access', subjectKey };
+    const libraryUser = String(entraMode(env) ? who.sub : who.email || who.sub).toLowerCase(), mail = validEmail(who.email);
+    const identity = { name: who.email, mode: entraMode(env) ? 'entra' : 'access', subjectKey };
     if (role === 'external') {
       // External confirmers (F3) reach only /confirm, a reduced bootstrap and /api/library/confirmations/*.
       if (url.pathname === '/' && request.method === 'GET') return new Response(null, { status: 303, headers: headers(env, { Location: '/confirm' }) });
@@ -537,6 +564,23 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
+    // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,
+    // reviewer and admin. A verified tenant is required under enforcement. Not connected is a 503 BLOCKED_EXTERNAL that costs no
+    // rate-limit count; the counter is per person and spent before the single provider call. Normalised items only, never a raw record.
+    if (url.pathname === '/api/admin/integrations' || url.pathname === '/api/admin/integrations/crm/test' || url.pathname === '/api/crm/accounts' || url.pathname === '/api/crm/opportunities') {
+      const test = url.pathname === '/api/admin/integrations/crm/test', adminRoute = url.pathname.startsWith('/api/admin/');
+      if (request.method !== (test ? 'POST' : 'GET')) return json(env, { error: 'Not found.' }, 404);
+      if (!(adminRoute ? role === 'admin' : ['admin', 'presales', 'reviewer'].includes(role)) || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: adminRoute ? 'Integrations are only for a verified admin.' : 'The CRM is for pre-sales, reviewers and admins.' }, 403); }
+      if (test) { const refused = sessionGuard(); if (refused) return refused; }
+      if (url.pathname === '/api/admin/integrations') return json(env, integrationsReport(env), 200, { 'Cache-Control': 'no-store' });
+      const wrongTenant = crmTenantRefusal(env, tenant);
+      if (wrongTenant) { slog.log('access_denied', 'CRM_TENANT', wrongTenant.status); return json(env, wrongTenant.body, wrongTenant.status, { 'Cache-Control': 'no-store' }); }
+      const plan = test ? crmTestPlan(env) : crmReadPlan(url.pathname.endsWith('/accounts') ? 'accounts' : 'opportunities', url, env);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = test ? await spend('crm-test', limitOf(env, 'CRM_TEST_HOUR')) : await spend('crm', limitOf(env, 'CRM_HOUR')); if (limited) return limited;
+      const out = await plan.run({ log: line => console.log(JSON.stringify(line)) }); // one metric line per provider call: provider, op, status, ms, retries
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+    }
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
     if (url.pathname === '/api/admin/scale') {
@@ -546,7 +590,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       if (env.VOICE_GATE) { try { const r = await env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/status?cap=' + gateCap(env))); if (r.ok) gate = await r.json(); } catch { gate = null; } }
       if (env.LIBRARY) {
         try {
-          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(signinClaims(request))) } });
+          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(entraDirect(env) ? nameClaims({ name: who.name }) : signinClaims(request))) } }); // review L5: never the unverified Access header in entra-direct
           const r = await libraryFetch(env, tenant, fwdScale, slog);
           if (r.ok) library = await r.json();
         } catch { library = null; }
@@ -578,7 +622,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const forward = new Request(request.url, { method: request.method, headers: fwdHeaders, body: bodyless ? undefined : bytes });
       // Entra: the stable tid:oid is the library identity (emails can change); Access: the verified email.
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
-      forward.headers.set('x-atlas-idp', toB64url(JSON.stringify(signinClaims(request)))); // always overwritten ('e30' = {}): never from the browser
+      forward.headers.set('x-atlas-idp', toB64url(JSON.stringify(entraDirect(env) ? nameClaims({ name: who.name }) : signinClaims(request)))); // always overwritten ('e30' = {}): never from the browser
       const res = await libraryFetch(env, tenant, forward, slog);
       // ATL-108 review F5 and F6: the subject's delete routes and the DPO's erasure holds reach the other object (see otherStore) with the same verified
       // headers and the same access checks, and the other object's answer is labelled, never merged.

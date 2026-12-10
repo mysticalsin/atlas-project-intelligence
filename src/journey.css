@@ -130,3 +130,18 @@ option.muted{color:var(--g5)}
  .studio-rollback::details-content,.studio details::details-content{transition:none!important}
  .studio-shake,.studio-pop,#confirmDialog[open],.studio-history li,#healthOut tbody tr,#admin [role=tabpanel]{animation:none!important}
 }
+/* Integrations tab (ATL-120/122). Status is a word plus a mark, never colour alone. Rows stack on a narrow screen. */
+.integ-list{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
+.integ-row{display:grid;grid-template-columns:minmax(0,1.2fr) auto minmax(0,2fr);gap:8px 14px;align-items:center;border:1px solid var(--line, #2a2a36);border-radius:12px;padding:10px 14px;animation:atlas-enter var(--dur-enter) var(--ease-out) both}
+.integ-row:nth-child(1){animation-delay:0ms}.integ-row:nth-child(2){animation-delay:26ms}.integ-row:nth-child(3){animation-delay:58ms}.integ-row:nth-child(4){animation-delay:84ms}.integ-row:nth-child(n+5){animation:none}
+.integ-name{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;min-width:0}
+.integ-status{font-weight:600;white-space:nowrap}
+.integ-row[data-status=error] .integ-status,.integ-row[data-status=needs_it] .integ-status{border-color:var(--p)}
+.integ-extra{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;min-width:0}
+.integ-needs{display:flex;flex-wrap:wrap;gap:4px 8px;min-width:0}
+.integ-needs code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;overflow-wrap:anywhere}
+.integ-result{min-width:8ch;font-variant-numeric:tabular-nums}
+.integ-result.studio-invalid{outline:0;border:0;color:var(--err)}
+#integOut,.integ-result{min-height:1.6em}
+@media(max-width:800px){.integ-row{grid-template-columns:1fr}.integ-extra .btn{width:100%}.integ-status{justify-self:start}}
+@media(prefers-reduced-motion:reduce){.integ-row{animation:none!important}}

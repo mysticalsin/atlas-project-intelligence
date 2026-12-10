@@ -7,6 +7,7 @@
 import { Library } from './library.js';
 import { str, email as validEmail, obj, fail, inList, rateLimit } from './util.js';
 import { TENANT_ID } from './authz.js';
+import { entraMode } from './identity-mode.js';
 import { placeholders, readChunks, writeChunks } from './sql-bound.js';
 
 // Flipped by the owning track only when the zero-config acceptance suites pass (WOW_SPEC §2.1, §2.5): flipped in Z-S2
@@ -636,7 +637,7 @@ function directoryStatus(lib, env, user = {}) {
   return { dataMode: production ? 'production' : 'test', rows: { dna: rows('dna'), dna_export: rows('dna_export') },
     lastImport: last ? { at: last.finished_at, by: last.by, source: last.source, rows: last.rows, rejected: last.rejected } : null,
     sources: { pull, push, dna_export: production ? { status: 'on' } : { status: 'on', reason: 'Test deployment: only synthetic addresses (example.com, .test) are accepted.' },
-      signin: env.IDENTITY_SOURCE === 'entra' ? { status: 'on' } : { status: 'BLOCKED_EXTERNAL', reason: 'Sign-in name claims arrive only with Entra sign-in.',
+      signin: entraMode(env) ? { status: 'on' } : { status: 'BLOCKED_EXTERNAL', reason: 'Sign-in name claims arrive only with Entra sign-in.',
         needs: ['Entra sign-in through Cloudflare Access (entra/README.md)', 'the name, given_name and family_name claims, appended after preferred_username'] } } };
 }
 
