@@ -20,6 +20,7 @@ import * as maintenance from './maintenance.js';
 import { reportChain } from './maintenance.js';
 import { registryRoutes } from './registry-routes.js';
 import { migrationAdminRoutes, migrationSystemRoutes } from './migration-routes.js';
+import { restoreRoutes } from './restore.js';
 import { frozen } from './migration-plan.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
@@ -57,7 +58,7 @@ export async function libraryRoutes(request, lib, options = {}) {
   if (request.method !== 'GET' && response.status < 400) lib.wakeVectors?.();
   return response;
 }
-async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null } = {}) {
+async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null, abort = null } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
@@ -165,6 +166,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
     }
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
+    if (id === 'admin' && action === 'restore') { const r = await restoreRoutes(ctx, { storage, abort, log }); return json(r.body, r.status || 200); } // ATL-112: point-in-time restore of this one object, dry run first
     if (id === 'admin' && action === 'migration') { const r = await migrationAdminRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: start, inspect, restart, lift read-only
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
