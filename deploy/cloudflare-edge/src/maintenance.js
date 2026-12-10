@@ -42,6 +42,22 @@ const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fa
 const scopeUser = scope => ({ email: 'atlas-cron', mail: '', role: 'system', tenant: String(scope?.tenant || ''), tenantEnforced: scope?.enforced === true });
 export const scopeOf = user => JSON.stringify({ tenant: String(user?.tenant || '').toLowerCase(), enforced: user?.tenantEnforced === true });
 
+// One slice of 'sealed-retention'. cursor: { t: the last tenant finished, cur: the tenant in progress, c: its retention cursor }. Tenants come from the
+// stories held in the object and from its migration runs, in id order; a blank tenant is never swept here (that is the local sandbox).
+function sealedRetentionStep({ lib, budget, cursor }) {
+  const t = cursor.t ?? '';
+  let tid = cursor.cur;
+  if (tid === undefined) {
+    const stories = lib.rows("SELECT lower(COALESCE(tenant, '')) AS t FROM refs WHERE lower(COALESCE(tenant, '')) > ? ORDER BY t LIMIT 1", t)[0]?.t;
+    const hasRuns = lib.rows("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'migration_runs'").length > 0;
+    const runs = hasRuns ? lib.rows('SELECT lower(tenant) AS t FROM migration_runs WHERE lower(tenant) > ? ORDER BY t LIMIT 1', t)[0]?.t : undefined;
+    tid = [stories, runs].filter(x => x !== undefined).sort()[0];
+  }
+  if (tid === undefined) return { done: true, rows: 1, cursor: {}, out: { sealedRetention: {} } };
+  const r = tid === '' ? { counts: {}, done: true, cursor: {}, rows: 1 } : retentionSweep(lib, { tenant: tid, consent: false, budget: budget.rows, cursor: cursor.cur === undefined ? undefined : cursor.c });
+  return { done: false, rows: r.rows ?? 1, cursor: r.done === false ? { t, cur: tid, c: r.cursor } : { t: tid }, out: { sealedRetention: r.counts ?? r } };
+}
+
 // A step is (ctx) => { done, cursor, rows, out? }. ctx: { lib, env, user, budget, cursor (parsed), now }. It does at most about budget.rows of work.
 // `every` is the wait after a finished run; an unfinished run is back after budget.gapMs. `readOnlyOk`: runs while ATLAS_READ_ONLY is on.
 export const JOBS = Object.freeze({
@@ -70,6 +86,10 @@ export const JOBS = Object.freeze({
   } },
   // ATL-107: only the registry object runs this (it is not in ORDER, so a tenant object never creates the row): one slice of the daily walk over the tenant list.
   'registry-walk': { every: DAY_MS, readOnlyOk: true, step: ctx => walkStep(ctx) },
+  // ATL-108 review F6: retention for the SEALED global object, which holds every tenant's old rows and no longer gets the daily scan. It only
+  // deletes (the same sweep as 'retention'), once per tenant that has rows there; `frozenOk` lets it run on the frozen object. Not in ORDER:
+  // the cron in tenant routing asks for it by name (POST rights/retention), and global routing is covered by 'retention' as before.
+  'sealed-retention': { every: DAY_MS, frozenOk: true, step: sealedRetentionStep },
   // ATL-108: one slice of the global to tenant copy (only a started migration has work; not in ORDER). Runs while the source is read-only.
   'tenant-migration': { every: 15 * 60000, readOnlyOk: true, step: ctx => migrationStep(ctx) },
   // ATL-104: one slice of the Vectorize outbox drain and backfill (src/vectors.js). Unfinished: back after the gap; finished, nothing
@@ -92,10 +112,10 @@ const known = name => Object.hasOwn(JOBS, name) || /^erase-audit:/.test(name);
 const def = name => Object.hasOwn(JOBS, name) ? JOBS[name] : (/^erase-audit:/.test(name) ? ERASE_AUDIT_JOB : null);
 
 // Which jobs may run now. ATLAS_READ_ONLY: only the readOnlyOk jobs. A source object frozen by the ATL-108 migration: the same, plus the audit part of an
-// erasure (the subject's rights reach the sealed copy), which must keep running.
+// erasure (the subject's rights reach the sealed copy), which must keep running, plus the delete-only jobs marked frozenOk (ATL-108 review F6: retention).
 function jobAllowed(lib, env) {
   const ro = readOnly(env), fz = frozen(lib);
-  return name => (!ro || def(name)?.readOnlyOk === true) && (!fz || def(name)?.readOnlyOk === true || /^erase-audit:/.test(name));
+  return name => (!ro || def(name)?.readOnlyOk === true) && (!fz || def(name)?.readOnlyOk === true || def(name)?.frozenOk === true || /^erase-audit:/.test(name));
 }
 
 // ---- the job table ----

@@ -15,7 +15,7 @@ import { teamsRoutes } from './teams-routes.js';
 import { CONFIRM_HTML } from './confirm-page.js';
 import { nameClaims, pushConfig } from './profile.js';
 import { elevatedRole, privilegeReadiness, productionDemoConflict, TENANT_ID, tenantEnforced, tenantOf, tokenRoles } from './authz.js';
-import { acceptedSubjectDelete } from './library-routes.js';
+import { acceptedSubjectDelete, libraryParts } from './library-routes.js';
 import { cspMode, htmlCspHeaders, inlineScriptHashes, runtimeBlock, withoutMetaCsp, PAGE_SCRIPT_HASHES } from './csp.js';
 import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
@@ -31,7 +31,7 @@ import { auditKey } from './audit-chain.js';
 import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
 import { scaleReport } from './scale-telemetry.js';
 import { queuedFrame } from './voice-gate-core.js';
-import { libraryStub, libraryRouting, registryStub, globalStub, LibraryRoutingError } from './library-stub.js';
+import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -214,6 +214,29 @@ async function libraryFetch(env, tenant, request, slog = noopLog) {
   }
   return stub.fetch(request);
 }
+// ATL-108 review (F4, F5, F6): while a tenant copy and the sealed global object both exist, a person's rows can sit in BOTH. `otherStore` names the object
+// that the routing does NOT serve, when it may hold this person: tenant routing -> the sealed global object ('sealedStore'); global routing -> the tenant
+// object, but only when the global object has a migration run for the tenant, i.e. the copy started ('tenantStore'). null: no other object to reach.
+// { unknown: true }: the global object could not say whether a copy exists, so the answer says the other object was not reached (never silently skipped).
+async function otherStore(env, tenant) {
+  let routing; try { routing = libraryRouting(env); } catch { return null; }
+  if (routing === 'tenant') return { key: 'sealedStore', stub: globalStub(env) };
+  try {
+    const r = await globalStub(env).fetch(new Request('https://atlas.internal/api/library/rights/targets', { method: 'POST', body: JSON.stringify({ tenant }),
+      headers: systemForwardHeaders('atlas-rights', { tenant, flag: tenantEnforced(env) ? '1' : '0' }) }));
+    if (!r.ok) return { key: 'tenantStore', unknown: true, reason: 'TENANT_STORE_UNKNOWN' };
+    return (await r.json()).tenantCopy === true ? { key: 'tenantStore', stub: tenantObjectStub(env, tenant) } : null;
+  } catch { return { key: 'tenantStore', unknown: true, reason: 'TENANT_STORE_UNKNOWN' }; }
+}
+// One call to the other object. Never throws; a failure becomes a reason code. { ok, status, body, reason }.
+async function viaStore(stub, request) {
+  try {
+    const g = await stub.fetch(request);
+    let body = {}; try { body = await g.json(); } catch { body = {}; }
+    if (g.ok) return { ok: true, status: g.status, body };
+    return { ok: false, status: g.status, body, reason: g.status === 429 ? 'OTHER_STORE_RATE_LIMITED' : 'OTHER_STORE_ERROR' };
+  } catch { return { ok: false, status: 502, body: {}, reason: 'OTHER_STORE_UNREACHABLE' }; }
+}
 // flagsOf: the bootstrap feature flags (tests pass flags with D1 approved to exercise /api/transcribe before it flips).
 export async function handle(request, env, page, opts = {}) {
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
@@ -374,6 +397,14 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const refused = sessionGuard(); if (refused) return refused;
       if (!env.LIBRARY) return json(env, { error: 'The reference library is not configured on this deployment.' }, 404);
       const action = url.pathname.endsWith('/erase') ? 'erase' : 'export';
+      // F10: a bad LIBRARY_ROUTING is the same JSON refusal libraryFetch gives, decided before any rate allowance is spent or any object is opened.
+      let routing;
+      try { routing = libraryRouting(env); }
+      catch (e) {
+        if (!(e instanceof LibraryRoutingError)) throw e;
+        slog.log('internal_error', 'CONFIG:' + e.code, e.status);
+        return json(env, { error: e.message, code: e.code }, e.status);
+      }
       let eraseBody;
       if (action === 'erase') {
         eraseBody = await request.text();
@@ -386,7 +417,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       if (limited) return limited;
       // ATL-108: in tenant routing the export pages through the tenant object first, then the sealed global object. The cursor is 't:<store cursor>' or
       // 'g:<store cursor>' (opaque, at most 4000 characters); the store validates its own part, and the identity headers are always the verified ones.
-      const sealedSplit = action === 'export' && libraryRouting(env) === 'tenant';
+      const sealedSplit = action === 'export' && routing === 'tenant';
       let source = 'tenant', inner = cursor;
       if (sealedSplit && cursor) {
         const m = /^([tg]):([A-Za-z0-9_-]{0,3990})$/.exec(cursor);
@@ -426,11 +457,23 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
         return json(env, { ...tenantPart, source: 'tenant', ...tail, complete: false, notCovered: NOT_COVERED });
       }
       if (action === 'erase') {
-        // ATL-108: in tenant routing the global object may still hold this person's rows (a migrated copy it keeps, or a fresh start's pilot data). The same
-        // erasure is sent to it, so the subject's right reaches the sealed copy too. A failure is reported, never hidden.
-        let sealedStoreErased = null;
-        if (libraryRouting(env) === 'tenant') { try { const g = await globalStub(env).fetch(forwardOnce()); sealedStoreErased = g.ok; } catch { sealedStoreErased = false; } }
-        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...(sealedStoreErased === null ? {} : { sealedStoreErased }), notCovered: NOT_COVERED });
+        // ATL-108: the person's rows can sit in a second object (tenant routing: the sealed global object, a migrated copy it keeps or a fresh start's pilot
+        // data; global routing: the tenant object once the copy started). The same erasure, with the same verified identity, is sent to it. The answer is
+        // reported separately and faithfully (F5): `<key>Erased` is true only when that object erased everything with nothing held for the DPO and no audit
+        // part pending or refused; the object's own pendingReview, auditPending and auditRefused are passed through. A failure is reported, never hidden.
+        const other = await otherStore(env, tenant);
+        let extra = {};
+        if (other?.unknown) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: other.reason };
+        else if (other) {
+          const r = await viaStore(other.stub, forwardOnce());
+          if (!r.ok) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: r.reason };
+          else {
+            const b = r.body, pendingReview = Array.isArray(b.pendingReview) ? b.pendingReview : [], auditPending = b.auditPending === true, auditRefused = b.auditRefused || null;
+            extra = { [other.key + 'Erased']: b.erased === true && !pendingReview.length && !auditPending && !auditRefused,
+              [other.key]: { erased: b.erased === true, at: b.at, counts: b.counts || {}, pendingReview, auditPending, auditRefused, ...(b.note ? { note: b.note } : {}) } };
+          }
+        }
+        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...extra, notCovered: NOT_COVERED });
       }
       return json(env, { ...payload, complete: false, notCovered: NOT_COVERED });
     }
@@ -537,6 +580,26 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       forward.headers.set('x-atlas-idp', toB64url(JSON.stringify(signinClaims(request)))); // always overwritten ('e30' = {}): never from the browser
       const res = await libraryFetch(env, tenant, forward, slog);
+      // ATL-108 review F5 and F6: the subject's delete routes and the DPO's erasure holds reach the other object (see otherStore) with the same verified
+      // headers and the same access checks, and the other object's answer is labelled, never merged.
+      const parts = libraryParts(url.pathname);
+      const deleting = acceptedSubjectDelete(request.method, url.pathname), holdList = request.method === 'GET' && parts.length === 1 && parts[0] === 'erasure-holds',
+        holdResolve = request.method === 'POST' && parts.length === 3 && parts[0] === 'erasure-holds' && parts[2] === 'resolve';
+      if ((deleting && res.ok) || (holdList && res.ok) || (holdResolve && res.status === 404)) {
+        const other = await otherStore(env, tenant);
+        if (other) {
+          const again = () => { const h = new Headers(forward.headers); return new Request(request.url, { method: request.method, headers: h, body: bodyless ? undefined : bytes }); };
+          if (holdResolve) { // the id was not in this object: it may be one the other object holds
+            if (!other.unknown) { const o = await viaStore(other.stub, again()); if (o.ok || o.status !== 404) return json(env, o.body, o.status); }
+          } else {
+            let mine = {}; try { mine = await res.clone().json(); } catch { mine = {}; }
+            const r = other.unknown ? { ok: false, reason: other.reason } : await viaStore(other.stub, again());
+            const part = holdList ? (r.ok ? { source: other.key, items: r.body.items || [] } : { included: false, reason: r.reason })
+              : (r.ok ? { ok: true, ...r.body } : { ok: false, status: r.status, reason: r.reason });
+            return json(env, { ...mine, [other.key]: part }, res.status);
+          }
+        }
+      }
       if (res.status === 403) slog.log('access_denied', 'FORBIDDEN', 403);
       if (res.status === 429) slog.log('rate_limited', 'RATE_LIMITED', 429);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
@@ -642,6 +705,9 @@ export async function scheduled(controller, env, ctx) {
     // maintenance `ensure` to each tenant object in small slices (src/tenant-registry.js). Read-only mode and the vector slice are decided there.
     if (readOnly(env)) await secEvent(env, 'kill_switch', { reason: 'READ_ONLY', route: '/api/library/registry/walk', method: 'POST', status: 200 });
     ctx.waitUntil(registryStub(env).fetch(new Request('https://atlas.internal/api/library/registry/walk', { method: 'POST', body: '{}', headers })));
+    // ATL-108 review F6: the sealed global object keeps old rows of every tenant it once served and no longer gets the daily scan. It is asked for its
+    // delete-only retention job (never the scan, never an invitation); the frozen object stays read-only for everything else.
+    if (enforced && !readOnly(env)) ctx.waitUntil(globalStub(env).fetch(new Request('https://atlas.internal/api/library/rights/retention', { method: 'POST', body: '{}', headers })).catch(() => {}));
     if (enforced) return;                           // the no-Entra sandbox also keeps its one blank-tenant object, below
   }
   if (readOnly(env)) {

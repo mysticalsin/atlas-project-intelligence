@@ -744,7 +744,8 @@ test('a path the library does not treat as a subject delete still reaches the li
 
 test('a verified subject tenant is forwarded for delete variants and a client tenant is not', async () => {
   const seen = [];
-  const stub = { idFromName(name) { return name; }, get: () => ({ fetch: r => { seen.push(r); return new Response('{"complete":false}'); } }) };
+  // Review F4/F6: a global-routing delete first asks the object (rights/targets) whether a tenant copy exists; that question is not a delete and is not counted here.
+  const stub = { idFromName(name) { return name; }, get: () => ({ fetch: r => { if (!new URL(r.url).pathname.includes('/rights/')) seen.push(r); return new Response('{"complete":false}'); } }) };
   const tid = 'abcdefab-cdef-4abc-8def-0123456789ab', oid = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111', spoof = 'cccccccc-dddd-4eee-8fff-000000000001';
   const env = { ...ENV, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: tid, LIBRARY: stub };
   const boot = await (await handle(await signed('/api/bootstrap', { custom: { tid, oid, roles: [] } }), env, '')).json();
