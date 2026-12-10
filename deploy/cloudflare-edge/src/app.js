@@ -21,6 +21,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
+import { graphTestPlan } from './graph.js'; // ATL-125b
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
@@ -564,6 +565,19 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
+    // ATL-125b BEGIN: the Microsoft Graph connection test. Admin only, POST only, origin + CSRF, 10 per hour per admin. One token fetch (never
+    // the cache) and one read of the admin's own record; {ok, ms} or {ok:false, code}. Needs a verified tenant under enforcement.
+    if (url.pathname === '/api/admin/integrations/graph/test') {
+      if (request.method !== 'POST') return json(env, { error: 'Not found.' }, 404);
+      if (role !== 'admin' || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'Integrations are only for a verified admin.' }, 403); }
+      const refused = sessionGuard(); if (refused) return refused;
+      const plan = graphTestPlan(env, who.sub);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = await spend('graph-test', limitOf(env, 'GRAPH_TEST_HOUR')); if (limited) return limited;
+      const out = await plan.run({ tokens: new Map(), log: line => console.log(JSON.stringify(line)) });
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+    }
+    // ATL-125b END
     // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,
     // reviewer and admin. A verified tenant is required under enforcement. Not connected is a 503 BLOCKED_EXTERNAL that costs no
     // rate-limit count; the counter is per person and spent before the single provider call. Normalised items only, never a raw record.

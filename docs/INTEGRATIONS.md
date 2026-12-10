@@ -89,6 +89,21 @@ The read-only kill switch (`ATLAS_READ_ONLY`) also answers 503 to `POST /mcp` an
 - Status: every adapter is tested against recorded-shape fakes only. No live vendor call has been made; UNVERIFIED vendor
   assumptions are listed in each adapter's header comment and in `handoff/BUILD_STATUS.md`.
 
+## Microsoft Graph as the people directory (ATL-125b): built, not connected
+- For estates without the DNA push. `DIRECTORY_SOURCE=graph` makes ATLAS read the signed-in person's name, job title and manager from
+  Microsoft Graph and store them as the same people-directory rows DNA fills (`source = 'graph'`). Unset leaves DNA as it was.
+- Settings: `GRAPH_TENANT` (a GUID also in `ENTRA_TENANTS`), `GRAPH_CLIENT_ID`, secret `GRAPH_CLIENT_SECRET`, optional
+  `GRAPH_REFRESH_HOURS` (default 24). Application permission `User.Read.All` with admin consent (whether `User.ReadBasic.All` is enough
+  for the manager is UNVERIFIED). Production data mode only. Details, data minimisation and the consent steps:
+  `handoff/decisions/ATL-125b-graph.md`.
+- Use: one lookup per person per refresh window, started after the response (`waitUntil`) from the person's own profile read. Two
+  Graph reads with a fixed `$select`; no other property is requested or stored. Errors are codes only (`auth`, `not_found`,
+  `rate_limited`, `upstream`). Precedence: you, DNA, DNA export, Graph, sign-in, guess.
+- Admin: the `graph` row of `GET /api/admin/integrations` (status and setting names). `POST /api/admin/integrations/graph/test`
+  (admin, origin + CSRF, 10 per hour) fetches one token and reads the admin's own record: `{ok, ms}` or `{ok: false, code}`.
+- Graph data is directory data only: never evidence, never a customer claim. No batch refresh exists (the DNA pull has none either).
+- Code: `deploy/cloudflare-edge/src/graph.js` (client, config, test plan) and a delimited block in `src/profile.js`.
+
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`
   (it answers 302 to `/confirm#<request id>`, also for an external confirmer): no claim text and no client name. The id

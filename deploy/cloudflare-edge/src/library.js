@@ -78,11 +78,16 @@ const HOUSEKEEPING = freezeMap({
     `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
       VALUES (?, 'dna', ?, ?, ?, ?, ?, 'pull', ?, ?)`,
   ],
+  'graph-cache': [ // ATL-125b
+    `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
+      VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`,
+  ],
   'sign-in': [
     'INSERT INTO profiles (subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     'UPDATE profiles SET subject = ?, tenant = ?, email = ?, signin = ?, seen_at = ? WHERE rowid = ?',
   ],
   'profile-daily': [
+    "DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'graph' AND fetched_at < ?", // ATL-125b
     "DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'dna' AND batch = 'pull' AND fetched_at < ?",
     "DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?",
     "UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?",
