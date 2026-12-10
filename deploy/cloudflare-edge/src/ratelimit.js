@@ -35,8 +35,7 @@ const BUCKET = /^[a-z0-9-]{1,32}$/;
 const keyOf = (c, subj, now) => `rl:${c.bucket}:${subj ? subj + ':' : ''}${Math.floor(now / c.windowMs)}`;
 
 // checks: [{ bucket, max, windowMs }]. Returns { ok: true, remaining } or { ok: false, retryAfter (seconds, at least 1), bucket }.
-// peek: the same answer, but nothing is counted (SCIM asks before comparing a bearer and counts only failures).
-export async function consume(storage, checks, { now = Date.now(), subj = '', peek = false } = {}) {
+export async function consume(storage, checks, { now = Date.now(), subj = '' } = {}) {
   const valid = (Array.isArray(checks) ? checks : []).slice(0, 4).filter(c => c && BUCKET.test(c.bucket) && Number.isFinite(c.max) && c.max >= 1 && Number.isFinite(c.windowMs) && c.windowMs >= 1000);
   if (!valid.length) return { ok: true, remaining: Infinity };
   const slots = valid.map(c => ({ ...c, key: keyOf(c, subj, now), until: (Math.floor(now / c.windowMs) + 1) * c.windowMs }));
@@ -47,7 +46,6 @@ export async function consume(storage, checks, { now = Date.now(), subj = '', pe
     if (s.n >= s.max && (!refused || s.until > refused.until)) refused = s;
   }
   if (refused) return { ok: false, retryAfter: Math.max(1, Math.ceil((refused.until - now) / 1000)), bucket: refused.bucket };
-  if (peek) return { ok: true, remaining: Math.min(...slots.map(s => s.max - s.n)) };
   await storage.put(Object.fromEntries(slots.map(s => [s.key, { n: s.n + 1, exp: s.until }])));
   if (slots.some(s => s.n === 0)) await sweep(storage, now); // a new window opened: drop finished ones
   return { ok: true, remaining: Math.min(...slots.map(s => s.max - s.n - 1)) };
@@ -78,7 +76,7 @@ export async function enforce(storage, name, subj, { now = Date.now() } = {}) {
 export async function limitRoute(request, storage, { now = Date.now() } = {}) {
   let body; try { body = await request.json(); } catch { body = null; }
   if (request.method !== 'POST' || !body || !Array.isArray(body.checks)) return new Response(JSON.stringify({ error: 'Bad request.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
-  const r = await consume(storage, body.checks, { now, peek: body.peek === true });
+  const r = await consume(storage, body.checks, { now });
   return r.ok ? new Response(JSON.stringify({ ok: true }), { headers: { 'Content-Type': 'application/json' } })
     : new Response(JSON.stringify({ ok: false, retryAfter: r.retryAfter, bucket: r.bucket }), { status: 429, headers: retryAfterHeaders(r.retryAfter) });
 }

@@ -1607,6 +1607,8 @@ export class Library {
     state.profiles = true;
     return true;
   }
+  // The same, for a caller outside this class (scim.js invitationSuppressor) whose profile lookups must match these index expressions.
+  profilesReady() { return this.#profilesReady(); }
   // Pushdown: only conditions that cannot drop a row the old filters would keep (status and practice are columns the
   // write path keeps equal to the decoded values, the rest are ASCII-safe or skipped). The old predicates still run.
   #push(f, user, tokens) {

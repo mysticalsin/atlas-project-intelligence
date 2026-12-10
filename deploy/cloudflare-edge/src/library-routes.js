@@ -119,7 +119,10 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
       if (user.tenantEnforced === true && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(user.tenant || ''))) {
         return json({ error: 'ATLAS_SYSTEM_TENANT is not a verified tenant id. Maintenance was not run.' }, 403);
       }
-      if (method === 'POST' && id === 'trigger') return json(outreach.onTrigger(lib, user, body), 201);
+      if (method === 'POST' && id === 'trigger') { // ATL-125b review fix: a SCIM-deprovisioned person gets no invitation (200, scimSuppressed)
+        const out = outreach.onTrigger(lib, user, body, undefined, { skip: scim.invitationSuppressor(lib, env, user.tenantEnforced === true ? user.tenant : '') });
+        return json(out, out?.scimSuppressed ? 200 : 201);
+      }
       // ATL-105: with a Durable Object alarm the system routes only enqueue the jobs and make sure the alarm is set; the work runs
       // in small slices from alarm(). Without one (Node tests, dev/local-edge.mjs) the same jobs are drained in this call.
       const alarmed = maintenance.alarmCapable(storage);

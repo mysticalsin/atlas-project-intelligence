@@ -1,6 +1,6 @@
 // ATL-125b follow-ups (handoff/decisions/ATL-125b-scim.md): (1) the daily jobs do not re-invite a deprovisioned person, (2) the SCIM record is in
-// the subject-rights export and erasure reduces it to the lockout tombstone, (3) repeated bad SCIM bearers from one client get 429 before the
-// token is compared, (4) a running interview of a person deprovisioned meanwhile is stopped on a later message.
+// the subject-rights export and erasure reduces it to the lockout tombstone, (3) repeated bad SCIM bearers from one client get 429 (a valid bearer
+// is never throttled), (4) a running interview of a person deprovisioned meanwhile is stopped on a later message. The review fixes are at the end.
 // Synthetic only: no network, no secrets; every token is a test value.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +14,7 @@ import { drain } from '../src/maintenance.js';
 import * as outreach from '../src/outreach.js';
 import { exportMine, eraseMine } from '../src/subject-rights.js';
 import { libraryRoutes } from '../src/library-routes.js';
-import { limitRoute, consume, limitOf, LIMITS, HOUR } from '../src/ratelimit.js';
+import { limitRoute, limitOf, LIMITS } from '../src/ratelimit.js';
 import * as scimModule from '../src/scim.js';
 const { resetLockoutCache, LOCKOUT_TTL_MS } = scimModule;
 const lockoutWatch = (...a) => scimModule.lockoutWatch(...a);
@@ -129,19 +129,21 @@ test('export: the person\'s SCIM record is in their subject-rights export; anoth
   assert.equal((await res.json()).scim.objectId, OID);
 });
 
-test('erasure of an active person erases the names and keeps the objectId tombstone, so a later deactivation by Entra still locks them out', async () => {
+test('erasure of an active person erases the displayName and keeps the userName Entra matches on, so a later deactivation by Entra still locks them out', async () => {
   const { lib, env } = await fresh();
   const u = await create(env);
   const out = eraseMine(lib, subjectUser(), 'f'.repeat(32));
   assert.equal(out.counts.scimRecord, 1);
   const row = lib.rows('SELECT * FROM scim_users WHERE id = ?', u.id)[0];
-  assert.deepEqual([row.oid, row.user_name, row.display_name, Number(row.active), Number(row.deleted)], [OID, '', '', 1, 0]);
-  assert.ok(!JSON.stringify(lib.rows('SELECT * FROM scim_users')).includes('Ada'), 'no name left');
+  assert.deepEqual([row.oid, row.user_name, row.display_name, Number(row.active), Number(row.deleted)], [OID, 'ada@example.test', '', 1, 0]);
+  assert.ok(!JSON.stringify(lib.rows('SELECT * FROM scim_users')).includes('Ada Example'), 'no display name left');
   assert.equal((await deactivate(env, u.id)).status, 200, 'the id Entra holds still answers');
   resetLockoutCache();
   const check = await libraryRoutes(new Request('https://atlas.internal/api/library/scim/check?oid=' + OID, { headers: { 'x-atlas-user': 'scim', 'x-atlas-role': 'system', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1' } }), lib, { env });
   assert.deepEqual(await check.json(), { deprovisioned: true });
-  assert.equal(eraseMine(lib, subjectUser(), 'f'.repeat(32)).counts.scimRecord, undefined, 'a second erasure has nothing left to erase');
+  assert.equal(eraseMine(lib, subjectUser(), 'f'.repeat(32)).counts.scimRecord, 1, 'now deprovisioned: a second erasure erases the userName');
+  assert.equal(lib.rows('SELECT user_name FROM scim_users WHERE id = ?', u.id)[0].user_name, '');
+  assert.equal(eraseMine(lib, subjectUser(), 'f'.repeat(32)).counts.scimRecord, undefined, 'a third erasure has nothing left to erase');
 });
 
 test('erasure of a deprovisioned person keeps the tombstone: the lockout still holds', async () => {
@@ -163,7 +165,7 @@ test('library privacy delete (operate.js) scrubs the SCIM record the same way an
   assert.equal(res.status, 200, JSON.stringify(body));
   assert.deepEqual(body.outcomes.find(o => o.store === 'scim'), { store: 'scim', removed: 0, scrubbed: 1, error: null });
   const row = lib.rows('SELECT * FROM scim_users WHERE id = ?', u.id)[0];
-  assert.deepEqual([row.oid, row.user_name, row.display_name], [OID, '', '']);
+  assert.deepEqual([row.oid, row.user_name, row.display_name], [OID, 'ada@example.test', ''], 'active: the userName stays for Entra matching');
 });
 
 // ---- 3. failed bearer throttle ----
@@ -174,21 +176,12 @@ function limiter() {
   return { stores, calls, idFromName: n => n, get: name => ({ fetch: async r => { calls.push({ name, body: JSON.parse(await r.clone().text()) }); return limitRoute(r, st(name)); } }) };
 }
 
-test('consume with peek: answers like consume but never counts', async () => {
-  const st = new FakeStorage(), spec = [{ bucket: 'scim-bearer', max: 2, windowMs: HOUR }];
-  for (let i = 0; i < 5; i++) assert.equal((await consume(st, spec, { peek: true })).ok, true);
-  assert.equal(st.keys().length, 0, 'a peek writes nothing');
-  await consume(st, spec); await consume(st, spec);
-  const r = await consume(st, spec, { peek: true });
-  assert.equal(r.ok, false); assert.ok(r.retryAfter >= 1);
-});
-
 test('SCIM_BEARER_FAIL_HOUR: default 20, RL_ override', () => {
   assert.equal(LIMITS.SCIM_BEARER_FAIL_HOUR, 20);
   assert.equal(limitOf({ RL_SCIM_BEARER_FAIL_HOUR: '3' }, 'SCIM_BEARER_FAIL_HOUR'), 3);
 });
 
-test('after RL_SCIM_BEARER_FAIL_HOUR bad bearers from one client, that client gets 429 before the token is compared; other clients are not affected', async () => {
+test('after RL_SCIM_BEARER_FAIL_HOUR bad bearers from one client, that client\'s bad bearers get 429; the right token from it still works; other clients are not affected', async () => {
   const itv = limiter();
   const { env } = await fresh({ INTERVIEW: itv, RL_SCIM_BEARER_FAIL_HOUR: '3' });
   const lines = [];
@@ -198,7 +191,11 @@ test('after RL_SCIM_BEARER_FAIL_HOUR bad bearers from one client, that client ge
   assert.match(r.headers.get('content-type'), /^application\/scim\+json/);
   assert.ok(Number(r.headers.get('retry-after')) >= 1);
   assert.match(lines.join('\n'), /RATE:SCIM_BEARER/);
-  assert.equal((await call(env, scim('/Users', { ip: '203.0.113.7' }))).status, 429, 'the right token from that client is refused too: the token is not compared');
+  // Review fix: the bearer is compared first. A valid bearer is never throttled (Entra shares egress addresses), and it makes no limiter call.
+  const before = itv.calls.length;
+  assert.equal((await call(env, scim('/Users', { ip: '203.0.113.7' }))).status, 200, 'the right token from a throttled address is served');
+  assert.equal(itv.calls.length, before, 'a valid bearer does not consult the limiter');
+  assert.equal((await call(env, scim('/Users', { token: 'wrong-later', ip: '203.0.113.7' }))).status, 429, 'a success does not reset the failures');
   assert.equal((await call(env, scim('/Users', { ip: '198.51.100.9' }))).status, 200, 'another client is not throttled');
   assert.equal((await call(env, scim('/Users', { token: 'wrong', ip: '198.51.100.9' }))).status, 401);
   // The limiter is keyed by a salted hash of the address, never the address.
@@ -209,8 +206,7 @@ test('a valid token is never throttled by its own success: successes are not cou
   const itv = limiter();
   const { env } = await fresh({ INTERVIEW: itv, RL_SCIM_BEARER_FAIL_HOUR: '1' });
   for (let i = 0; i < 25; i++) assert.equal((await call(env, scim('/Users', { ip: '203.0.113.7' }))).status, 200, 'success ' + (i + 1));
-  assert.ok(itv.calls.every(c => c.body.peek === true), 'only peeks: nothing was counted');
-  for (const st of itv.stores.values()) assert.equal(st.keys().length, 0);
+  assert.equal(itv.calls.length, 0, 'a valid bearer never reaches the limiter');
 });
 
 test('limiter unavailable (no binding, an error, a bad answer): valid provisioning still works, bad bearers are 401, and an alert is logged', async () => {
@@ -275,4 +271,163 @@ test('wiring: the Interview object pokes the watch on every client message and e
   assert.ok(listener.indexOf('watch.poke()') > 0 && listener.indexOf('watch.poke()') < listener.indexOf('session.onText'), 'poked before the message is handled');
   assert.match(src, /session\.fail\(BLOCKED_MESSAGE, 'voice-contract', 'subject_blocked'\)/);
   assert.ok(END_REASONS.includes('subject_blocked'));
+});
+
+// ---- review fixes (2026-12-10) ----
+
+const { invitationSuppressor } = scimModule;
+// Records every statement the Library runs through rows(), so a test can count them and EXPLAIN them.
+const meter = lib => { const log = [], orig = lib.rows; lib.rows = (q, ...p) => { log.push([q, p]); return orig.call(lib, q, ...p); }; return { log, stop: () => { delete lib.rows; } }; };
+const scansOf = (lib, log) => {
+  const raw = sqlOf(lib), out = [];
+  for (const [q, p] of log) {
+    if (!/^\s*SELECT/i.test(q) || /sqlite_master/.test(q)) continue;
+    for (const d of raw.exec('EXPLAIN QUERY PLAN ' + q, ...p).toArray().map(r => r.detail)) if (/^SCAN /.test(d)) out.push(d + '  <=  ' + q.replace(/\s+/g, ' ').slice(0, 160));
+  }
+  return out;
+};
+
+test('review 1: the suppressor reads a fixed number of statements per run whatever the number of candidates, and none scans profiles or scim_users', async () => {
+  const { lib, env } = await fresh();
+  const u = await create(env);
+  signInAddress(lib, 'ada.work@example.test');
+  for (let i = 0; i < 40; i++) sqlOf(lib).exec("INSERT INTO profiles (subject, tenant, email, created_at, updated_at) VALUES (?, ?, ?, 'x', 'x')", `${TID}:0000${String(i).padStart(4, '0')}-0000-4000-8000-000000000000`, TID, `p${i}@example.test`);
+  await deactivate(env, u.id);
+  const run = n => {
+    const m = meter(lib);
+    const skip = invitationSuppressor(lib, env, TID), hits = [];
+    for (let i = 0; i < n; i++) hits.push(skip(`person${i}@example.test`));
+    hits.push(skip('ada.work@example.test'), skip(' ADA@example.test '), skip('p3@example.test'));
+    m.stop();
+    return { statements: m.log.length, log: m.log, hits };
+  };
+  run(1); // the first run creates the profile indexes once per Library (a sqlite_master read)
+  const small = run(3), large = run(200);
+  assert.equal(large.statements, small.statements, `statements grow with candidates: ${small.statements} -> ${large.statements}`);
+  assert.deepEqual(large.hits.slice(-3), [true, true, false], 'profile address and userName suppressed; an active person\'s address is not');
+  assert.ok(large.hits.slice(0, -3).every(h => h === false));
+  assert.deepEqual(scansOf(lib, large.log), []);
+});
+
+test('review 1: past the in-memory bound the suppressor answers each candidate with an indexed lookup, with the same answers', async () => {
+  const { lib, env } = await fresh();
+  const u = await create(env);
+  signInAddress(lib, 'ada.work@example.test');
+  const v = await create(env, { userName: 'bob@example.test', displayName: 'Bob', externalId: OID2 });
+  await deactivate(env, u.id); await deactivate(env, v.id);
+  const m = meter(lib);
+  const skip = invitationSuppressor(lib, env, TID, { max: 1 });
+  assert.deepEqual(['ada.work@example.test', 'ada@example.test', 'bob@example.test', 'carol@example.test'].map(skip), [true, true, true, false]);
+  m.stop();
+  assert.deepEqual(scansOf(lib, m.log), []);
+});
+
+test('review 7: a key also held by an active record (a rehire, a recycled UPN) is not suppressed; the leaver\'s other keys still are', async () => {
+  for (const max of [undefined, 0]) {
+    const { lib, env } = await fresh();
+    // A leaver deactivated in Entra: userName ada@example.test, signed in as jane@example.test.
+    const u = await create(env);
+    signInAddress(lib, 'jane@example.test');
+    await deactivate(env, u.id);
+    // A new hire is given the recycled address as their UPN.
+    await create(env, { userName: 'jane@example.test', displayName: 'Jane', externalId: OID2 });
+    const skip = invitationSuppressor(lib, env, TID, max === undefined ? {} : { max });
+    assert.equal(skip('jane@example.test'), false, 'held by an active record: the new hire is invited (max ' + max + ')');
+    assert.equal(skip('ada@example.test'), true, 'the leaver\'s own userName is still suppressed (max ' + max + ')');
+  }
+});
+
+test('review 2: an active person who erases stays findable by Entra (GET by userName) and a later PATCH active=false locks them out; the page and the privacy delete alike', async () => {
+  const erasures = {
+    'me/erase': async lib => eraseMine(lib, subjectUser(), 'f'.repeat(32)),
+    'privacy delete': async (lib, env) => (await libraryRoutes(new Request('https://atlas.internal/api/library/privacy/delete', { method: 'POST', body: '{}', headers: { 'x-atlas-user': SUB, 'x-atlas-role': 'user', 'x-atlas-email': 'ada.work@example.test', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1' } }), lib, { env })).status,
+  };
+  for (const [name, erase] of Object.entries(erasures)) {
+    const { lib, env } = await fresh();
+    const u = await create(env);
+    await erase(lib, env);
+    // Entra's matching: GET /Users?filter=userName eq "<UPN>". Zero results would make it POST a create, which is a 409 on the existing objectId.
+    const found = await (await call(env, scim('/Users?filter=' + encodeURIComponent('userName eq "ada@example.test"')))).json();
+    assert.equal(found.totalResults, 1, name + ': Entra still finds the record');
+    assert.equal(found.Resources[0].id, u.id);
+    assert.equal(found.Resources[0].displayName, '', name + ': the display name is erased');
+    assert.equal((await deactivate(env, found.Resources[0].id)).status, 200);
+    resetLockoutCache();
+    assert.equal(await scimModule.deprovisionedSubject(env, SUB), true, name + ': locked out');
+  }
+});
+
+test('review 2: once deprovisioned, an erasure blanks the userName (the objectId tombstone keeps the lockout), and an empty userName filter matches nothing', async () => {
+  const { lib, env } = await fresh();
+  const u = await create(env);
+  await deactivate(env, u.id);
+  assert.equal(eraseMine(lib, subjectUser(), 'f'.repeat(32)).counts.scimRecord, 1);
+  const row = lib.rows('SELECT * FROM scim_users WHERE id = ?', u.id)[0];
+  assert.deepEqual([row.user_name, row.display_name, Number(row.active)], ['', '', 0]);
+  const empty = await (await call(env, scim('/Users?filter=' + encodeURIComponent('userName eq ""')))).json();
+  assert.equal(empty.totalResults, 0, 'an erased userName is not a match for ""');
+  const gone = await (await call(env, scim('/Users?filter=' + encodeURIComponent('userName eq "ada@example.test"')))).json();
+  assert.equal(gone.totalResults, 0, 'no match is invented');
+  resetLockoutCache();
+  assert.equal(await scimModule.deprovisionedSubject(env, SUB), true);
+});
+
+const reviewerHeaders = { 'x-atlas-user': 'rev@example.test', 'x-atlas-role': 'reviewer', 'x-atlas-email': 'rev@example.test', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1', 'content-type': 'application/json' };
+const systemHeaders = { 'x-atlas-user': 'pm-system', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1', 'content-type': 'application/json' };
+
+test('review 4: the staffing CSV import does not invite a deprovisioned person and counts it as scimSuppressed; others are invited', async () => {
+  const { lib, env } = await fresh();
+  const u = await create(env);
+  signInAddress(lib, 'ada.work@example.test');
+  await deactivate(env, u.id);
+  const today = lib.now().slice(0, 10);
+  const csv = ['project_id,consultant_email,manager_email,manager_name,project_title,end_date',
+    `PRJ-1,ada@example.test,,,One,${today}`, `PRJ-2,ada.work@example.test,,,Two,${today}`, `PRJ-3,bob@example.test,,,Three,${today}`].join('\n');
+  const res = await libraryRoutes(new Request('https://atlas.internal/api/library/staffing/import', { method: 'POST', body: JSON.stringify({ csv }), headers: reviewerHeaders }), lib, { env });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.staffed, 3, 'the staffing rows are still recorded');
+  assert.equal(body.invited, 1);
+  assert.equal(body.scimSuppressed, 2);
+  assert.deepEqual(invitesTo(lib, 'ada@example.test'), []);
+  assert.deepEqual(invitesTo(lib, 'ada.work@example.test'), []);
+  assert.equal(lib.rows("SELECT COUNT(*) AS n FROM outreach WHERE lower(to_email) LIKE 'ada%'")[0].n, 0);
+  assert.equal(invitesTo(lib, 'bob@example.test').length, 1);
+});
+
+test('review 4: the webhook trigger does not invite a deprovisioned person (200, scimSuppressed) but still records staffing; others get their invitation (201)', async () => {
+  const { lib, env } = await fresh();
+  const u = await create(env);
+  await deactivate(env, u.id);
+  const trigger = body => libraryRoutes(new Request('https://atlas.internal/api/library/trigger', { method: 'POST', body: JSON.stringify(body), headers: systemHeaders }), lib, { env });
+  const r1 = await trigger({ email: 'ada@example.test', reason: 'milestone', projectId: 'PRJ-3' });
+  assert.equal(r1.status, 200);
+  assert.deepEqual(await r1.json(), { invited: false, scimSuppressed: 1 });
+  const r2 = await trigger({ email: 'ada@example.test', reason: 'project_end', projectId: 'PRJ-4', managerEmail: 'sam@example.test', title: 'Four', endDate: lib.now().slice(0, 10) });
+  assert.equal(r2.status, 200);
+  assert.equal(lib.rows("SELECT COUNT(*) AS n FROM staffing WHERE project_id = 'PRJ-4'")[0].n, 1, 'staffing is still recorded');
+  assert.deepEqual(invitesTo(lib, 'ada@example.test'), []);
+  assert.equal(lib.rows("SELECT COUNT(*) AS n FROM outreach WHERE lower(to_email) = 'ada@example.test'")[0].n, 0);
+  const r3 = await trigger({ email: 'bob@example.test', reason: 'milestone', projectId: 'PRJ-3' });
+  assert.equal(r3.status, 201);
+  assert.equal((await r3.json()).email, 'bob@example.test');
+});
+
+test('review 6: lockoutWatch cuts off a check that never answers: busy is reset, nobody is blocked, the alert is logged, and the next interval checks again', async () => {
+  let t = NOW, calls = 0, stopped = 0;
+  const lines = [];
+  const env = { SCIM_ENABLED: '1', SCIM_TENANT: TID, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: TID };
+  const w = lockoutWatch({ env, sub: SUB, now: () => t, timeoutMs: 20, onBlocked: () => { stopped++; }, slog: { log: (event, reason) => lines.push(reason) },
+    check: () => { calls++; return calls === 1 ? new Promise(() => {}) : Promise.resolve(true); } });
+  t += LOCKOUT_TTL_MS;
+  const first = w.poke();
+  let timer;
+  const outcome = await Promise.race([first.then(() => 'settled'), new Promise(r => { timer = setTimeout(() => r('hung'), 1000); })]);
+  clearTimeout(timer);
+  assert.equal(outcome, 'settled', 'a hung check is bounded');
+  assert.equal(stopped, 0, 'fail open: nobody is blocked by a check that did not answer');
+  assert.deepEqual(lines, ['SCIM:CHECK_UNAVAILABLE']);
+  t += LOCKOUT_TTL_MS; await w.poke();
+  assert.equal(calls, 2, 'busy was reset: the next interval checks again');
+  assert.equal(stopped, 1);
 });
