@@ -220,3 +220,24 @@ The daily cron only makes sure the job rows and the alarm exist. `GET /api/libra
 ### Erasure, retention and export budgets (ATL-106)
 
 No new environment variables. The retention job and the `erase-audit:<token>` job use the maintenance budget above (`ATLAS_MAINT_ROWS`, `ATLAS_MAINT_MS`, `ATLAS_MAINT_GAP_MS`). Constants: `AUDIT_INLINE_ROWS` 2,000 (rows of the audit trail an erase call reads before the rest continues as a job), export page size 2,000, export audit scan 20,000 rows a page. Continuation pages of `GET /api/privacy/export?cursor=` use the limiter bucket `me-export-page` (200 an hour per person); the first page keeps `me-export` (5 an hour).
+
+### Cloudflare edge: direct Entra sign-in and the read API (ATL-124, ATL-125; wired, not enabled, nothing run against a live tenant)
+Worker settings (`deploy/cloudflare-edge`). Values live in the Cloudflare dashboard or `wrangler secret`, never in the repository.
+
+| Name | Kind | Contract |
+|---|---|---|
+| `IDENTITY_SOURCE` | var | unset = Cloudflare Access (default, unchanged). `entra` = Entra claims carried by Access. `entra-direct` = the Worker signs people in with Entra itself (code + PKCE) and identity comes only from its signed session cookie; the Access header is ignored. Both Entra values mean `tid:oid` identity and the same tenant and role rules. |
+| `ENTRA_CLIENT_ID` | var | App registration client id (also the `aud` of id tokens). Needed by `entra-direct`, and as the API audience unless `ATLAS_API_AUDIENCE` is set. |
+| `ENTRA_CLIENT_SECRET` | secret | Confidential-client secret, used only for the code exchange. `entra-direct` only. |
+| `SESSION_SECRET` | secret | 32 or more characters; HMAC key of the session and sign-in cookies. `entra-direct` only. |
+| `ENTRA_TENANTS` | var | Comma list of allowed tenant GUIDs. Needed by `entra-direct` and by the API/MCP routes. |
+| `ENTRA_REQUIRED_ROLE` | var, optional | App role a person must hold to sign in (same rule as `entra`). |
+| `ENTRA_SESSION_TTL_SECONDS` | var, optional | Session lifetime, default 28800 (8 h), 60 to 604800. No refresh token is requested or stored; a person signs in again after it. |
+| `ATLAS_API_AUDIENCE` | var, optional | `aud` accepted for API and MCP access tokens, comma list; defaults to `ENTRA_CLIENT_ID`. |
+| `ATLAS_API_SCOPE`, `ATLAS_API_APP_ROLE` | var, optional | Delegated scope (default `Atlas.Read`) and app role for app-only callers (default `ATLAS.Api.Read`). |
+| `ENTRA_MCP_AUTHORITY`, `MCP_ALLOWED_ORIGINS` | var, optional | Override of the authorization server URLs in the OAuth metadata; extra browser origins allowed on `/mcp`. |
+
+- `entra-direct` with any of `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET`, `SESSION_SECRET` (32+ characters) or `ENTRA_TENANTS` missing answers 503 `ENTRA_CONFIG` listing the missing setting names and signs nobody in.
+- `/api/v1/*`, `/mcp` and `/.well-known/oauth-protected-resource` exist in every `IDENTITY_SOURCE`, authenticate with an Entra bearer token only, never read a cookie, send no CORS header, and answer 503 `{ "error": "not_configured", "needs": [names] }` until `ENTRA_TENANTS` and `ATLAS_API_AUDIENCE` (or `ENTRA_CLIENT_ID`) are set.
+- In `entra` and `entra-direct` only, an unset `ATLAS_ADMIN_ROLES`, `ATLAS_REVIEWER_ROLES` or `ATLAS_PRESALES_ROLES` defaults to `ATLAS.Admin`, `ATLAS.Reviewer`, `ATLAS.Presales`. A value you set (even an empty or different one) wins. Access mode has no default.
+- Entra app registration: redirect URI `https://<atlas-host>/auth/callback` (exact), web platform, no implicit grant; see `handoff/decisions/ATL-125-entra-direct.md`.

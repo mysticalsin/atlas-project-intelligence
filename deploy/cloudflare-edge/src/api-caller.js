@@ -7,6 +7,7 @@
 // Token validation itself (signature, issuer, audience, expiry) is entra.js entraVerifier; nothing here parses a JWT.
 // Refusals are typed codes with no claim, token or name in them. Cookies are never read: no ambient credential, so no CSRF surface.
 import { elevatedRole } from './authz.js';
+import { entraMode } from './identity-mode.js';
 import { EntraError } from './entra.js';
 
 const csv = v => String(v ?? '').split(',').map(s => s.trim()).filter(Boolean);
@@ -35,7 +36,7 @@ export function callerFromToken(verified, env = {}) {
   const mail = /^[^\s@]+@[^\s@]+$/.test(String(verified.email || '')) ? String(verified.email).toLowerCase() : '';
   const role = elevatedRole(env, { sub: subject, roles: verified.roles }) || 'user';
   // Same library identity the page forwards: the tid:oid subject under Entra, else the verified email.
-  const email = env.IDENTITY_SOURCE === 'entra' ? subject : (mail || subject);
+  const email = entraMode(env) ? subject : (mail || subject);
   return { ok: true, key: subject, user: { email, mail, role, tenant, tenantEnforced: true, subject, via: 'delegated' } };
 }
 

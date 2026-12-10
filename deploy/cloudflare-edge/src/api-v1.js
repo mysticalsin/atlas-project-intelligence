@@ -81,12 +81,12 @@ export async function handleApiV1(request, { verifier, env = {}, lib, rateLimit,
   try {
     if (route.name === 'list') {
       const p = url.searchParams;
-      return jsonResponse(200, lib.list(user, { q: p.get('q') ?? '', limit: p.get('limit') ?? undefined, cursor: p.get('cursor') ?? '' }));
+      return jsonResponse(200, await lib.list(user, { q: p.get('q') ?? '', limit: p.get('limit') ?? undefined, cursor: p.get('cursor') ?? '' }));
     }
     if (route.name === 'get') {
       let id; try { id = decodeURIComponent(story[1]); } catch { return jsonResponse(404, { error: 'not_found' }); }
       if (id.length > 128) return jsonResponse(404, { error: 'not_found' });
-      return jsonResponse(200, lib.get(user, id));
+      return jsonResponse(200, await lib.get(user, id));
     }
     if (!/^application\/json(\s*;|$)/i.test(request.headers.get('content-type') || '')) return jsonResponse(415, { error: 'unsupported_media_type' });
     const parsed = await readJson(request);
