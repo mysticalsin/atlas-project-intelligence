@@ -11,7 +11,7 @@ import { ConnectorError, notConfigured, val, withDefaults } from './http.js';
 export const PROVIDERS = Object.freeze({ dynamics, salesforce, hubspot, odoo, rest });
 const NAMES = Object.keys(PROVIDERS).join(', ');
 
-// Read capabilities always; notes.write only when CRM_WRITE_ENABLED is exactly 1 and the provider can write. No route writes yet.
+// Read capabilities always; notes.write only when CRM_WRITE_ENABLED is exactly 1 and the provider can write. The only route that writes is the approved CRM note (ATL-123, app.js, crmNoteSendPlan).
 const capabilitiesOf = (p, env) => p.capabilities ? p.capabilities(env) : ['accounts.read', 'opportunities.read', ...(env?.CRM_WRITE_ENABLED === '1' ? ['notes.write'] : [])];
 
 // One CRM per deployment. When several Entra tenants are allowed, CRM_TENANT must name the one the CRM belongs to; otherwise a person in
