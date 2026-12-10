@@ -16,6 +16,7 @@ export const LIMITS = Object.freeze({
   GRAPH_TEST_HOUR: 10, // ATL-125b: the admin Microsoft Graph connection test
   CRM_WRITE_HOUR: 20, // ATL-123: approved CRM notes per person (each is one person's click on Approve and send)
   SCIM_BEARER_FAIL_HOUR: 20, // ATL-125b follow-up: failed SCIM bearers per client address (salted hash) before 429; successes are not counted
+  ADMIN_DSAR_HOUR: 10, // ATL-125b follow-up 5: an admin's export or erasure of a leaver (first pages only; later pages of an export: 200 per hour)
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({

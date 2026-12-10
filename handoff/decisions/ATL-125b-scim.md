@@ -1,6 +1,6 @@
 # ATL-125b part 1: SCIM 2.0 provisioning (leaver lockout)
 
-Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests; follow-ups and review fixes in `test/scim-followups.test.js`, 25 tests). Provider verified: NO. Nothing here has run against a real Entra tenant.
+Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests; follow-ups and review fixes in `test/scim-followups.test.js`, 25 tests); the admin route for leavers in `test/admin-subject-rights.test.js`, 13 tests. Provider verified: NO. Nothing here has run against a real Entra tenant.
 Code: `deploy/cloudflare-edge/src/scim.js` (endpoint, lockout check, tenant store), wired in `app.js` (two delimited blocks), `api-wiring.js`,
 `library-routes.js`, `library.js` (table and index names) and `connectors/routes.js` (the `provisioning` row).
 
@@ -78,8 +78,8 @@ token the way `src/api-caller.js` does). Not built.
   profile sign-in address, and except after an erasure removed both keys (follow-up 2). A reviewer still approves every send, and the person cannot sign in.
 - Groups are not provisioned (`GET /Groups` is an empty list). Roles still come from app roles in the token.
 - Failed SCIM authentication is throttled per client address since follow-up 3. A Cloudflare rate-limiting rule on `/scim/v2/*` is still possible as an outer layer.
-- A deprovisioned person is refused on `/api/me/export` and `/api/me/erase` like everywhere else, so a leaver cannot run their own export or erasure. Their
-  request goes to the DPO; ATLAS has no admin route that runs another person's export or erasure (open, not built here).
+- A deprovisioned person is still refused on `/api/me/export` and `/api/me/erase` like everywhere else. Since follow-up 5 an admin runs their export or
+  erasure for them (below); the request still reaches the admin through the DPO, outside ATLAS.
 - No live Entra test. `LIBRARY_ROUTING=tenant` is exercised only against a fake namespace.
 
 ## Follow-ups (2026-12-10)
@@ -126,6 +126,38 @@ limit), `src/worker.js` (the Interview object), `src/voice-runs.js` (end reason 
    client message. A silent socket is not checked (no timer was added); it ends at the session limit. Pushing the change from the SCIM write to the
    open socket would need the SCIM tenant object to find and signal every Interview object of that person, which is new cross-object signalling and was
    not built.
+
+## Follow-up 5 (2026-12-10): admin export and erasure for a leaver
+
+Code: `src/app.js` (the `/api/admin/subject-rights/*` block, and `rightsRun`, the /api/me pipeline moved into one function both routes call), `src/scim.js`
+(`leaverRequest`, `leaverState`, `leaverAudit`, `exportRows`; store ops `GET subject` and `POST dsar-audit`), `src/ratelimit.js` (`ADMIN_DSAR_HOUR`),
+`src/security-log.js` (event `admin_subject_rights`, buckets `admin-dsar`, `admin-dsar-page`). Tests: `test/admin-subject-rights.test.js` (13).
+
+- **Routes.** `POST /api/admin/subject-rights/export` `{ objectId, cursor? }` and `POST /api/admin/subject-rights/erase` `{ objectId, confirm: true }`.
+  objectId is a GUID (any case), else 400. Erase without exactly `confirm: true` is 400 `CONFIRM_REQUIRED`. Other methods are 404.
+- **Who.** Admin role only (403), same Origin and CSRF header as every page write (403), a verified tenant that equals `SCIM_TENANT` (403 `SCIM_TENANT`).
+  SCIM off is 404 `SCIM_OFF`; SCIM on but incomplete is 503 `SCIM_NOT_CONFIGURED`.
+- **For whom.** Only an objectId whose record in the SCIM tenant store is deprovisioned (`active=0`) or deleted. Active: 409 `SUBJECT_ACTIVE` (they use
+  self-service). Unknown: 404 `SUBJECT_UNKNOWN`. This keeps the route from becoming a way to read anyone's data.
+- **Fail closed (unlike the page lockout).** The state is read from the store with a 3 s bound; no answer, an error or an unexpected answer is 503
+  `SCIM_UNAVAILABLE` and nothing runs.
+- **Rate limit.** `RL_ADMIN_DSAR_HOUR` (default 10) per admin, spent after the body is validated and BEFORE the SCIM state is read, so probing for
+  active or unknown objectIds costs the allowance. Later pages of one export (a `cursor`) use a separate 200 per hour, as on `/api/me/export`.
+- **Same answer as self-service.** The route builds the leaver's identity (`tid:oid`, its subject key, role `user`, and as address the sign-in address
+  on their profile row, the same value the page forwards; empty when there is no profile row) and calls `rightsRun`, the code `/api/me/*` runs: same
+  forwards, same tenant and sealed-store split, same erasure in the second store, same `notCovered` list. Erasure keeps the SCIM objectId tombstone
+  (follow-up 2), so the person stays locked out; the record stays a leaver, so a later export still works.
+- **Audit.** One hash-chained row in the SCIM tenant store per successful call: action `admin subject export` or `admin subject erasure`, actor
+  `admin:<first 16 of the admin's subject key>`, detail `subj=<first 16 of the leaver's key> n=<rows exported or rows erased>` (erasure also
+  `held=<items held for the DPO>`). The target pseudonym is the one the SCIM audit lines use. Never content, names, addresses or ids. An export whose
+  row cannot be written is 503 `AUDIT_UNAVAILABLE` and is not released. An erasure has already run when its row is written; if the row fails the
+  answer carries `adminAuditWritten: false` and an `ADMIN_DSAR:AUDIT_UNAVAILABLE` line is logged. Security log: `admin_subject_rights` with reason
+  `ADMIN_DSAR_EXPORT` or `ADMIN_DSAR_ERASE`, the admin's pseudonym and `n`; refusals log `access_denied` with `ADMIN_DSAR:*` reasons. No address.
+- **Decisions to review.** (1) The store-side lines and limits are the self-service ones: the store records `data export` / `erasure completed` under
+  the leaver's identity, and its per-subject allowance (5 exports, 3 erasures per hour per person) also applies. The admin row next to it says who ran
+  it. (2) The leaver's address comes from their profile row; an address held only elsewhere (for example on an invitation to a third mailbox) is not
+  reached, as for follow-up 2. (3) Not covered, as for self-service: the Interview object (checkpoint, consent, private memory) and Hindsight.
+  (4) No UI; an admin calls the route directly (the DPO process decides who asks).
 
 ## Test checklist (before enabling)
 

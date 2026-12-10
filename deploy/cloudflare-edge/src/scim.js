@@ -590,7 +590,9 @@ export function storeRoutes(ctx) {
     const r = byOid(lib, tenant, oid);
     return { body: { deprovisioned: !!r && (Number(r.active) !== 1 || Number(r.deleted) === 1) } };
   }
+  if (method === 'GET' && op === 'subject') return leaverSubject(lib, tenant, oidOf(url.searchParams.get('oid')));
   if (method !== 'POST') return { status: 404, body: { error: 'Not found.' } };
+  if (op === 'dsar-audit') return leaverAuditRow(lib, env, tenant, body);
   ensure(lib);
   if (op === 'list') return listUsers(lib, tenant, body);
   if (op === 'get') { const r = ATLAS_ID.test(String(body.id)) ? byId(lib, tenant, body.id) : null; return r ? { body: { user: view(r) } } : refuse(404, 'notFound'); }
@@ -598,4 +600,62 @@ export function storeRoutes(ctx) {
   if (op === 'update') return ATLAS_ID.test(String(body.id)) ? updateUser(lib, env, tenant, body.id, body.changes) : refuse(404, 'notFound');
   if (op === 'delete') return ATLAS_ID.test(String(body.id)) ? deleteUser(lib, env, tenant, body.id) : refuse(404, 'notFound');
   return { status: 404, body: { error: 'Not found.' } };
+}
+
+// ---- follow-up 5: an admin runs the export or erasure of a leaver ----
+// A deprovisioned person is refused on /api/me/* like everywhere else, so an admin runs their export or erasure (POST /api/admin/subject-rights/*,
+// app.js). These are its two store calls and its request parsing. The route acts only on an objectId this store holds as deprovisioned or deleted.
+// Store half: the state of one objectId and, only for a leaver, the sign-in address of their profile row (the address their own erasure would use).
+function leaverSubject(lib, tenant, oid) {
+  if (!oid) return { status: 400, body: { error: 'oid must be a GUID.' } };
+  const r = tableReady(lib, 'scim_users') ? byOid(lib, tenant, oid) : null;
+  if (!r) return { body: { state: 'unknown' } };
+  if (Number(r.active) === 1 && Number(r.deleted) !== 1) return { body: { state: 'active' } }; // never an address for an active person
+  const p = tableReady(lib, 'profiles') ? lib.rows("SELECT email FROM profiles WHERE lower(subject) = ? AND lower(COALESCE(tenant, '')) = ? AND COALESCE(email, '') != '' LIMIT 1", `${tenant}:${oid}`, tenant)[0] : null;
+  return { body: { state: Number(r.deleted) === 1 ? 'deleted' : 'deprovisioned', mail: p ? String(p.email) : '' } };
+}
+// Store half: the hash-chained audit row. Actor and target are pseudonyms (the first 16 characters of the subject key), plus counts; never content.
+const PSEUDO = /^[0-9a-f]{16}$/;
+function leaverAuditRow(lib, env, tenant, b) {
+  const oid = oidOf(b.oid), key = auditKey(env), n = Math.trunc(Number(b.n)), held = Math.trunc(Number(b.held ?? 0));
+  if (!oid || !['export', 'erase'].includes(b.action) || !PSEUDO.test(String(b.by)) || !(n >= 0) || !(held >= 0) || key == null) return { status: 400, body: { error: 'Bad audit row.' } };
+  const subj = hmacHex(key, `${tenant}:${oid}`).slice(0, 16);
+  lib.recorded(() => lib.log('privacy', 'admin:' + b.by, b.action === 'erase' ? 'admin subject erasure' : 'admin subject export', `subj=${subj} n=${n}${b.action === 'erase' ? ` held=${held}` : ''}`));
+  return { body: { ok: true } };
+}
+// Worker half. The body: { objectId (GUID), cursor (export, optional), confirm: true (erase, required) }.
+export function leaverRequest(text, action) {
+  let b; try { b = JSON.parse(text); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return { error: 'The body must be a JSON object.', code: 'BAD_BODY' };
+  const oid = oidOf(b.objectId);
+  if (!oid) return { error: 'objectId must be a GUID.', code: 'BAD_OBJECT_ID' };
+  if (action === 'erase' && b.confirm !== true) return { error: 'Erasure needs confirm: true.', code: 'CONFIRM_REQUIRED' };
+  const cursor = action === 'export' && b.cursor != null ? b.cursor : '';
+  if (typeof cursor !== 'string' || cursor.length > 4000) return { error: 'That export cursor is not valid.', code: 'BAD_CURSOR' };
+  return { oid, cursor };
+}
+// The SCIM state of one objectId: { state: unknown | active | deprovisioned | deleted, mail }. Throws when the store cannot answer within
+// timeoutMs or answers anything else; the route then refuses (fail closed, unlike the page lockout check).
+export async function leaverState(env, oid, { timeoutMs = CHECK_TIMEOUT_MS } = {}) {
+  let timer;
+  try {
+    const r = await Promise.race([storeFetch(env, scimTenant(env), 'subject?oid=' + oid, 'GET'), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); })]);
+    if (!r.ok || !['unknown', 'active', 'deprovisioned', 'deleted'].includes(r.body?.state)) throw new Error('store');
+    return { state: r.body.state, mail: typeof r.body.mail === 'string' ? r.body.mail : '' };
+  } finally { clearTimeout(timer); }
+}
+// Writes the audit row in the SCIM tenant store. true when written; never throws.
+export async function leaverAudit(env, row) {
+  try { return (await storeFetch(env, scimTenant(env), 'dsar-audit', 'POST', row)).ok; } catch { return false; }
+}
+// Rows in an export answer, for the audit count: every list, plus the profile and SCIM record when present. Content is never read.
+export function exportRows(o) {
+  let n = 0;
+  for (const [k, v] of Object.entries(o || {})) {
+    if (k === 'notCovered') continue;
+    if (Array.isArray(v)) n += v.length;
+    else if (k === 'sealedStore') n += exportRows(v);
+    else if ((k === 'profile' || k === 'scim') && v && typeof v === 'object') n += 1;
+  }
+  return n;
 }
