@@ -28,9 +28,10 @@ function world({ routing = 'tenant', enabled = true, extraEnv = {} } = {}) {
     const o = objFor(name);
     return libraryRoutes(r, o.lib, { env: routeEnv, storage: o.storage, abort: () => { order.push('abort'); o.storage.abort(); }, log: line => { secLines.push(JSON.parse(line)); order.push('sec:' + JSON.parse(line).reason); } });
   } }) };
+  routeEnv.LIBRARY = LIBRARY; // the object's own env has the binding too: the restore route reaches the registry object (the restore ledger) through it
   const interview = { idFromName: n => n, get: () => ({ fetch: async () => new Response('{"ok":true}', { headers: jsonH }) }) };
   const env = { ...routeEnv, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: A + ',' + B, ATLAS_ADMIN_ROLES: 'ATLAS.Admin', LIBRARY, INTERVIEW: interview };
-  return { env, objects, opened, secLines, order, objFor };
+  return { env, routeEnv, objects, opened, secLines, order, objFor };
 }
 const adminOf = (env, tid, oid, email) => session(env, { email, custom: { tid, oid, roles: ['ATLAS.Admin'] } });
 const userOf = (env, tid, oid, email) => session(env, { email, custom: { tid, oid, roles: [] } });
@@ -144,7 +145,9 @@ test('a confirmed restore writes the security lines BEFORE it restarts, rewinds 
   assert.equal(rowsHash(tenantB), bBefore, "tenant B's audit chain is untouched");
   assert.equal(storyCount(tenantB), bStories);
   assert.ok(!tenantB.storage.calls.includes('abort') && !glob.storage.calls.includes('abort'));
-  assert.deepEqual(w.opened.filter(n => n !== 'tenant:' + A), [], 'only tenant A\'s object was ever opened');
+  assert.deepEqual(w.opened.filter(n => n !== 'tenant:' + A), ['registry'], 'only tenant A\'s object was opened, plus the registry object that holds the restore ledger');
+  const ledger = JSON.parse(w.objFor('registry').storage.sql.exec("SELECT value FROM vector_state WHERE name = ?", 'restore:tenant:' + A).toArray()[0].value);
+  assert.deepEqual({ state: ledger.state, n: ledger.n, undo: ledger.undo }, { state: 'armed', n: nBefore, undo: armed.undo }, 'the restore is recorded where the restore cannot rewind it');
 });
 
 test('a tenant in a header or in the body is ignored: the object is the verified admin\'s own tenant', async () => {
@@ -152,13 +155,13 @@ test('a tenant in a header or in the body is ignored: the object is the verified
   const dry = await (await post(ada, '/dry-run', { at: at(), tenant: B }, { 'x-atlas-tenant': B, 'x-atlas-tenant-enforced': '0' })).json();
   assert.ok(dry.bookmark);
   await post(ada, '', { at: at(), tenant: B, confirmBookmark: dry.bookmark, reason: REASON }, { 'x-atlas-tenant': B });
-  assert.deepEqual(w.opened, ['tenant:' + A]);
+  assert.deepEqual(w.opened.filter(n => n !== 'registry'), ['tenant:' + A]);
   assert.ok(!tenantB.storage.calls.includes('getBookmarkForTime'), "tenant B's storage was never asked for a bookmark");
   assert.equal(storyCount(tenantB), 1);
 });
 
 test('global routing targets the global object', async () => {
-  const w = world({ routing: 'global' });
+  const w = world({ routing: 'global', extraEnv: { ATLAS_SYSTEM_TENANT: A } });
   const ada = await adminOf(w.env, A, OID1, 'ada@example.test');
   await ada.go('/api/library', { method: 'POST', body: JSON.stringify(story('Only story')), headers: jsonH });
   w.objFor('global').storage.mark(Date.now() - HOUR);
@@ -170,7 +173,7 @@ test('global routing targets the global object', async () => {
 test('a person who is not an admin gets 403 on every restore route and nothing is touched', async () => {
   const { w, tenantA } = await seeded();
   const eve = await userOf(w.env, A, OID2, 'eve@example.test');
-  for (const [path, body] of [['/dry-run', { at: at() }], ['', { at: at(), confirmBookmark: 'x', reason: REASON }], ['/reconcile', { reason: REASON, from: { n: 99, head: 'a'.repeat(32) } }], ['/witnesses', { witnesses: [] }]]) {
+  for (const [path, body] of [['/dry-run', { at: at() }], ['', { at: at(), confirmBookmark: 'x', reason: REASON }], ['/reconcile', { reason: REASON, undo: 'x', from: { n: 99, head: 'a'.repeat(32) } }], ['/witnesses', { witnesses: [] }]]) {
     assert.equal((await post(eve, path, body)).status, 403, path);
   }
   assert.equal((await eve.go('/api/library/admin/restore')).status, 403);
@@ -221,9 +224,11 @@ test('after a restore to T-1 the chain verifies, and the witness that is ahead i
   // what the nightly job logged outside the database before the restore: the chain position and head at that time
   const ahead = tenantA.lib.chainStatus();
   const headRow = tenantA.storage.sql.exec('SELECT head FROM audit_checkpoint WHERE id = 1').toArray()[0].head;
-  const witness = { n: ahead.n, head: headRow.slice(0, 32) };
+  const witness = { n: ahead.n, head: headRow.slice(0, 32), at: Date.now() - 1000 };
   const dry = await (await post(ada, '/dry-run', { at: at() })).json();
+  w.secLines.length = 0;
   await post(ada, '', { at: at(), confirmBookmark: dry.bookmark, reason: REASON });
+  const undo = w.secLines.find(l => l.reason === 'RESTORE_ARMED').undo;
   // after the restart: internally consistent...
   const verdict = tenantA.lib.dailyChain({ slice: 1000, maxSlices: 1 });
   assert.equal(verdict.ok, true, JSON.stringify(verdict));
@@ -233,9 +238,9 @@ test('after a restore to T-1 the chain verifies, and the witness that is ahead i
   assert.equal(rep.reconciled, false);
   assert.equal(rep.results[0].status, 'UNEXPLAINED');
   // reconcile: refused if it is not a rewind, refused without a reason
-  assert.equal((await post(ada, '/reconcile', { reason: REASON, from: { n: 1, head: witness.head } })).status, 409);
-  assert.equal((await post(ada, '/reconcile', { from: { n: witness.n, head: witness.head } })).status, 400);
-  const done = await post(ada, '/reconcile', { reason: REASON, from: { n: witness.n, head: witness.head } });
+  assert.equal((await post(ada, '/reconcile', { reason: REASON, undo, from: { n: 1, head: witness.head } })).status, 409);
+  assert.equal((await post(ada, '/reconcile', { undo, from: { n: witness.n, head: witness.head } })).status, 400);
+  const done = await post(ada, '/reconcile', { reason: REASON, undo, from: { n: witness.n, head: witness.head } });
   assert.equal(done.status, 200, await done.clone().text());
   const d = await done.json();
   assert.equal(d.reconciled, true); assert.equal(d.fromN, witness.n); assert.ok(d.toN < witness.n);
@@ -250,7 +255,7 @@ test('after a restore to T-1 the chain verifies, and the witness that is ahead i
   assert.equal(rep.results[1].status, 'MISMATCH', 'a witness inside the kept prefix that does not match is still a failure');
   assert.equal(rep.reconciled, false);
   // the same rewind cannot be recorded twice
-  assert.equal((await post(ada, '/reconcile', { reason: REASON, from: { n: witness.n, head: witness.head } })).status, 409);
+  assert.equal((await post(ada, '/reconcile', { reason: REASON, undo, from: { n: witness.n, head: witness.head } })).status, 409);
   // and a witness that matches the chain is a MATCH
   const row = tenantA.storage.sql.exec('SELECT hash FROM audit ORDER BY seq LIMIT 1 OFFSET 1').toArray()[0];
   const ok = await (await post(ada, '/witnesses', { witnesses: [{ n: 2, head: row.hash.slice(0, 32) }] })).json();
@@ -261,7 +266,7 @@ test('after a restore to T-1 the chain verifies, and the witness that is ahead i
 test('a reconcile with no restore ahead of it (fromN not past the chain) is refused: it cannot be used to excuse a truncation', async () => {
   const { ada, tenantA } = await seeded();
   const n = tenantA.lib.chainStatus().n;
-  const res = await post(ada, '/reconcile', { reason: REASON, from: { n, head: 'a'.repeat(32) } });
+  const res = await post(ada, '/reconcile', { reason: REASON, undo: 'x', from: { n, head: 'a'.repeat(32) } });
   assert.equal(res.status, 409);
   assert.equal((await res.json()).code, 'NOT_A_REWIND');
   assert.equal(tenantA.storage.sql.exec("SELECT COUNT(*) AS n FROM audit WHERE action = 'chain rewound'").toArray()[0].n, 0);
@@ -301,4 +306,101 @@ test('global routing with tenant enforcement and no ATLAS_SYSTEM_TENANT: every r
   const res = await post(ada, '', { at: at(), confirmBookmark: dry.bookmark, reason: REASON });
   assert.equal(res.status, 403);
   assert.ok(!g.storage.calls.includes('onNextSessionRestoreBookmark'));
+});
+
+// ---- Review fixes F1 and F11: the rewind record must be proved by a real armed restore; the operator gate covers every restore route. ----
+const headOf = o => o.storage.sql.exec('SELECT head FROM audit_checkpoint WHERE id = 1').toArray()[0].head.slice(0, 32);
+const rewindRows = o => o.storage.sql.exec("SELECT COUNT(*) AS n FROM audit WHERE action = 'chain rewound'").toArray()[0].n;
+// Global routing, operator tenant A (ada), another tenant B (bob).
+async function globalWorld({ enabled = true } = {}) {
+  const w = world({ routing: 'global', enabled, extraEnv: { ATLAS_SYSTEM_TENANT: A } });
+  const ada = await adminOf(w.env, A, OID1, 'ada@example.test'), bob = await adminOf(w.env, B, OID2, 'bob@example.test');
+  const save = async (me, t) => assert.equal((await me.go('/api/library', { method: 'POST', body: JSON.stringify(story(t)), headers: jsonH })).status, 201);
+  await save(ada, 'Kept one'); await save(ada, 'Kept two');
+  const g = w.objFor('global');
+  g.storage.mark(Date.now() - HOUR);
+  await save(ada, 'Lost one'); await save(ada, 'Lost two');
+  return { w, ada, bob, g, save };
+}
+async function genuineRestore({ w, ada, g }) {
+  const fromN = g.lib.chainStatus().n, fromHead = headOf(g);
+  const preWitness = { n: fromN, head: fromHead, at: Date.now() - 1000 };
+  const dry = await (await post(ada, '/dry-run', { at: at() })).json();
+  w.secLines.length = 0;
+  await post(ada, '', { at: at(), confirmBookmark: dry.bookmark, reason: REASON });
+  const undo = w.secLines.find(l => l.reason === 'RESTORE_ARMED').undo;
+  return { fromN, fromHead, preWitness, undo };
+}
+
+test('F1 repro: a tenant-B admin in global routing with the switch off cannot write a rewind row, and a later tampered witness is not explained', async () => {
+  const w = world({ routing: 'global', enabled: false, extraEnv: { ATLAS_SYSTEM_TENANT: A } });
+  const ada = await adminOf(w.env, A, OID1, 'ada@example.test'), bob = await adminOf(w.env, B, OID2, 'bob@example.test');
+  const g = w.objFor('global');
+  for (let i = 0; i < 3; i++) await ada.go('/api/library', { method: 'POST', body: JSON.stringify(story('S' + i)), headers: jsonH });
+  const res = await post(bob, '/reconcile', { reason: 'cover', undo: 'x', from: { n: 1000000, head: 'a'.repeat(32) } });
+  assert.equal(res.status, 403, await res.clone().text());
+  assert.equal(rewindRows(g), 0, 'no rewind row was written');
+  for (let i = 3; i < 6; i++) await ada.go('/api/library', { method: 'POST', body: JSON.stringify(story('S' + i)), headers: jsonH });
+  const n = g.lib.chainStatus().n;
+  const c = await (await post(ada, '/witnesses', { witnesses: [{ n, head: 'f'.repeat(32), at: Date.now() }, { n: n - 1, head: 'f'.repeat(32) }] })).json();
+  assert.ok(c.results.every(r => r.status !== 'REWOUND_EXPLAINED'), JSON.stringify(c.results));
+});
+
+test('F1: even the operator admin with the switch on cannot record a rewind when no restore was armed', async () => {
+  const { ada, g } = await globalWorld();
+  const n = g.lib.chainStatus().n;
+  const res = await post(ada, '/reconcile', { reason: 'cover', undo: 'x', from: { n: n + 5, head: 'a'.repeat(32) } });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).code, 'NO_RESTORE_ARMED');
+  assert.equal(rewindRows(g), 0);
+});
+
+test('F1: reconcile needs the switch on, like the restore itself', async () => {
+  const { w, ada, g } = await globalWorld();
+  const r = await genuineRestore({ w, ada, g });
+  w.routeEnv.ATLAS_RESTORE_ENABLED = '0';
+  const res = await post(ada, '/reconcile', { reason: REASON, undo: r.undo, from: { n: r.fromN, head: r.fromHead } });
+  assert.equal(res.status, 409); assert.equal((await res.json()).code, 'RESTORE_DISABLED');
+  assert.equal(rewindRows(g), 0);
+});
+
+test('F1: genuine restore, then reconcile works once; witnesses from before the restore are explained, anything after it is not', async () => {
+  const { w, ada, g, save } = await globalWorld();
+  const r = await genuineRestore({ w, ada, g });
+  const toN = g.lib.chainStatus().n;
+  assert.ok(toN < r.fromN);
+  for (const bad of [{ undo: 'nope', from: { n: r.fromN, head: r.fromHead } }, { undo: r.undo, from: { n: r.fromN + 3, head: r.fromHead } }, { undo: r.undo, from: { n: r.fromN, head: 'a'.repeat(32) } }]) {
+    const res = await post(ada, '/reconcile', { reason: REASON, ...bad });
+    assert.equal(res.status, 409, JSON.stringify(bad)); assert.equal((await res.json()).code, 'RESTORE_MISMATCH');
+  }
+  assert.equal(rewindRows(g), 0);
+  const ok = await post(ada, '/reconcile', { reason: REASON, undo: r.undo, from: { n: r.fromN, head: r.fromHead } });
+  assert.equal(ok.status, 200, await ok.clone().text());
+  const twice = await post(ada, '/reconcile', { reason: REASON, undo: r.undo, from: { n: r.fromN, head: r.fromHead } });
+  assert.equal(twice.status, 409); assert.equal((await twice.json()).code, 'ALREADY_RECORDED');
+  assert.equal(rewindRows(g), 1);
+  // a witness taken before the restore is explained; one with no time, or taken after the restore, is not
+  let rep = await (await post(ada, '/witnesses', { witnesses: [r.preWitness, { n: r.fromN, head: r.fromHead }, { n: r.fromN, head: r.fromHead, at: Date.now() + 5000 }] })).json();
+  assert.deepEqual(rep.results.map(x => x.status), ['REWOUND_EXPLAINED', 'UNEXPLAINED', 'UNEXPLAINED']);
+  // rows written after the restore: a witness for them with a wrong head is never explained
+  await save(ada, 'After one'); await save(ada, 'After two'); await save(ada, 'After three');
+  const n = g.lib.chainStatus().n;
+  assert.ok(n > toN + 1 && n <= r.fromN + 3);
+  rep = await (await post(ada, '/witnesses', { witnesses: [{ n, head: 'f'.repeat(32), at: Date.now() }, { n: toN + 2, head: 'e'.repeat(32), at: Date.now() }, { n: toN + 2, head: 'e'.repeat(32) }] })).json();
+  assert.ok(rep.results.every(x => x.status === 'MISMATCH' || x.status === 'UNEXPLAINED'), JSON.stringify(rep.results));
+  assert.equal(rep.reconciled, false);
+  rep = await (await post(ada, '/witnesses', { witnesses: [{ ...r.preWitness, n: toN + 1, head: 'd'.repeat(32) }] })).json();
+  assert.equal(rep.results[0].status, 'REWOUND_EXPLAINED', 'a witness from before the restore, for a row the restore removed');
+});
+
+test('F11: in global routing a non-operator admin is refused on status, witnesses and reconcile, and the dry run shows no bookmark or chain position', async () => {
+  const { bob, g } = await globalWorld();
+  const calls = g.storage.calls.length;
+  const st = await bob.go('/api/library/admin/restore');
+  assert.equal(st.status, 403); assert.equal((await st.json()).code, 'RESTORE_SCOPE');
+  const dry = await (await post(bob, '/dry-run', { at: at() })).json();
+  assert.equal(dry.allowed, false); assert.ok(dry.refusedBecause);
+  assert.equal(dry.bookmark, undefined); assert.equal(dry.currentBookmark, undefined); assert.equal(dry.chain, undefined);
+  for (const [p, b] of [['/witnesses', { witnesses: [] }], ['/reconcile', { reason: REASON, undo: 'x', from: { n: 9, head: 'a'.repeat(32) } }]]) assert.equal((await post(bob, p, b)).status, 403, p);
+  assert.equal(g.storage.calls.length, calls, 'the object was not asked for a bookmark');
 });

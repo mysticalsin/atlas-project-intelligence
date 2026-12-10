@@ -319,3 +319,23 @@ test('vendored TeamsJS: @microsoft/teams-js 2.57.0 embedded byte for byte (pinne
   assert.doesNotMatch(scripts[1], /fetch\(|XMLHttpRequest|\/api\//, 'the launcher itself calls no API');
   assert.doesNotMatch(html, /<script[^>]+src/);
 });
+
+// Review finding F7 (checked, not reproduced as stated): in tenant routing the ingress writes to the ATLAS_SYSTEM_TENANT object by design. A
+// verified activity can only come from the ONE directory TEAMS_TENANT_ID (check 8), so no other tenant's Teams event can reach a wrong object:
+// it is refused before any store is opened.
+test('F7: in tenant routing a Teams event from any directory other than TEAMS_TENANT_ID is refused before a store is opened; the configured directory reaches the system tenant object', async () => {
+  resetBotKeyCache();
+  const names = [];
+  const { env, seen } = stack({ ...ON, LIBRARY_ROUTING: 'tenant' });
+  const inner = env.LIBRARY;
+  env.LIBRARY = { idFromName: n => n, get: name => { names.push(name); return inner.get(name); } };
+  const OTHER = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111';
+  const foreign = activity({ type: 'installationUpdate', action: 'add', id: 'foreign-1', text: undefined, channelData: { tenant: { id: OTHER } }, conversation: { id: 'a:c', conversationType: 'personal', tenantId: OTHER } });
+  const refused = await post(env, foreign);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(names, [], 'no object was opened');
+  const ok = await post(env, activity({ type: 'installationUpdate', action: 'add', id: 'own-1', text: undefined }));
+  assert.equal(ok.status, 200);
+  assert.deepEqual(names, ['tenant:' + ATLAS_TENANT]);
+  assert.equal(seen[0].tenant, ATLAS_TENANT);
+});

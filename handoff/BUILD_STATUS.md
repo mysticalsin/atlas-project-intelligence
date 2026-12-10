@@ -2030,3 +2030,9 @@ winloop.js:68 1
 ## ATL-108 follow-up: DSAR export reads the sealed global object in tenant routing (2026-12-09, builder, local only)
 - Added a tenant-then-global paged export in `deploy/cloudflare-edge/src/app.js` (cursor `t:`/`g:`, `source`, `sealedStore`, `sealedStoreIncluded`, `sealedStoreReason`); global routing unchanged. Tests: `deploy/cloudflare-edge/test/dsar-sealed-store.test.js` (6). Decision note updated, gap removed from open items.
 - Not verified: a real Durable Object; Chromium (page not touched).
+
+## ATL-112 review fixes F1, F11, F7 (2026-12-09, builder, from `6b4b368`, local only)
+- F1: `restore/reconcile` is gated like the real restore (operator tenant in global routing, switch on) and accepted only for a restore that was armed: arming writes a record `{ n, head, bookmark, undo, armedAt }` into the registry object (restore ledger, `vector_state` row `restore:<object>`, not rewound by the restore) before the platform is armed; reconcile sends `undo` and `from`, claims the record once. `classify` explains a witness only if its `at` is before `restoredAt` and n is in (toN, fromN]; witnesses with no time or from after the restore must match the live chain. F11: status, dry run and witnesses apply `restoreAllowed` (dry run answers `allowed: false` with no bookmark or position). F7: checked, not reproducible as stated, see `handoff/decisions/ATL-107-108-tenant-stores.md`.
+- Touched: `deploy/cloudflare-edge/src/{restore,registry-routes,tenant-registry}.js`, `test/{restore-pitr,teams}.test.js`, `dev/restore-drill.mjs` (reconcile now sends `undo`, witnesses carry `at`; still 15 of 15), `docs/RESTORE_RUNBOOK.md`, this file, the ATL-107-108 decision.
+- Contract change: reconcile needs `undo` (from the `RESTORE_ARMED` line) and the switch on; witnesses need `at` to be explained.
+- Not verified: a real Durable Object or the real registry object; nothing was run against Cloudflare.
