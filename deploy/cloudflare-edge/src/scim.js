@@ -1,0 +1,466 @@
+// ATL-125b part 1: SCIM 2.0 provisioning, so a leaver removed in Microsoft Entra is locked out of ATLAS the same day and their open
+// invitations are closed. Two halves in one file, joined by the tenant Library object:
+//   Worker half   scimRoutes (the /scim/v2/ endpoint) and deprovisionedSubject (the lockout check every authenticated path calls)
+//   Store half    storeRoutes (system role, library word `scim`): the scim_users table, the audit line, the invitation close
+//
+// Authentication: `Authorization: Bearer <SCIM_TOKEN>`, Entra provisioning's "secret token" for a non-gallery app. UNVERIFIED: Entra also offers an
+// OAuth client-credentials option for SCIM; it could replace the static token later (decision note ATL-125b-scim.md). The token is compared as
+// SHA-256 digests in constant time, so neither its value nor its length leaks.
+//
+// Data minimisation: the store keeps ATLAS id, tenant, Entra objectId, userName, displayName, active, deleted, two timestamps. No emails, no
+// name parts, no phone, no manager, no groups. A DELETE keeps only the objectId and the flags (the lockout needs them); the names are erased.
+//
+// Lockout (the decision to review): a person is refused only when the store SAYS deprovisioned. When the check cannot run (store error, bad
+// answer) nobody is blocked on that account, an alert line is logged, and a person last known to be deprovisioned stays blocked (the last
+// verdict is reused). So a store outage blocks nobody new; it never unblocks a known leaver. Verdicts are cached 60 s per isolate; a SCIM
+// write refreshes the cache of the isolate that handled it at once.
+import { entraMode } from './identity-mode.js';
+import { TENANT_ID, tenantEnforced } from './authz.js';
+import { timingSafe } from './timing-safe.js';
+import { boundedText } from './bounded.js';
+import { libraryStub } from './library-stub.js';
+import { inboundOff } from './kill-switches.js';
+import { tenantList } from './entra-session.js';
+import { baseSecurityHeaders, DATA_CSP } from './security-headers.js';
+import { auditKey, hmacHex } from './audit-chain.js';
+import { OPEN_INVITATION_SQL } from './invitation.js';
+import { REASONS } from './outreach.js';
+
+const enc = new TextEncoder();
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SUBJECT = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const ATLAS_ID = /^[0-9a-f]{32}$/;
+const CTL = /[\u0000-\u001f\u007f]/;
+const PREFIX = '/scim/v2';
+const BODY_MAX = 65536, FILTER_MAX = 256, PAGE_MAX = 100, OPS_MAX = 20, NAME_MAX = 320, DISPLAY_MAX = 256, TOKEN_MIN = 32;
+export const LOCKOUT_TTL_MS = 60000;
+const CACHE_MAX = 5000;
+
+const S = {
+  user: 'urn:ietf:params:scim:schemas:core:2.0:User', list: 'urn:ietf:params:scim:api:messages:2.0:ListResponse', error: 'urn:ietf:params:scim:api:messages:2.0:Error',
+  patch: 'urn:ietf:params:scim:api:messages:2.0:PatchOp', spc: 'urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig',
+  resourceType: 'urn:ietf:params:scim:schemas:core:2.0:ResourceType', schema: 'urn:ietf:params:scim:schemas:core:2.0:Schema',
+};
+
+// ---- configuration ----
+const on = v => /^(1|true|on|yes)$/i.test(String(v ?? '').trim());
+export const scimTenant = env => String(env?.SCIM_TENANT ?? '').trim().toLowerCase();
+// The endpoint exists only when SCIM_ENABLED is on AND an Entra identity mode is active; otherwise it is a plain 404.
+export const scimOn = env => on(env?.SCIM_ENABLED) && entraMode(env);
+// Setting names that are missing or unusable (never values).
+export function scimNeeds(env) {
+  const needs = [];
+  if (!entraMode(env)) needs.push('IDENTITY_SOURCE');
+  if (typeof env?.SCIM_TOKEN !== 'string' || env.SCIM_TOKEN.length < TOKEN_MIN) needs.push('SCIM_TOKEN');
+  const t = scimTenant(env);
+  if (!TENANT_ID.test(t) || !tenantList(env).includes(t)) needs.push('SCIM_TENANT');
+  if (auditKey(env) === null) needs.push('LOG_SALT');
+  return needs;
+}
+// The row of the admin integrations report. off: SCIM_ENABLED is not on. BLOCKED_EXTERNAL: enabled but a setting is missing. on: ready.
+export function scimStatus(env) {
+  if (!on(env?.SCIM_ENABLED)) return { status: 'off', needs: [] };
+  const needs = scimNeeds(env);
+  return needs.length ? { status: 'BLOCKED_EXTERNAL', needs } : { status: 'on', needs: [] };
+}
+
+// ---- responses ----
+const H = extra => ({ ...baseSecurityHeaders(), 'Content-Security-Policy': DATA_CSP, 'Cache-Control': 'no-store', 'Content-Type': 'application/scim+json', ...extra });
+const send = (body, status = 200, extra = {}) => new Response(status === 204 ? null : JSON.stringify(body), { status, headers: H(extra) });
+const problem = (status, detail, scimType, extra = {}, headers = {}) => send({ schemas: [S.error], status: String(status), ...(scimType ? { scimType } : {}), detail, ...extra }, status, headers);
+const NOT_FOUND = () => problem(404, 'Resource not found.');
+
+// ---- parsing (pure, bounded) ----
+// Only `eq` on userName or externalId, one comparison, a quoted value. Anything else is invalidFilter. Returns null (no filter parameter),
+// {} (empty filter = no filter), { attr, value } or { error }.
+export function parseFilter(raw) {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw);
+  if (s.trim() === '') return {};
+  if (s.length > FILTER_MAX) return { error: 'invalidFilter' };
+  const m = /^\s*(userName|externalId)\s+eq\s+"((?:[^"\\]|\\["\\])*)"\s*$/i.exec(s);
+  if (!m) return { error: 'invalidFilter' };
+  return { attr: m[1].toLowerCase() === 'username' ? 'userName' : 'externalId', value: m[2].replace(/\\(["\\])/g, '$1') };
+}
+const bad = (error, detail) => ({ error, detail });
+const userNameOf = v => (typeof v === 'string' && v.trim().length >= 1 && v.trim().length <= NAME_MAX && !CTL.test(v) ? v.trim() : null);
+const displayNameOf = v => (typeof v === 'string' && v.length <= DISPLAY_MAX && !CTL.test(v) ? v.trim() : null);
+// Entra sends "True" / "False" as strings in PATCH unless a tenant flag is set, so both forms are read.
+const activeOf = v => (typeof v === 'boolean' ? v : typeof v === 'string' && /^(true|false)$/i.test(v.trim()) ? v.trim().toLowerCase() === 'true' : null);
+const oidOf = v => (typeof v === 'string' && GUID.test(v.trim().toLowerCase()) ? v.trim().toLowerCase() : null);
+const normKey = k => String(k).trim().toLowerCase().replace(/^urn:ietf:params:scim:schemas:core:2\.0:user:/, '');
+const SETTERS = {
+  active: (c, v) => { const a = activeOf(v); if (a === null) return bad('invalidValue', 'active must be true or false.'); c.active = a; return null; },
+  displayname: (c, v) => { const d = displayNameOf(v); if (d === null) return bad('invalidValue', 'displayName must be text of at most 256 characters.'); c.displayName = d; return null; },
+  username: (c, v) => { const u = userNameOf(v); if (u === null) return bad('invalidValue', 'userName must be 1 to 320 characters.'); c.userName = u; return null; },
+  externalid: (c, v) => { const o = oidOf(v); if (o === null) return bad('invalidValue', 'externalId must be the Entra objectId (a GUID).'); c.externalId = o; return null; },
+};
+// RFC 7644 §3.5.2 subset: replace (add is read the same way) on active, displayName, userName, externalId, in Entra's two shapes:
+// path form {op, path:'active', value} and value-object form {op, value:{active:false,...}}. Other attributes (emails, name.*, extensions) are
+// accepted and ignored: they are not stored. remove clears displayName only; the others cannot be removed.
+export function parsePatch(body) {
+  const ops = body?.Operations;
+  if (!Array.isArray(ops) || ops.length < 1 || ops.length > OPS_MAX) return bad('invalidSyntax', `Operations must hold 1 to ${OPS_MAX} operations.`);
+  const changes = {};
+  for (const op of ops) {
+    if (!op || typeof op !== 'object' || Array.isArray(op)) return bad('invalidSyntax', 'Each operation must be an object.');
+    const name = typeof op.op === 'string' ? op.op.trim().toLowerCase() : '';
+    if (!['add', 'replace', 'remove'].includes(name)) return bad('invalidSyntax', 'op must be add, replace or remove.');
+    const path = typeof op.path === 'string' && op.path.trim() ? op.path : null;
+    if (name === 'remove') {
+      if (!path) return bad('noTarget', 'remove needs a path.');
+      const key = normKey(path);
+      if (key === 'displayname') changes.displayName = '';
+      else if (SETTERS[key]) return bad('mutability', `${path} cannot be removed.`);
+      continue;
+    }
+    const pairs = path ? [[path, op.value]] : op.value && typeof op.value === 'object' && !Array.isArray(op.value) ? Object.entries(op.value) : null;
+    if (!pairs) return bad('invalidValue', 'A path-less operation needs an object value.');
+    for (const [k, v] of pairs) {
+      const set = SETTERS[normKey(k)];
+      const err = set ? set(changes, v) : null;
+      if (err) return err;
+    }
+  }
+  return { changes };
+}
+const pageNumber = (raw, dflt, min, max) => { const n = /^-?\d+$/.test(String(raw ?? '')) ? Number(raw) : dflt; return Math.min(max, Math.max(min, n)); };
+
+// ---- resource shapes ----
+const userResource = (env, u) => ({
+  schemas: [S.user], id: u.id, externalId: u.oid, userName: u.userName, displayName: u.displayName, active: u.active,
+  meta: { resourceType: 'User', created: u.createdAt, lastModified: u.updatedAt, location: `${String(env.ORIGIN || '')}${PREFIX}/Users/${u.id}` },
+});
+const attr = (name, description, extra = {}) => ({ name, type: 'string', multiValued: false, description, required: false, caseExact: false, mutability: 'readWrite', returned: 'default', uniqueness: 'none', ...extra });
+const USER_SCHEMA = env => ({
+  schemas: [S.schema], id: S.user, name: 'User', description: 'The ATLAS subset of the SCIM core User: only what ATLAS stores.',
+  attributes: [
+    attr('userName', 'The Entra user principal name.', { required: true, uniqueness: 'server' }),
+    attr('displayName', 'The name shown in Entra.'),
+    attr('externalId', 'The Entra objectId, which is the stable ATLAS person key (tenant id plus objectId).', { required: true, caseExact: true, mutability: 'immutable' }),
+    attr('active', 'false when the person is deprovisioned: ATLAS refuses them everywhere.', { type: 'boolean' }),
+  ],
+  meta: { resourceType: 'Schema', location: `${String(env.ORIGIN || '')}${PREFIX}/Schemas/${S.user}` },
+});
+const SPC = env => ({
+  schemas: [S.spc], patch: { supported: true }, bulk: { supported: false, maxOperations: 0, maxPayloadSize: 0 }, filter: { supported: true, maxResults: PAGE_MAX },
+  changePassword: { supported: false }, sort: { supported: false }, etag: { supported: false },
+  authenticationSchemes: [{ type: 'oauthbearertoken', name: 'Bearer token', description: 'A static secret token sent as Authorization: Bearer.', specUri: 'https://www.rfc-editor.org/info/rfc6750', primary: true }],
+  meta: { resourceType: 'ServiceProviderConfig', location: `${String(env.ORIGIN || '')}${PREFIX}/ServiceProviderConfig` },
+});
+const RESOURCE_TYPE = env => ({
+  schemas: [S.resourceType], id: 'User', name: 'User', endpoint: '/Users', description: 'A person provisioned from Microsoft Entra.', schema: S.user,
+  meta: { resourceType: 'ResourceType', location: `${String(env.ORIGIN || '')}${PREFIX}/ResourceTypes/User` },
+});
+const listResponse = (resources, total, startIndex) => ({ schemas: [S.list], totalResults: total, startIndex, itemsPerPage: resources.length, Resources: resources });
+
+// ---- the lockout cache and check (Worker half) ----
+const cache = new Map();   // `${tid}:${oid}` -> { blocked, at }
+const inflight = new Map(); // key -> Promise<boolean>
+export const resetLockoutCache = () => { cache.clear(); inflight.clear(); };
+function remember(key, blocked, at) {
+  if (!cache.has(key) && cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+  cache.set(key, { blocked, at });
+}
+// A SCIM write on this isolate refreshes this isolate's verdict at once (other isolates catch up within LOCKOUT_TTL_MS).
+export function noteVerdict(tenant, oid, blocked, now = Date.now) { remember(`${tenant}:${oid}`, !!blocked, now()); }
+
+// Is this subject deprovisioned? `check(oid)` asks the tenant store and returns { deprovisioned: boolean } or throws.
+export async function subjectDeprovisioned({ env, sub, check, now = Date.now, slog }) {
+  if (!scimOn(env)) return false;
+  const m = SUBJECT.exec(String(sub ?? '').toLowerCase());
+  if (!m || m[1] !== scimTenant(env)) return false; // only the SCIM tenant is governed; app callers (app:<client>) and other tenants are not
+  const key = `${m[1]}:${m[2]}`, hit = cache.get(key), at = now();
+  if (hit && at - hit.at < LOCKOUT_TTL_MS) return hit.blocked;
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const r = await check(m[2]);
+        if (!r || typeof r.deprovisioned !== 'boolean') throw new Error('bad answer');
+        remember(key, r.deprovisioned, at);
+        return r.deprovisioned;
+      } catch {
+        // The check could not run: block nobody on that account, say so, and keep a known leaver blocked.
+        try { slog?.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); } catch { /* logging never changes the decision */ }
+        return hit ? hit.blocked : false;
+      }
+    })().finally(() => inflight.delete(key));
+    inflight.set(key, pending);
+  }
+  return pending;
+}
+
+const forwardHeaders = (env, tenant) => ({ 'Content-Type': 'application/json', 'x-atlas-user': 'scim', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-idp': 'e30', 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantEnforced(env) ? '1' : '0' });
+// One call to the SCIM tenant's Library object. Throws on a routing error or a transport failure.
+async function storeFetch(env, tenant, path, method, payload) {
+  if (!env.LIBRARY) throw new Error('no library');
+  const res = await libraryStub(env, tenant).fetch(new Request('https://atlas.internal/api/library/scim/' + path, { method, headers: forwardHeaders(env, tenant), ...(method === 'POST' ? { body: JSON.stringify(payload ?? {}) } : {}) }));
+  let body = {}; try { body = await res.json(); } catch { body = {}; }
+  return { ok: res.ok, status: res.status, body };
+}
+// What every authenticated path calls (the page in app.js, delegated API and MCP callers in api-wiring.js).
+export function deprovisionedSubject(env, sub, { deps, slog } = {}) {
+  if (!scimOn(env)) return Promise.resolve(false); // no store call at all when SCIM is off
+  return subjectDeprovisioned({ env, sub, slog, now: typeof deps?.now === 'function' ? deps.now : Date.now,
+    check: async oid => { const r = await storeFetch(env, scimTenant(env), 'check?oid=' + oid, 'GET'); if (!r.ok) throw new Error('store'); return r.body; } });
+}
+
+// ---- the endpoint (Worker half) ----
+async function digest(text) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
+async function authorized(request, env) {
+  const m = /^Bearer[ \t]+(\S+)$/i.exec(request.headers.get('Authorization') || '');
+  if (!m) return false;
+  const [a, b] = await Promise.all([digest(m[1]), digest(env.SCIM_TOKEN)]);
+  return timingSafe(a, b);
+}
+async function readJson(request) {
+  const type = String(request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/scim+json' && type !== 'application/json') return { response: problem(415, 'Send application/scim+json.') };
+  const text = await boundedText(request, BODY_MAX);
+  if (text === null) return { response: problem(413, 'The request is larger than 64 KB.') };
+  let value; try { value = JSON.parse(text); } catch { return { response: problem(400, 'The body is not valid JSON.', 'invalidSyntax') }; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { response: problem(400, 'The body must be a JSON object.', 'invalidSyntax') };
+  return { value };
+}
+const MESSAGE = { uniqueness: 'userName or externalId is already used by another user.', mutability: 'externalId (the Entra objectId) cannot be changed.' };
+const fromStore = r => {
+  if (r.status === 404) return NOT_FOUND();
+  const t = r.body?.scimType;
+  return problem(r.status === 409 ? 409 : 400, MESSAGE[t] || 'The request was refused.', t);
+};
+const allow = (...m) => problem(405, 'Method not allowed.', undefined, {}, { Allow: m.join(', ') });
+
+// Returns the Response for any path under /scim/v2.
+export async function scimRoutes(request, { env, slog, now = Date.now }) {
+  const url = new URL(request.url);
+  if (!scimOn(env)) return new Response('Not found.', { status: 404, headers: { ...baseSecurityHeaders(), 'Content-Type': 'text/plain; charset=utf-8' } });
+  if (inboundOff(env)) { slog.log('inbound_off', 'INBOUND_OFF', 503); return problem(503, 'This integration is switched off.'); }
+  const needs = scimNeeds(env);
+  if (needs.length) { slog.log('internal_error', 'CONFIG:SCIM', 503); return problem(503, 'SCIM is not configured.', undefined, { needs }); }
+  if (!await authorized(request, env)) { slog.log('bearer_fail', 'SCIM_BEARER_INVALID', 401); return problem(401, 'Unauthorized.', undefined, {}, { 'WWW-Authenticate': 'Bearer realm="ATLAS SCIM"' }); }
+
+  const tenant = scimTenant(env), method = request.method;
+  const parts = url.pathname.slice(PREFIX.length).replace(/\/$/, '').split('/').slice(1);
+  const [resource, id] = parts;
+  const call = async (path, verb, payload) => {
+    try { return await storeFetch(env, tenant, path, verb, payload); }
+    catch { slog.log('internal_error', 'SCIM:STORE_UNAVAILABLE', 503); return null; }
+  };
+  const unavailable = () => problem(503, 'The ATLAS store could not be reached. Retry later.');
+
+  if (['ServiceProviderConfig', 'ResourceTypes', 'Schemas'].includes(resource) && parts.length <= 2) {
+    if (method !== 'GET') return allow('GET');
+    const one = resource === 'ServiceProviderConfig' ? SPC(env) : resource === 'ResourceTypes' ? RESOURCE_TYPE(env) : USER_SCHEMA(env);
+    if (resource === 'ServiceProviderConfig') return parts.length === 1 ? send(one) : NOT_FOUND();
+    const key = resource === 'ResourceTypes' ? 'User' : S.user;
+    if (parts.length === 2) return id === key ? send(one) : NOT_FOUND();
+    return send(listResponse([one], 1, 1));
+  }
+  if (resource === 'Groups') return method === 'GET' && parts.length === 1 ? send(listResponse([], 0, 1)) : NOT_FOUND();
+  if (resource !== 'Users' || parts.length > 2) return NOT_FOUND();
+
+  if (parts.length === 1) {
+    if (method === 'GET') {
+      const f = parseFilter(url.searchParams.get('filter'));
+      if (f?.error) return problem(400, 'Only: userName eq "value" or externalId eq "value".', 'invalidFilter');
+      const startIndex = pageNumber(url.searchParams.get('startIndex'), 1, 1, 1000000), count = pageNumber(url.searchParams.get('count'), PAGE_MAX, 0, PAGE_MAX);
+      const r = await call('list', 'POST', { attr: f?.attr, value: f?.value, startIndex, count });
+      if (!r) return unavailable();
+      if (!r.ok) return fromStore(r);
+      return send(listResponse(r.body.items.map(u => userResource(env, u)), r.body.total, startIndex));
+    }
+    if (method !== 'POST') return allow('GET', 'POST');
+    const parsed = await readJson(request); if (parsed.response) return parsed.response;
+    const b = parsed.value, userName = userNameOf(b.userName), oid = oidOf(b.externalId);
+    const displayName = b.displayName === undefined ? '' : displayNameOf(b.displayName), active = b.active === undefined ? true : activeOf(b.active);
+    if (userName === null) return problem(400, 'userName is required (1 to 320 characters).', 'invalidValue');
+    if (oid === null) return problem(400, 'externalId is required and must be the Entra objectId (a GUID).', 'invalidValue');
+    if (displayName === null) return problem(400, 'displayName must be text of at most 256 characters.', 'invalidValue');
+    if (active === null) return problem(400, 'active must be true or false.', 'invalidValue');
+    const r = await call('create', 'POST', { userName, displayName, oid, active });
+    if (!r) return unavailable();
+    if (!r.ok) return fromStore(r);
+    noteVerdict(tenant, oid, !r.body.user.active, now);
+    return send(userResource(env, r.body.user), 201, { Location: userResource(env, r.body.user).meta.location });
+  }
+
+  if (!ATLAS_ID.test(id)) return NOT_FOUND();
+  if (method === 'GET') {
+    const r = await call('get', 'POST', { id });
+    if (!r) return unavailable();
+    return r.ok ? send(userResource(env, r.body.user)) : fromStore(r);
+  }
+  if (method === 'DELETE') {
+    const r = await call('delete', 'POST', { id });
+    if (!r) return unavailable();
+    if (!r.ok) return fromStore(r);
+    noteVerdict(tenant, r.body.oid, true, now);
+    return send(null, 204);
+  }
+  if (method !== 'PUT' && method !== 'PATCH') return allow('GET', 'PUT', 'PATCH', 'DELETE');
+  const parsed = await readJson(request); if (parsed.response) return parsed.response;
+  let changes;
+  if (method === 'PATCH') {
+    const p = parsePatch(parsed.value);
+    if (p.error) return problem(400, p.detail, p.error);
+    changes = p.changes;
+  } else {
+    const b = parsed.value, userName = userNameOf(b.userName), oid = b.externalId === undefined ? undefined : oidOf(b.externalId);
+    const displayName = b.displayName === undefined ? '' : displayNameOf(b.displayName), active = b.active === undefined ? undefined : activeOf(b.active);
+    if (userName === null) return problem(400, 'userName is required (1 to 320 characters).', 'invalidValue');
+    if (oid === null) return problem(400, 'externalId must be the Entra objectId (a GUID).', 'invalidValue');
+    if (displayName === null) return problem(400, 'displayName must be text of at most 256 characters.', 'invalidValue');
+    if (active === null) return problem(400, 'active must be true or false.', 'invalidValue');
+    changes = { userName, displayName, ...(oid !== undefined ? { externalId: oid } : {}), ...(active !== undefined ? { active } : {}) };
+  }
+  const r = await call('update', 'POST', { id, changes });
+  if (!r) return unavailable();
+  if (!r.ok) return fromStore(r);
+  noteVerdict(tenant, r.body.user.oid, !r.body.user.active, now);
+  return send(userResource(env, r.body.user));
+}
+
+// ======================= Store half: runs inside the tenant LibraryStore object, system role only =======================
+// Library word `scim` (library-routes.js, system block). Every query carries the tenant from the verified x-atlas-tenant header (the Worker
+// sets it from SCIM_TENANT, never from the request), so one tenant's SCIM can never read or change another tenant's rows.
+//   GET  scim/check?oid=<guid>                    -> { deprovisioned }
+//   POST scim/list | get | create | update | delete
+const TABLE = `CREATE TABLE IF NOT EXISTS scim_users (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, oid TEXT NOT NULL, user_name TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, deleted INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`;
+const ensured = new WeakSet();
+function ensure(lib) {
+  if (ensured.has(lib)) return;
+  lib.schema(() => {
+    lib.exec(TABLE);
+    lib.exec('CREATE UNIQUE INDEX IF NOT EXISTS scim_users_tenant_oid ON scim_users(tenant, oid)');
+    lib.exec('CREATE INDEX IF NOT EXISTS scim_users_name_lc ON scim_users(tenant, lower(user_name))');
+  });
+  ensured.add(lib);
+}
+const tableReady = (lib, name) => !!lib.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name)[0];
+const view = r => ({ id: r.id, oid: r.oid, userName: r.user_name, displayName: r.display_name, active: Number(r.active) === 1, createdAt: r.created_at, updatedAt: r.updated_at });
+const refuse = (status, scimType) => ({ status, body: { error: scimType, scimType } });
+const byId = (lib, tenant, id) => lib.rows('SELECT * FROM scim_users WHERE tenant = ? AND id = ? AND deleted = 0', tenant, id)[0];
+const byOid = (lib, tenant, oid) => lib.rows('SELECT * FROM scim_users WHERE tenant = ? AND oid = ?', tenant, oid)[0];
+const nameTaken = (lib, tenant, userName, exceptId) => !!lib.rows('SELECT id FROM scim_users WHERE tenant = ? AND deleted = 0 AND lower(user_name) = ? AND id <> ?', tenant, userName.toLowerCase(), exceptId)[0];
+
+// One audit line per change: the operation, the ATLAS id and the subject pseudonym (the first 16 characters of the page's subject key). Never a name.
+function audit(lib, env, action, row, tenant, extra = '') {
+  const key = auditKey(env), subj = key == null ? '' : hmacHex(key, `${tenant}:${row.oid}`).slice(0, 16);
+  lib.log('library', 'scim', action, `id=${row.id} subj=${subj}${extra}`);
+}
+// The addresses an invitation to this person can carry: their userName and the email of their profile (the address they signed in with).
+function addressesOf(lib, tenant, oid, userName) {
+  const out = new Set();
+  if (userName) out.add(userName.toLowerCase());
+  if (tableReady(lib, 'profiles')) {
+    for (const r of lib.rows("SELECT email FROM profiles WHERE lower(subject) = ? AND lower(COALESCE(tenant, '')) = ? LIMIT 3", `${tenant}:${oid}`, tenant)) if (r.email) out.add(String(r.email).toLowerCase());
+  }
+  return [...out].slice(0, 4);
+}
+// Closes the person's open invitations and dismisses their pending outreach, the same two statuses the Teams decline and the reviewer's dismiss use.
+// Only this tenant's rows. Returns how many invitations were closed. Runs inside a recorded block.
+function closeInvitations(lib, tenant, addresses) {
+  let closed = 0;
+  const outreach = tableReady(lib, 'outreach');
+  for (const a of addresses) {
+    lib.exec(`UPDATE invitations SET status = 'dismissed' WHERE lower(COALESCE(tenant, '')) = ? AND lower(email) = ? AND ${OPEN_INVITATION_SQL}`, tenant, a);
+    closed += Number(lib.rows('SELECT changes() AS n')[0]?.n || 0);
+    if (outreach) lib.exec("UPDATE outreach SET status = 'dismissed', reason = ? WHERE lower(COALESCE(tenant, '')) = ? AND lower(to_email) = ? AND status IN ('pending_approval', 'blocked_external', 'failed')", REASONS.closed, tenant, a);
+  }
+  return closed;
+}
+
+function createUser(lib, env, tenant, b) {
+  const userName = userNameOf(b.userName), displayName = b.displayName === undefined ? '' : displayNameOf(b.displayName), oid = oidOf(b.oid), active = b.active === undefined ? true : activeOf(b.active);
+  if (userName === null || displayName === null || oid === null || active === null) return refuse(400, 'invalidValue');
+  const existing = byOid(lib, tenant, oid);
+  if (existing && !Number(existing.deleted)) return refuse(409, 'uniqueness');
+  if (nameTaken(lib, tenant, userName, existing?.id ?? '')) return refuse(409, 'uniqueness');
+  return lib.recorded(() => {
+    const now = lib.now();
+    let id;
+    if (existing) { // the same person comes back after a DELETE: the record is revived
+      id = existing.id;
+      lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, deleted = 0, updated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, now, id, tenant);
+    } else {
+      id = lib.newId();
+      lib.exec('INSERT INTO scim_users (id, tenant, oid, user_name, display_name, active, deleted, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)', id, tenant, oid, userName, displayName, active ? 1 : 0, now, now);
+    }
+    const row = lib.rows('SELECT * FROM scim_users WHERE id = ?', id)[0];
+    const closed = active ? 0 : closeInvitations(lib, tenant, addressesOf(lib, tenant, oid, userName));
+    audit(lib, env, 'scim create', row, tenant, existing ? ' revived=1' : '');
+    if (!active) audit(lib, env, 'scim deactivate', row, tenant, ` closed=${closed}`);
+    return { body: { user: view(row) }, status: 201 };
+  });
+}
+
+// `changes` holds only the attributes the caller set (PATCH) or all of them (PUT); an absent `active` never changes it.
+function updateUser(lib, env, tenant, id, changes) {
+  const row = byId(lib, tenant, id);
+  if (!row) return refuse(404, 'notFound');
+  const c = changes && typeof changes === 'object' ? changes : {};
+  if (c.externalId !== undefined && oidOf(c.externalId) !== row.oid) return refuse(400, 'mutability'); // the objectId is the person: it never moves
+  const userName = c.userName === undefined ? row.user_name : userNameOf(c.userName);
+  const displayName = c.displayName === undefined ? row.display_name : displayNameOf(c.displayName);
+  const active = c.active === undefined ? Number(row.active) === 1 : activeOf(c.active);
+  if (userName === null || displayName === null || active === null) return refuse(400, 'invalidValue');
+  if (userName.toLowerCase() !== String(row.user_name).toLowerCase() && nameTaken(lib, tenant, userName, row.id)) return refuse(409, 'uniqueness');
+  const was = Number(row.active) === 1, renamed = userName !== row.user_name || displayName !== row.display_name;
+  if (!renamed && active === was) return { body: { user: view(row) } };
+  return lib.recorded(() => {
+    lib.exec('UPDATE scim_users SET user_name = ?, display_name = ?, active = ?, updated_at = ? WHERE id = ? AND tenant = ?', userName, displayName, active ? 1 : 0, lib.now(), row.id, tenant);
+    const next = lib.rows('SELECT * FROM scim_users WHERE id = ?', row.id)[0];
+    if (renamed) audit(lib, env, 'scim update', next, tenant);
+    if (was && !active) audit(lib, env, 'scim deactivate', next, tenant, ` closed=${closeInvitations(lib, tenant, addressesOf(lib, tenant, row.oid, userName))}`);
+    if (!was && active) audit(lib, env, 'scim reactivate', next, tenant);
+    return { body: { user: view(next) } };
+  });
+}
+
+// DELETE keeps the objectId and the deactivated flag (the lockout needs them) and erases the names.
+function deleteUser(lib, env, tenant, id) {
+  const row = byId(lib, tenant, id);
+  if (!row) return refuse(404, 'notFound');
+  return lib.recorded(() => {
+    const closed = closeInvitations(lib, tenant, addressesOf(lib, tenant, row.oid, row.user_name));
+    lib.exec("UPDATE scim_users SET user_name = '', display_name = '', active = 0, deleted = 1, updated_at = ? WHERE id = ? AND tenant = ?", lib.now(), row.id, tenant);
+    audit(lib, env, 'scim delete', row, tenant, ` closed=${closed}`);
+    return { body: { oid: row.oid } };
+  });
+}
+
+function listUsers(lib, tenant, b) {
+  const startIndex = pageNumber(b.startIndex, 1, 1, 1000000), count = pageNumber(b.count, PAGE_MAX, 0, PAGE_MAX);
+  let where = 'tenant = ? AND deleted = 0', args = [tenant];
+  if (b.attr === 'userName') { where += ' AND lower(user_name) = ?'; args = [tenant, String(b.value ?? '').toLowerCase()]; }
+  else if (b.attr === 'externalId') { where += ' AND oid = ?'; args = [tenant, String(b.value ?? '').toLowerCase()]; }
+  const total = Number(lib.rows(`SELECT COUNT(*) AS n FROM scim_users WHERE ${where}`, ...args)[0].n);
+  const items = count ? lib.rows(`SELECT * FROM scim_users WHERE ${where} ORDER BY created_at, id LIMIT ? OFFSET ?`, ...args, count, startIndex - 1).map(view) : [];
+  return { body: { items, total } };
+}
+
+export function storeRoutes(ctx) {
+  const { parts, method, user, lib, env, url } = ctx, body = ctx.body && typeof ctx.body === 'object' ? ctx.body : {};
+  if (user.role !== 'system') return { status: 403, body: { error: 'forbidden' } };
+  const tenant = String(user.tenant || '').toLowerCase();
+  if (!TENANT_ID.test(tenant)) return { status: 403, body: { error: 'A verified tenant is required.' } };
+  const op = parts[1];
+  if (parts.length !== 2) return { status: 404, body: { error: 'Not found.' } };
+  if (method === 'GET' && op === 'check') {
+    const oid = oidOf(url.searchParams.get('oid'));
+    if (!oid) return { status: 400, body: { error: 'oid must be a GUID.' } };
+    if (!tableReady(lib, 'scim_users')) return { body: { deprovisioned: false } }; // never provisioned: nothing to refuse, nothing written
+    const r = byOid(lib, tenant, oid);
+    return { body: { deprovisioned: !!r && (Number(r.active) !== 1 || Number(r.deleted) === 1) } };
+  }
+  if (method !== 'POST') return { status: 404, body: { error: 'Not found.' } };
+  ensure(lib);
+  if (op === 'list') return listUsers(lib, tenant, body);
+  if (op === 'get') { const r = ATLAS_ID.test(String(body.id)) ? byId(lib, tenant, body.id) : null; return r ? { body: { user: view(r) } } : refuse(404, 'notFound'); }
+  if (op === 'create') return createUser(lib, env, tenant, body);
+  if (op === 'update') return ATLAS_ID.test(String(body.id)) ? updateUser(lib, env, tenant, body.id, body.changes) : refuse(404, 'notFound');
+  if (op === 'delete') return ATLAS_ID.test(String(body.id)) ? deleteUser(lib, env, tenant, body.id) : refuse(404, 'notFound');
+  return { status: 404, body: { error: 'Not found.' } };
+}

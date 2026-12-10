@@ -21,6 +21,13 @@ Routes the Worker answers before its Access or session check, each with its own 
 
 The read-only kill switch (`ATLAS_READ_ONLY`) also answers 503 to `POST /mcp` and `POST /api/v1/match`; `ATLAS_BLOCKED_SUBS` blocks a delegated or app caller by the same pseudonym as the page.
 
+## SCIM 2.0 provisioning (ATL-125b): built, not enabled
+A leaver removed in Microsoft Entra is locked out of ATLAS the same day and their open invitations are closed. `/scim/v2/` is answered before the Access or session check with its own bearer secret (`SCIM_TOKEN`, at least 32 characters; Entra's "secret token"), only when `SCIM_ENABLED=1` and `IDENTITY_SOURCE` is `entra` or `entra-direct` (otherwise 404), for the one tenant in `SCIM_TENANT`.
+- Resources: `GET /ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`; `GET /Users` (filter `userName eq "x"` or `externalId eq "x"` only, anything else 400 `invalidFilter`), `GET|PUT|PATCH|DELETE /Users/{id}`, `POST /Users`; `GET /Groups` is an empty list. Content type `application/scim+json`; bodies at most 64 KB.
+- `externalId` must be the Entra `objectId`; it becomes the ATLAS person key `tid:oid` and never changes for a record. ATLAS stores only: its own id, tenant, objectId, userName, displayName, active, deleted, two timestamps.
+- `active=false` or `DELETE`: that person is refused on every page, session, API and MCP request with the same `BLOCKED` answer as the kill switch, within 60 seconds on any isolate (at once on the one that took the SCIM call), and their open invitations and pending outreach are closed. `active=true` restores access; invitations stay closed.
+- **When Cloudflare Access protects the host, IT must add an Access bypass policy for exactly `/scim/v2/*`.** Setup steps, mappings and the test checklist: `handoff/decisions/ATL-125b-scim.md`.
+
 ## Project-management system → interview invitations
 `POST https://<atlas>/api/triggers` with `Authorization: Bearer <TRIGGER_SECRET>` and JSON:
 ```json

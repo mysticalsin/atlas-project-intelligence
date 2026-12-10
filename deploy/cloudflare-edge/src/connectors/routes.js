@@ -9,6 +9,7 @@ import { ConnectorError } from './http.js';
 import { clampLimit } from './model.js';
 import { pushConfig, dnaConfig } from '../profile.js';
 import { teamsStatus } from '../teams.js';
+import { scimStatus } from '../scim.js';
 
 const STATUS = { not_configured: 503, host_refused: 503, auth: 502, forbidden: 502, not_found: 404, rate_limited: 429, timeout: 504, upstream: 502, bad_response: 502 };
 const MESSAGE = { not_found: 'That record was not found in the CRM.', rate_limited: 'The CRM asked ATLAS to slow down. Try again shortly.', timeout: 'The CRM did not answer in time.' };
@@ -34,6 +35,7 @@ export function integrationsReport(env = {}) {
     crm: crmStatus(env),
     teams: { status: teamsStatus(env) === 'connected' ? 'on' : 'BLOCKED_EXTERNAL', needs: ['TEAMS_APP_ID', 'TEAMS_TENANT_ID', 'TEAMS_BOT_SECRET'].filter(k => !env[k]) },
     directory: { push: pushConfig(env), pull: dnaConfig(env) },
+    provisioning: scimStatus(env), // ATL-125b
   };
 }
 
