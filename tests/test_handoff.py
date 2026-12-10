@@ -1095,7 +1095,19 @@ def test_git_home_cleanup_is_registered_once(monkeypatch):
     assert len(calls) == 1
 
 
+def _case_insensitive_fs(path):
+    """True when this filesystem folds case (macOS APFS default): '.GIT' and '.git' are then one directory."""
+    probe = path / 'CaseProbe'
+    probe.mkdir(parents=True, exist_ok=True)
+    try:
+        return (path / 'caseprobe').exists()
+    finally:
+        probe.rmdir()
+
+
 def test_is_dev_tree_accepts_casefolded_git_directory(tmp_path):
+    if _case_insensitive_fs(tmp_path):
+        pytest.skip('case-insensitive filesystem: .GIT is .git here; Linux CI runs this check')
     from scripts.check_handoff import is_dev_tree
     root = tmp_path / 'repo'
     (root / '.GIT').mkdir(parents=True)
@@ -1278,6 +1290,8 @@ def test_git_failure_on_exact_dotgit_write_manifest_is_clean(tmp_path, capsys):
 
 @pytest.mark.parametrize('name', ['.GIT', '.git.', 'GIT~1', 'GIT~1.DIR'])
 def test_dev_mode_refuses_top_level_disguised_git_dir(tmp_path, capsys, name):
+    if name == '.GIT' and _case_insensitive_fs(tmp_path):
+        pytest.skip('case-insensitive filesystem: .GIT is the checkout\'s own .git here; Linux CI runs this case')
     root = _mini_checkout(tmp_path)
     hidden = root / name / 'HEAD'
     hidden.parent.mkdir()

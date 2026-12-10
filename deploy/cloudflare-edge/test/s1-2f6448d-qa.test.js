@@ -73,7 +73,7 @@ test('a lock error while probing a column is not read as a missing column', () =
   assert.equal(daily.reason, 'CHAIN_VERIFIED');
   const wrapped = {
     exec(q, ...params) {
-      if (String(q).includes('SELECT "commit" FROM audit LIMIT 0')) throw new Error('database is locked');
+      if (String(q).includes("pragma_table_info('audit')")) throw new Error('database is locked');
       return sqlOf(lib).exec(q, ...params);
     },
   };

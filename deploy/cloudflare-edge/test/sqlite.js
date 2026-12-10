@@ -33,7 +33,10 @@ const BOUND_MAX = 100;
 // otherwise SQLITE_PATH (file-backed runs of dev/scale-bench.mjs); tests pass nothing and leave SQLITE_PATH unset.
 // A file database runs WAL with synchronous=NORMAL, the closest local match to Durable Object write coalescing.
 export function memorySql(file = process.env.SQLITE_PATH || ':memory:') {
-  const db = new DatabaseSync(file);
+  // Durable Object SQLite accepts double-quoted string literals: SELECT "missing" FROM t returns the text 'missing'
+  // instead of an error (checked in workerd 2026-12-03). node:sqlite rejects them by default, which hid a hasColumn
+  // probe that always answered true on a real object. Match the Durable Object here.
+  const db = new DatabaseSync(file, { enableDoubleQuotedStringLiterals: true });
   if (file !== ':memory:') db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;');
   // Durable Object sql.exec runs every statement in the string. prepare().all() does not.
   // Cloudflare sql.exec prepares one statement with sqlite3_prepare_v2 and runs the tail.
