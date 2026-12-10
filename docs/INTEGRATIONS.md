@@ -138,6 +138,32 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
   as each engine's status (`approved` or `sandbox`); no route publishes an engine to consultant interviews yet.
 - Decision note: `handoff/decisions/ATL-130-admin-ai-providers.md`. Nothing has been called against a live provider.
 
+## Admin live voice showcase (ATL-130 part 3): built, sandbox only
+- Same people as the key routes: admin role AND the operator tenant. OpenAI GPT-Live and Realtime, and Google Gemini Live, stay sandbox
+  only and are not approved for consultant data (`docs/privacy/PROCESSORS.md`). The AI kill switch (`ATLAS_AI_OFF`) refuses both routes.
+- `POST /api/admin/ai/live/ticket` (Origin and CSRF; spends the per-admin `ai-live` budget, 10 per hour, `RL_AI_LIVE_HOUR`) with
+  `{ engine, model?, voice? }`: engine `openai-live` (GPT-Live `gpt-live-1.1`), `openai-realtime` (`gpt-realtime-2.1`, `-mini`) or
+  `gemini-live`; voice from the engine allowlist; a custom model id only if it matches `^[a-z0-9][a-z0-9._:-]{1,80}$`. Answers
+  `{ ticket, expiresIn: 60 }`: HMAC-signed, bound to the admin, engine, model and voice, single use, 60 s. The ticket is base64url halves
+  joined by a dot, so it is a valid WebSocket subprotocol token.
+- Browser protocol: `new WebSocket(origin + '/api/admin/ai/live', ['atlas-live', 'ticket.' + ticket])`. The ticket travels only in
+  `Sec-WebSocket-Protocol`; a `ticket` in the query string is refused (400 `ticket_in_url`) and never consumed. Without `atlas-live` the
+  answer is 400 `protocol`. The 101 answers `Sec-WebSocket-Protocol: atlas-live`.
+  - Browser to server: binary PCM16 mono 24 kHz frames (at most 2 s each); text `{type:"stop"}`.
+  - Server to browser: binary PCM16 mono 24 kHz; text `{type:"ready"}`, `{type:"transcript", who:"you"|"atlas", text, final}`,
+    `{type:"interrupt"}` (the person started speaking over ATLAS: drop the queued playback; sent on Realtime `speech_started` while
+    ATLAS audio is pending and on Gemini `interrupted`; GPT-Live documents no such event, so none is sent for it), `{type:"end", reason}`
+    (`client_stop`, `client_closed`, `provider_closed`, `session_cap`, `idle`, `not_configured`, `error`) and `{type:"error", code}`.
+  - Caps: 5 minutes per session, 60 s without browser audio.
+- Single use across the fleet: the Worker consumes the ticket nonce in the operator tenant's LibraryStore (system word `ai-keys`,
+  `ticket-use`: one row per used nonce with its expiry in `ai_live_tickets`, 409 when present, expired rows purged on the next use). A store
+  that cannot answer refuses the upgrade (503 `unavailable`); nothing opens without that check.
+- Instructions: the published Studio interview instructions of the operator tenant (the same resolution as an interview: published, else
+  version 0), led by a sandbox notice. Nothing is recorded: audio and transcripts pass through. One `ai_live_session` security-log event per
+  session: engine, model (an allowlisted id, or `custom`), duration in ms and end reason; never content.
+- Data rights: an admin's own `/api/me/export` lists the AI provider keys they set (`aiProviderKeys`: provider and time, never the key or
+  last4); their erasure clears their pseudonym from those rows. The key stays, and the hash-chained audit rows are not rewritten.
+
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`
   (it answers 302 to `/confirm#<request id>`, also for an external confirmer): no claim text and no client name. The id
