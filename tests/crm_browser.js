@@ -17,6 +17,7 @@ const REPORT = {
   directory: { push: { status: 'BLOCKED_EXTERNAL', reason: 'Test mode.', needs: ['DIRECTORY_PUSH_SECRET'] }, pull: { status: 'BLOCKED_EXTERNAL', reason: 'x', needs: ['from Mantu IT: DNA_PROFILE_URL, DNA_FIELD_MAP, the secret DNA_API_KEY'] } },
 };
 const opp = (i, extra = {}) => ({ ref: { provider: 'dynamics', id: 'id-' + i }, accountRef: { provider: 'dynamics', id: 'acc-' + i }, name: 'Claims modernisation ' + i, stage: 'Proposal', status: 'open', closeDate: '2027-03-31', amount: 1200000, currency: 'EUR', description: 'Insurer needs faster claims handling. <b>not bold</b>', url: 'https://crm.example/secret-path', ...extra });
+const acct = (i, extra = {}) => ({ ref: { provider: 'dynamics', id: '00000000-0000-4000-8000-00000000000' + i }, name: 'Zebracorp ' + i, domain: 'zebra.example', industry: 'Insurance', country: 'France', url: 'https://crm.example/a' + i, ...extra });
 const FEATURES = { bids: true, ask: false, spokenAsk: false, wins: true };
 const boot = role => ({ protocol: 'atlas-personaplex-pcm-v1', provider: 'workers', providerLabel: 'ATLAS voice', csrf: 'tok', identity: { name: role + '@example.com', mode: 'access', subjectKey: role }, email: role + '@example.com',
   library: true, libraryRole: role, voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: 900, speakingSeconds: 600, memory: false, transcription: true, playbackAck: true, jevClassify: false, features: FEATURES });
@@ -42,6 +43,12 @@ function router(cfg) {
       if (cfg.crm === 'hold' && u.searchParams.get('q')) { cfg.held.push(route); return; }
       const q = u.searchParams.get('q') || '';
       return route.fulfill({ json: { items: cfg.opps ? cfg.opps(q) : Array.from({ length: 12 }, (_, i) => opp(i)) } });
+    }
+    if (p === '/api/crm/accounts') {
+      if (cfg.crm === 'off') return route.fulfill({ status: 503, json: { error: 'The CRM is not connected.', status: 'BLOCKED_EXTERNAL', provider: '', needs: ['CRM_PROVIDER'] } });
+      if (cfg.crm === 'rate_limited' && u.searchParams.get('q')) return route.fulfill({ status: 429, json: { error: 'slow', code: 'rate_limited' } });
+      const q = u.searchParams.get('q') || '';
+      return route.fulfill({ json: { items: cfg.accts ? cfg.accts(q) : Array.from({ length: 12 }, (_, i) => acct(i)) } });
     }
     if (p === '/api/library/bids' && m === 'GET') return route.fulfill({ json: { items: [] } });
     if (p === '/api/library/bids' && m === 'POST') return route.fulfill({ status: 201, json: { id: 'a'.repeat(32), alias: 'x', title: 'x', prospects: [], requirements: [], reqMethod: 'model', customer: {}, match: null, used: [], gaps: [], status: 'open', outcome: 'pending' } });
@@ -223,6 +230,75 @@ const callsTo = (p, who) => CALLS.filter(c => c.p === p && (!who || c.who === wh
     await rp.route('**/*', router({ role: 'admin' })); await rp.goto('https://atlas.test/#admin/integrations'); await rp.locator('#integList').waitFor();
     check('reduced motion: rows do not animate', await rp.locator('.integ-row').first().evaluate(r => getComputedStyle(r).animationName === 'none'));
     await rm.close();
+
+    // ---------- ATL-122: Link to CRM account in the story editor ----------
+    const openEditor = async cfg => { const q = await open(cfg); await q.locator('[data-action=new-project]:visible').first().click(); await q.locator('#clientName').waitFor(); return q; };
+    const L = { role: 'presales', crm: 'on' };
+    pg = await openEditor(L); await pg.locator('#clientCrmOpen').waitFor();
+    check('link: presales + CRM on: "Link to CRM account" sits inside the confidential client fieldset', await pg.locator('.confidential-client #clientCrmOpen').innerText() === 'Link to CRM account');
+    check('link: probed the read route once, not the admin report', callsTo('/api/crm/accounts', 'presales').length === 1 && callsTo('/api/admin/integrations', 'presales').length === 0);
+    check('link: panel closed until asked; nothing linked yet', await pg.locator('#clientCrmPanel').isHidden() && await pg.locator('#clientCrmLinked').isHidden() && await pg.locator('#clientCrmUnlink').isHidden());
+    await pg.locator('#clientCrmOpen').click();
+    check('link: opening focuses the search box', await pg.evaluate(() => document.activeElement.id) === 'clientCrmQ');
+    await pg.locator('#clientCrmQ').pressSequentially('z');
+    await pg.waitForTimeout(450);
+    check('link: one character does not search', callsTo('/api/crm/accounts', 'presales').length === 1 && /at least 2/i.test(await pg.locator('#clientCrmMsg').innerText()));
+    await pg.locator('#clientCrmQ').pressSequentially('e', { delay: 0 }); await pg.locator('#clientCrmQ').pressSequentially('b', { delay: 0 });
+    check('link: debounced 300 ms, nothing sent immediately', callsTo('/api/crm/accounts', 'presales').length === 1);
+    await pg.locator('#clientCrmList button').first().waitFor();
+    const accSearches = callsTo('/api/crm/accounts', 'presales').slice(1);
+    check('link: one request for the burst, q and limit=10', accSearches.length === 1 && /q=zeb/.test(accSearches[0].q) && /limit=10/.test(accSearches[0].q));
+    check('link: at most 10 results, each name · industry · country, inert text', await pg.locator('#clientCrmList button').count() === 10 && await pg.locator('#clientCrmList button').first().innerText() === 'Zebracorp 0 · Insurance · France'
+      && !/crm\.example|zebra\.example|0000-8000/.test(await pg.locator('#clientCrmPanel').innerHTML()));
+    await pg.locator('#clientCrmQ').press('ArrowDown'); await pg.locator('#clientCrmQ').press('ArrowDown');
+    check('link: ArrowDown moves the selection (aria-selected + activedescendant)', await pg.locator('#clientCrmList button[aria-selected=true]').getAttribute('data-i') === '1' && await pg.locator('#clientCrmQ').getAttribute('aria-activedescendant') === 'clientCrmOpt1');
+    await pg.locator('#clientCrmQ').press('ArrowUp'); await pg.locator('#clientCrmQ').press('ArrowUp');
+    check('link: ArrowUp wraps to the last', await pg.locator('#clientCrmList button[aria-selected=true]').getAttribute('data-i') === '9');
+    await pg.locator('#clientCrmQ').press('Escape');
+    check('link: Escape closes the panel (not the dialog) and returns focus to the button', await pg.locator('#clientCrmPanel').isHidden() && await pg.locator('#projectDialog').evaluate(d => d.open) && await pg.evaluate(() => document.activeElement.id) === 'clientCrmOpen');
+    check('link: Enter in the search box never submits the project form', await pg.locator('#projectDialog').evaluate(d => d.open));
+    await pg.locator('#clientCrmOpen').click(); await pg.locator('#clientCrmQ').fill('zeb'); await pg.waitForTimeout(450); await pg.locator('#clientCrmList button').first().waitFor();
+    await pg.locator('#clientCrmQ').press('ArrowDown'); await pg.locator('#clientCrmQ').press('ArrowDown'); await pg.locator('#clientCrmQ').press('Enter');
+    check('link: Enter selects; the empty client name is prefilled and stays editable', await pg.locator('#clientName').inputValue() === 'Zebracorp 1' && await pg.locator('#clientName').isEditable() && await pg.evaluate(() => document.activeElement.id) === 'clientName');
+    check('link: shows the linked account name and Unlink; the button says Change', await pg.locator('#clientCrmLinked').innerText() === 'Linked to Dynamics 365 account Zebracorp 1' && await pg.locator('#clientCrmUnlink').isVisible() && await pg.locator('#clientCrmOpen').innerText() === 'Change CRM account');
+    await shot(pg, 'client-link-desktop.png');
+    await pg.locator('#clientName').fill('My own spelling'); await pg.locator('#projectTitle').fill('Claims triage'); await pg.locator('#consultantName').fill('Alex');
+    await pg.locator('#projectForm button[type=submit]').first().click(); await pg.locator('#projectDialog').waitFor({ state: 'hidden' });
+    await pg.evaluate(() => document.querySelector('[data-view=projects]').click()); await pg.locator('[data-action=edit-project]:visible').first().click(); await pg.locator('#clientName').waitFor();
+    check('link: saved with the project: reopening shows it linked (no CRM name kept), and the typed name won', await pg.locator('#clientCrmLinked').innerText() === 'Linked to Dynamics 365 account' && await pg.locator('#clientName').inputValue() === 'My own spelling');
+    await pg.locator('#clientCrmOpen').click(); await pg.locator('#clientCrmQ').fill('zeb'); await pg.waitForTimeout(450); await pg.locator('#clientCrmList button').first().waitFor();
+    await pg.locator('#clientCrmList button').nth(3).click();
+    check('link: choosing another account keeps the name the person typed', await pg.locator('#clientName').inputValue() === 'My own spelling' && await pg.locator('#clientCrmLinked').innerText() === 'Linked to Dynamics 365 account Zebracorp 3');
+    await pg.locator('#clientCrmUnlink').click();
+    check('link: Unlink clears the link and leaves the name', await pg.locator('#clientCrmLinked').isHidden() && await pg.locator('#clientName').inputValue() === 'My own spelling');
+    await pg.locator('#projectForm button[type=submit]').first().click(); await pg.locator('#projectDialog').waitFor({ state: 'hidden' });
+    await pg.evaluate(() => document.querySelector('[data-view=projects]').click()); await pg.locator('[data-action=edit-project]:visible').first().click(); await pg.locator('#clientName').waitFor();
+    check('link: after Unlink and save the project reopens unlinked', await pg.locator('#clientCrmLinked').isHidden() && await pg.locator('#clientCrmOpen').innerText() === 'Link to CRM account');
+    await pg.locator('#projectForm [value=cancel], #projectForm button:has-text("Cancel")').first().click().catch(() => {});
+    await pg.context().close();
+
+    // error copy, then saving still works
+    const LE = { role: 'presales', crm: 'on' };
+    pg = await openEditor(LE); await pg.locator('#clientCrmOpen').waitFor(); LE.crm = 'rate_limited';
+    await pg.locator('#clientCrmOpen').click(); await pg.locator('#clientCrmQ').fill('abcd'); await pg.waitForTimeout(450);
+    await pg.locator('#clientCrmMsg', { hasText: 'CRM is not reachable right now (rate_limited). Type the client name instead.' }).waitFor();
+    await pg.locator('#clientName').fill('Typed client'); await pg.locator('#projectTitle').fill('T'); await pg.locator('#consultantName').fill('A');
+    await pg.locator('#projectForm button[type=submit]').first().click(); await pg.locator('#projectDialog').waitFor({ state: 'hidden' });
+    check('link: a CRM error never blocks saving', await pg.locator('#projectDialog').evaluate(d => !d.open));
+    await pg.context().close();
+
+    // CRM off, consultant, admin with CRM off: no control, no CRM call, saving unchanged
+    for (const [label, cfg] of [['CRM off', { role: 'presales', crm: 'off' }], ['consultant', { role: 'owner', crm: 'on' }], ['admin with the CRM off', { role: 'admin', report: { crm: { provider: '', status: 'off', needs: [], capabilities: [] } } }]]) {
+      pg = await openEditor(cfg); await pg.waitForTimeout(500);
+      check('link: ' + label + ': no control, the client fields still work', await pg.locator('#clientCrmOpen').count() === 0 && await pg.locator('#clientCrmLink').isHidden() && await pg.locator('#clientName').isEditable());
+      if (cfg.role === 'owner') check('link: a consultant never triggers a CRM call', callsTo('/api/crm/accounts', 'owner').length === 0);
+      await pg.context().close();
+    }
+    // mobile
+    pg = await open({ role: 'presales', crm: 'on' }, '', 390, 900); await pg.locator('[data-action=new-project]:visible').first().click(); await pg.locator('#clientCrmOpen').waitFor();
+    await pg.locator('#clientCrmOpen').click(); await pg.locator('#clientCrmQ').fill('zeb'); await pg.waitForTimeout(450); await pg.locator('#clientCrmList button').first().waitFor();
+    check('link: mobile: panel fits without horizontal overflow', await pg.evaluate(() => { const d = document.getElementById('projectDialog'); return d.scrollWidth <= d.clientWidth + 1; }));
+    await shot(pg, 'client-link-mobile.png'); await pg.context().close();
     check('no page errors', ERR.length === 0 || (console.log(ERR), false));
   } catch (e) { console.error(e.message); process.exitCode = 1; } finally { await br.close(); console.log(pass + ' checks passed' + (process.exitCode ? ', FAILED' : '')); }
 })();

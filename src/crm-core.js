@@ -109,6 +109,16 @@ function keyNav(index,key,count){
  if(key==='Enter')return i>=0&&i<n?{index:i,action:'select'}:{index:-1,action:'none'};
  return {index:i,action:'none'};}
 
+// ---- ATL-122: link a story's client to a CRM account. Only {provider,id} is kept; the name may prefill an empty client field and stays editable.
+const showClientLink=showPrefill;
+const cleanAccounts=cleanResults;
+const accountLine=a=>{const x=obj(a);return x?[line(x.name),line(x.industry),line(x.country)].filter(Boolean).join(' · '):'';};
+const linkLabel=(ref,name)=>refOk(ref)?'Linked to '+(providerLabel(ref.provider)||'CRM')+' account'+(line(name)?' '+line(name):''):'';
+function linkFromAccount(a,currentName){
+ const x=obj(a);if(!x||!refOk(x.ref)||!line(x.name))return null;
+ const name=line(x.name).slice(0,120),ref={provider:x.ref.provider.slice(0,40),id:x.ref.id.slice(0,128)};
+ return {ref,name,prefillName:line(currentName)?'':name,label:linkLabel(ref,name)};}
+
 return {asyncInitial,asyncTransition,safeCode,settingNames,providerLabel,testResultText,integrationRows,canUseCrm,showPrefill,probeStatus,
- queryOk,clampQuery,opportunityLine,cleanResults,searchErrorText,prefillFromOpportunity,mergeBrief,keyNav,MIN_Q,MAX_Q,MAX_RESULTS};
+ queryOk,clampQuery,opportunityLine,cleanResults,searchErrorText,prefillFromOpportunity,mergeBrief,keyNav,showClientLink,cleanAccounts,accountLine,linkLabel,linkFromAccount,MIN_Q,MAX_Q,MAX_RESULTS};
 });
