@@ -362,3 +362,41 @@ test('F7 enforced: in tenant routing, TEAMS_TENANT_ID different from ATLAS_SYSTE
     assert.equal(t.status, 200, JSON.stringify(e.LIBRARY_ROUTING));
   }
 });
+
+// Review fix (ATL-125b): the Teams bot path is pre-Access and was not covered by the SCIM lockout. With SCIM on, an event whose actor
+// (directory tenant : aadObjectId) the SCIM store says is deprovisioned is refused like the page (403 BLOCKED) and is not forwarded.
+// The same fail mode: when the check cannot run, nobody is blocked and an alert line is written.
+test('SCIM lockout: a deprovisioned actor\'s Teams event is refused 403 BLOCKED and never reaches teams-event; the log line has a reason and no subject', async () => {
+  const { resetLockoutCache } = await import('../src/scim.js');
+  const { BLOCKED_MESSAGE } = await import('../src/kill-switches.js');
+  const SCIM_ON = { ...ON, SCIM_ENABLED: '1', IDENTITY_SOURCE: 'entra-direct', SCIM_TENANT: TID, ENTRA_TENANTS: TID };
+  const run = async (answer, act) => {
+    resetBotKeyCache(); resetLockoutCache();
+    const s = stack(SCIM_ON), inner = s.env.LIBRARY, checks = [], lines = [];
+    s.env.LIBRARY = { idFromName: n => n, get: name => ({ fetch: async r => {
+      const u = new URL(r.url);
+      if (u.pathname === '/api/library/scim/check') { checks.push({ oid: u.searchParams.get('oid'), role: r.headers.get('x-atlas-role') }); return answer(); }
+      return inner.get(name).fetch(r);
+    } }) };
+    const slog = { log: (event, reason, status, extra = {}) => lines.push({ event, reason, status, ...extra }) };
+    const res = await teamsRoutes(new Request(ORIGIN + '/api/teams/messages', { method: 'POST', headers: { Authorization: 'Bearer ' + await sign(live()) }, body: JSON.stringify(act) }), s.env, { slog }, { fetcher: botFetcher() });
+    return { res, body: await res.json(), seen: s.seen, checks, lines, lib: s.lib };
+  };
+  const install = activity({ type: 'installationUpdate', action: 'add', id: 'inst-x', text: undefined });
+  const gone = await run(() => json({ deprovisioned: true }), install);
+  assert.deepEqual([gone.res.status, gone.body], [403, { error: BLOCKED_MESSAGE, code: 'BLOCKED' }]); SECURE(gone.res);
+  assert.deepEqual(gone.checks, [{ oid: OID, role: 'system' }]);
+  assert.equal(gone.seen.filter(x => x.path === '/api/library/teams-event').length, 0, 'not forwarded');
+  assert.equal(gone.lib.rows("SELECT name FROM sqlite_master WHERE name = 'teams_conversations'").length, 0, 'nothing was recorded');
+  assert.deepEqual(gone.lines, [{ event: 'subject_blocked', reason: 'SCIM_DEPROVISIONED', status: 403 }]);
+  assert.doesNotMatch(JSON.stringify(gone.lines), new RegExp(OID + '|' + TID));
+  const invoke = activity({ type: 'invoke', name: 'adaptiveCard/action', id: 'inv-x', text: undefined, value: { action: { type: 'Action.Execute', verb: 'decline', data: { outreachId: 'o1' } } } });
+  assert.equal((await run(() => json({ deprovisioned: true }), invoke)).res.status, 403, 'a card action too');
+  const active = await run(() => json({ deprovisioned: false }), install);
+  assert.equal(active.res.status, 200); assert.equal(active.seen.filter(x => x.path === '/api/library/teams-event').length, 1);
+  const down = await run(() => json({ error: 'x' }, 500), install);
+  assert.equal(down.res.status, 200, 'the check could not run: nobody is blocked'); assert.ok(down.lines.some(l => l.reason === 'SCIM:CHECK_UNAVAILABLE'));
+  resetBotKeyCache(); resetLockoutCache();
+  const off = stack(ON), offRes = await post(off.env, install);
+  assert.equal(offRes.status, 200, 'SCIM off: no check at all'); assert.equal(off.seen.some(x => x.path === '/api/library/scim/check'), false);
+});

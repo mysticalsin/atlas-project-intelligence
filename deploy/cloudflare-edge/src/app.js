@@ -323,7 +323,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     }
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
     // /api/teams/* path falls through to the signed-in handling. BLOCKED_EXTERNAL until Teams is connected.
-    if ((url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET')) return teamsRoutes(request, env, { waitUntil });
+    if ((url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET')) return teamsRoutes(request, env, { waitUntil, slog });
     // ATL-124: the read API, the MCP server and the OAuth metadata do their own Entra bearer authentication, in every identity mode, and never read a cookie.
     if (isBearerRoute(url.pathname)) {
       const res = await bearerRoutes(request, { env, deps: entra, subjectKey: sub => subjectPseudonym(env, sub), slog });
