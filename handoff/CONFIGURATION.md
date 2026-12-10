@@ -233,6 +233,8 @@ Worker settings (`deploy/cloudflare-edge`). Values live in the Cloudflare dashbo
 | `ENTRA_TENANTS` | var | Comma list of allowed tenant GUIDs. Needed by `entra-direct` and by the API/MCP routes. |
 | `ENTRA_REQUIRED_ROLE` | var, optional | App role a person must hold to sign in (same rule as `entra`). |
 | `ENTRA_SESSION_TTL_SECONDS` | var, optional | Session lifetime, default 28800 (8 h), 60 to 604800. No refresh token is requested or stored; a person signs in again after it. |
+| `ENTRA_ELEVATED_MAX_SECONDS` | var, optional | entra-direct: a session that grants admin, reviewer or presales must sign in again after this many seconds (default 3600, at least 300, at most the session TTL), so a role removed in Entra stops working within that time. |
+| `ENTRA_SIGNOUT` | var, optional | `entra`: logout also ends the Microsoft session (and the person's other Microsoft web sign-ins in that browser); `post_logout_redirect_uri` `https://<atlas-host>/` must be registered. Default: ATLAS only. |
 | `ATLAS_API_AUDIENCE` | var, optional | `aud` accepted for API and MCP access tokens, comma list; defaults to `ENTRA_CLIENT_ID`. |
 | `ATLAS_API_SCOPE`, `ATLAS_API_APP_ROLE` | var, optional | Delegated scope (default `Atlas.Read`) and app role for app-only callers (default `ATLAS.Api.Read`). |
 | `ENTRA_MCP_AUTHORITY`, `MCP_ALLOWED_ORIGINS` | var, optional | Override of the authorization server URLs in the OAuth metadata; extra browser origins allowed on `/mcp`. |

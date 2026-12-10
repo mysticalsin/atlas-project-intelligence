@@ -4,6 +4,7 @@
 import { authorizeUrl, entraVerifier, exchangeCode, EntraError, openSession, pkcePair, randomToken, readCookie, sealSession, sealTransient, takeTransient, tokenUrl, cookieHeader, clearCookieHeader, SESSION_COOKIE, TRANSIENT_COOKIE } from './entra.js';
 import { baseSecurityHeaders, DATA_CSP } from './security-headers.js';
 import { timingSafe } from './timing-safe.js';
+import { elevatedRole } from './authz.js';
 
 // Production uses the global fetch and clock, read at call time. Tests pass { fetch, now } through handle's `entra` option.
 export const DEFAULT_DEPS = Object.freeze({ fetch: (...a) => fetch(...a), now: () => Date.now() });
@@ -76,7 +77,11 @@ export async function authRoutes(request, { env, deps = DEFAULT_DEPS, identityOf
   if (path === '/auth/logout') {
     // A state-changing request: same-origin only (the Origin header must equal the configured origin exactly).
     if (request.headers.get('Origin') !== origin) { slog.log('origin_fail', 'ORIGIN_MISMATCH', 403); return jsonRes(403, { error: 'Invalid request origin or session token.' }); }
-    return new Response(null, { status: 303, headers: H({ Location: '/', 'Set-Cookie': clearCookieHeader(SESSION_COOKIE) }) });
+    // ENTRA_SIGNOUT=entra also ends the Microsoft session (and so the person's other Microsoft web sign-ins in that browser); the default
+    // signs out of ATLAS only. post_logout_redirect_uri must be registered on the app (UNVERIFIED: Entra's exact matching rule).
+    const seg = tenants.length === 1 ? tenants[0] : 'organizations';
+    const location = env.ENTRA_SIGNOUT === 'entra' ? `https://login.microsoftonline.com/${seg}/oauth2/v2.0/logout?post_logout_redirect_uri=${encodeURIComponent(origin + '/')}` : '/';
+    return new Response(null, { status: 303, headers: H({ Location: location, 'Set-Cookie': clearCookieHeader(SESSION_COOKIE) }) });
   }
 
   if (path === '/auth/login') {
@@ -116,11 +121,16 @@ export async function authRoutes(request, { env, deps = DEFAULT_DEPS, identityOf
 // The signed session cookie as the same `who` the Access path builds ({ sub: tid:oid, email, roles }, plus the name for the sign-in claims).
 // The allow-list and the required role are applied on every request, so removing a tenant or a role ends the session at once.
 // The Cloudflare Access header is not read here.
+const elevatedMax = env => { const n = Math.floor(Number(env?.ENTRA_ELEVATED_MAX_SECONDS)); return Number.isFinite(n) && n >= 300 ? Math.min(n, ttlOf(env)) : Math.min(3600, ttlOf(env)); };
+const nowSeconds = deps => Math.floor((typeof deps?.now === 'function' ? deps.now() : Date.now()) / 1000);
 export async function sessionIdentity(request, { env, deps = DEFAULT_DEPS, identityOf }) {
   const s = await openSession(env.SESSION_SECRET, readCookie(request.headers.get('cookie') || '', SESSION_COOKIE), { now: deps.now });
   if (!s || typeof s.tid !== 'string' || typeof s.oid !== 'string') return null;
   const who = identityOf({ email: s.email, custom: { tid: s.tid, oid: s.oid, roles: s.roles } });
   if (!who || who.sub !== String(s.sub || '').toLowerCase()) return null;
+  // Roles are fixed at sign-in. A session that grants admin, reviewer or presales is short (ENTRA_ELEVATED_MAX_SECONDS, default one hour),
+  // so a role removed in Entra stops working within that time; the new sign-in is usually silent through Entra single sign-on.
+  if (elevatedRole(env, who) && nowSeconds(deps) - Number(s.iat || 0) > elevatedMax(env)) return null;
   return { ...who, name: typeof s.name === 'string' ? s.name : '' };
 }
 
