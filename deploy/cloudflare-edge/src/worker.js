@@ -23,6 +23,9 @@ import { HEARTBEAT_MS } from './voice-gate-core.js';
 import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
 import { routeTemplate } from './security-log.js';
 import { maybeRegister } from './tenant-registry.js';
+import { lockoutWatch } from './scim.js';
+import { BLOCKED_MESSAGE } from './kill-switches.js';
+import { secEvent } from './security-log.js';
 export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
 
 export default {
@@ -88,7 +91,11 @@ export class Interview extends DurableObject {
       try { server.send(JSON.stringify({ type: 'error', message: REPLACED, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }
       return new Response(null, { status: 101, webSocket: client });
     }
+    // ATL-125b follow-up: a person SCIM deprovisioned during the interview is stopped at a later message (src/scim.js lockoutWatch).
+    const watch = lockoutWatch({ env: this.env, sub: identity.user, onBlocked: () => session.fail(BLOCKED_MESSAGE, 'voice-contract', 'subject_blocked'),
+      slog: { log: (event, reason, status) => this.ctx.waitUntil(secEvent(this.env, event, { reason, status }).catch(() => {})) } });
     server.addEventListener('message', e => {
+      const check = watch.poke(); if (check) this.ctx.waitUntil(check);
       try {
         if (typeof e.data === 'string') session.onText(e.data);
         else session.onBinary(new Uint8Array(e.data));

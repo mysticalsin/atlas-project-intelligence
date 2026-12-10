@@ -25,6 +25,8 @@ import { baseSecurityHeaders, DATA_CSP } from './security-headers.js';
 import { auditKey, hmacHex } from './audit-chain.js';
 import { OPEN_INVITATION_SQL } from './invitation.js';
 import { REASONS } from './outreach.js';
+import { limitOf, HOUR } from './ratelimit.js';
+import { ipHash } from './security-log.js';
 
 const enc = new TextEncoder();
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -206,6 +208,45 @@ export function deprovisionedSubject(env, sub, { deps, slog } = {}) {
     check: async oid => { const r = await storeFetch(env, scimTenant(env), 'check?oid=' + oid, 'GET'); if (!r.ok) throw new Error('store'); return r.body; } });
 }
 
+// ---- follow-up 4: an interview already running when the person is deprovisioned ----
+// The Interview object calls poke() on every client message. At most once per LOCKOUT_TTL_MS it runs the page's lockout check (same cache,
+// same fail mode: a check that cannot run blocks nobody) and calls onBlocked once when the person is deprovisioned. The first check waits one
+// interval, because the Worker checked this person when the socket was opened. No new signalling: it is the store call the page makes.
+export function lockoutWatch({ env, sub, onBlocked, slog, now = Date.now, check = (e, s, o) => deprovisionedSubject(e, s, o) }) {
+  if (!scimOn(env)) return { poke: () => null };
+  let last = now(), busy = false, done = false;
+  return {
+    poke() {
+      if (done || busy || now() - last < LOCKOUT_TTL_MS) return null;
+      busy = true; last = now();
+      return (async () => {
+        try { if (await check(env, sub, { slog, deps: { now } }) === true && !done) { done = true; onBlocked(); } }
+        catch { /* the check reports its own failure; nobody is blocked for it */ }
+        finally { busy = false; }
+      })();
+    },
+  };
+}
+
+// ---- the failed-bearer throttle (Worker half, follow-up 3) ----
+// Counted in the INTERVIEW object named `scim:<salted hash of CF-Connecting-IP>` (the /api/limit fixed window of src/ratelimit.js), failures only.
+// Before the token is compared the counter is only read (peek); a refusal is 429. Fail mode: when the limiter cannot answer (no binding, an error,
+// any other status) the request goes on to the token check and one alert line is logged. The throttle reduces noise; the 32+ character secret
+// is the control, and refusing valid provisioning in a limiter outage would delay leaver lockouts.
+async function bearerLimit(env, name, peek, slog) {
+  try {
+    if (!env.INTERVIEW) throw new Error('no limiter');
+    const checks = [{ bucket: 'scim-bearer', max: limitOf(env, 'SCIM_BEARER_FAIL_HOUR'), windowMs: HOUR }];
+    const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(name)).fetch(new Request('https://atlas.internal/api/limit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ checks, peek }) }));
+    if (res.status === 429) { let j = {}; try { j = await res.json(); } catch { j = {}; } return { limited: true, retryAfter: Math.max(1, Math.trunc(Number(j.retryAfter)) || 1) }; }
+    if (!res.ok) throw new Error('limiter status');
+    return { limited: false };
+  } catch {
+    try { slog.log('internal_error', 'SCIM:LIMIT_UNAVAILABLE', 503); } catch { /* logging never changes the decision */ }
+    return { limited: false };
+  }
+}
+
 // ---- the endpoint (Worker half) ----
 async function digest(text) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)))].map(b => b.toString(16).padStart(2, '0')).join(''); }
 async function authorized(request, env) {
@@ -240,7 +281,17 @@ export async function scimRoutes(request, { env, slog, now = Date.now }) {
   // Review fix: this answer is given before the bearer check, so it names no setting. The operator reads the names (never values) in the
   // security log, one line each; an admin sees them in the integrations report.
   if (needs.length) { for (const name of needs) slog.log('internal_error', 'CONFIG:SCIM:' + name, 503); return problem(503, 'SCIM is not configured.'); }
-  if (!await authorized(request, env)) { slog.log('bearer_fail', 'SCIM_BEARER_INVALID', 401); return problem(401, 'Unauthorized.', undefined, {}, { 'WWW-Authenticate': 'Bearer realm="ATLAS SCIM"' }); }
+  const client = 'scim:' + ((await ipHash(env, request.headers.get('cf-connecting-ip') || '')) || 'anon');
+  const gate = await bearerLimit(env, client, true, slog);
+  if (gate.limited) {
+    slog.log('rate_limited', 'RATE:SCIM_BEARER', 429, { bucket: 'scim-bearer' });
+    return problem(429, 'Too many failed authentications. Retry later.', undefined, {}, { 'Retry-After': String(gate.retryAfter) });
+  }
+  if (!await authorized(request, env)) {
+    slog.log('bearer_fail', 'SCIM_BEARER_INVALID', 401);
+    await bearerLimit(env, client, false, slog); // counts this failure; a success is never counted
+    return problem(401, 'Unauthorized.', undefined, {}, { 'WWW-Authenticate': 'Bearer realm="ATLAS SCIM"' });
+  }
 
   const tenant = scimTenant(env), method = request.method;
   const parts = url.pathname.slice(PREFIX.length).replace(/\/$/, '').split('/').slice(1);
@@ -441,6 +492,47 @@ function listUsers(lib, tenant, b) {
   const total = Number(lib.rows(`SELECT COUNT(*) AS n FROM scim_users WHERE ${where}`, ...args)[0].n);
   const items = count ? lib.rows(`SELECT * FROM scim_users WHERE ${where} ORDER BY created_at, id LIMIT ? OFFSET ?`, ...args, count, startIndex - 1).map(view) : [];
   return { body: { items, total } };
+}
+
+// ---- follow-up 1: the daily jobs do not re-invite a leaver ----
+// The six-month scan and the staffing due dates (maintenance.js) ask this before each invitation. A person whose SCIM record in SCIM_TENANT says
+// deprovisioned is skipped, matched by the same two keys the close uses: the userName, and the sign-in address of the profile row of their
+// tid:oid (the only key left after DELETE erased the names). Only while SCIM is on and only for invitations of SCIM_TENANT. null: nothing to check.
+const GONE = '(s.active != 1 OR s.deleted = 1)';
+export function invitationSuppressor(lib, env, tenant) {
+  const t = String(tenant || '').trim().toLowerCase();
+  if (!scimOn(env) || !t || t !== scimTenant(env) || !tableReady(lib, 'scim_users')) return null;
+  const profiles = tableReady(lib, 'profiles'), seen = new Map();
+  return address => {
+    const a = String(address || '').trim().toLowerCase();
+    if (!a) return false;
+    if (!seen.has(a)) {
+      let hit = !!lib.rows(`SELECT 1 AS x FROM scim_users s WHERE s.tenant = ? AND ${GONE} AND s.user_name != '' AND lower(s.user_name) = ? LIMIT 1`, t, a)[0];
+      if (!hit && profiles) hit = !!lib.rows(`SELECT 1 AS x FROM profiles p JOIN scim_users s ON lower(p.subject) = s.tenant || ':' || s.oid
+        WHERE s.tenant = ? AND ${GONE} AND lower(p.email) = ? AND lower(trim(COALESCE(p.tenant, ''))) = ? LIMIT 1`, t, a, t)[0];
+      seen.set(a, hit);
+    }
+    return seen.get(a);
+  };
+}
+
+// ---- follow-up 2: subject rights ----
+// The record is part of the person's export. Erasure keeps the tombstone (ATLAS id, objectId, active, deleted, the two timestamps) and erases the
+// names, whatever the state: deleting the row would un-block a leaver, and for an active person it would turn Entra's later PATCH active=false on
+// the id it holds into a 404, so the lockout would never be set. The decision note (ATL-125b-scim.md) records why the tombstone is kept.
+const ownOid = (user, tenant) => { const m = SUBJECT.exec(String(user?.email || '').trim().toLowerCase()); return m && m[1] === String(tenant || '').toLowerCase() ? m[2] : null; };
+export function scimRecordFor(lib, user, tenant) {
+  const oid = ownOid(user, tenant);
+  const r = oid && tableReady(lib, 'scim_users') ? byOid(lib, String(tenant).toLowerCase(), oid) : null;
+  return r ? { id: r.id, objectId: r.oid, userName: r.user_name, displayName: r.display_name, active: Number(r.active) === 1, deleted: Number(r.deleted) === 1, createdAt: r.created_at, updatedAt: r.updated_at } : null;
+}
+// Runs inside the caller's erasure transaction. Returns 1 when names were erased, else 0.
+export function eraseScimRecordFor(lib, user, { tenant } = {}) {
+  const t = String(tenant || '').toLowerCase(), oid = ownOid(user, t);
+  const r = oid && tableReady(lib, 'scim_users') ? byOid(lib, t, oid) : null;
+  if (!r || (r.user_name === '' && r.display_name === '')) return 0;
+  lib.exec("UPDATE scim_users SET user_name = '', display_name = '' WHERE id = ? AND tenant = ?", r.id, t);
+  return 1;
 }
 
 export function storeRoutes(ctx) {

@@ -10,7 +10,7 @@ import { libraryStub } from './library-stub.js';
 const DAY = 864e5, MAX_COUNTERS_BYTES = 4096, ROWS = 5000;
 // Reasons the session itself reports (session.js end/fail), plus 'other' for anything else. Clean: the person or the clock ended it.
 export const END_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_up', 'time_up', 'socket_close', 'newest_window',
-  'socket_error', 'mic_silence', 'frame_budget', 'invalid_frame', 'voice_unavailable', 'reply_internal', 'exception', 'error_voice-contract', 'error_voice-unavailable', 'error_voice-failed', 'other']);
+  'socket_error', 'mic_silence', 'frame_budget', 'invalid_frame', 'voice_unavailable', 'reply_internal', 'exception', 'error_voice-contract', 'error_voice-unavailable', 'error_voice-failed', 'subject_blocked', 'other']);
 export const CLEAN_REASONS = Object.freeze(['client_end', 'client_discard', 'wrap_up', 'time_up', 'socket_close', 'newest_window']);
 const STOP_CODES = ['voice-contract', 'voice-unavailable', 'voice-failed'], SOURCES = ['default', 'published', 'last-known-good', 'v0', 'draft'], MODES = ['full', 'gap'];
 const STAGES = ['listening', 'transcribing', 'composing', 'synthesizing', 'waiting_floor', 'playing', 'wrapping'];

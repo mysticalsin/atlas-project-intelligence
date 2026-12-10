@@ -228,11 +228,13 @@ function inTransaction(lib, fn) {
 function consultantOwners(lib, address, tenant) {
   return personAliases(lib, address, tenant);
 }
-function inviteDue(lib, rows, today) {
+// `skip(address)` (ATL-125b follow-up, optional): true means a SCIM-deprovisioned person; no invitation and no outreach, counted as suppressed.
+function inviteDue(lib, rows, today, skip = null) {
   const ahead = addDays(today, DUE_AHEAD_DAYS), back = addDays(today, -DUE_BACK_DAYS);
-  let invited = 0, queued = 0;
+  let invited = 0, queued = 0, suppressed = 0;
   for (const s of rows) {
     if (!s.endDate || s.endDate > ahead || s.endDate < back) continue;
+    if (skip && skip(s.consultantEmail)) { suppressed++; continue; }
     const owners = consultantOwners(lib, s.consultantEmail, s.tenant);
     const hasRef = readChunks(lib, owners, {
       fixed: 3,
@@ -245,7 +247,7 @@ function inviteDue(lib, rows, today) {
     invited++;
     queued += queueInvite(lib, inv).created;
   }
-  return { invited, queued };
+  return { invited, queued, suppressed };
 }
 
 // ---- Webhook (system `trigger`): today's invitation, unchanged; then staffing and outreach when READY.
@@ -540,7 +542,7 @@ export async function routes(ctx) {
 
 // ---- Daily sweep (system `scan-stale`): expiries always run; staffing due dates and the Teams dedupe prune when READY.
 // Returns only the counts that are non-zero, so a quiet day adds nothing to the cron response. It never sends.
-export function daily(lib, user = {}) {
+export function daily(lib, user = {}, { skip = null } = {}) {
   const now = lib.now(), gapsExpired = gaps.expire(lib, now, user), claimsExpired = claims.expire(lib, now, user);
   if (!READY) return {};
   ensure(lib);
@@ -551,10 +553,10 @@ export function daily(lib, user = {}) {
     ? lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND end_date != '' AND end_date <= ? AND end_date >= ?", scoped, addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS))
     : lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = '' AND end_date != '' AND end_date <= ? AND end_date >= ?", addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS)))
     .map(s => ({ projectId: s.project_id, consultantEmail: s.consultant_email, projectTitle: s.project_title || '', endDate: s.end_date, source: s.source || 'staffing', tenant: user.tenantEnforced === true ? scoped : '' }));
-  const { invited, queued } = inviteDue(lib, due, today);
+  const { invited, queued, suppressed } = inviteDue(lib, due, today, skip);
   const cutoff = new Date(Date.parse(now) - SEEN_KEEP_MS).toISOString(), pruned = lib.rows('SELECT COUNT(*) AS n FROM teams_seen WHERE at < ?', cutoff)[0].n;
   if (pruned) lib.housekeeping('teams-seen', () => lib.exec('DELETE FROM teams_seen WHERE at < ?', cutoff));
-  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, teamsSeenPruned: pruned }).filter(([, n]) => n));
+  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, scimSuppressed: suppressed, teamsSeenPruned: pruned }).filter(([, n]) => n));
 }
 
 // The seen row and the audit line commit together. A 503 from lib.log rolls both back.

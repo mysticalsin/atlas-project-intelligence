@@ -2219,12 +2219,13 @@ export class Library {
   }
   // ATL-105: one slice of the scan. `after` is the last { next_review, id } done (null at the start); `units` bounds the work (a row read
   // costs 1, an audited invitation 10). { invited, examined, last, done }. scanStale() below is every slice in a loop.
-  scanStaleSlice(user = {}, { after = null, units = 2000 } = {}) {
+  // `skip(address)` (ATL-125b follow-up, optional): true means do not invite that address (a SCIM-deprovisioned person); counted as `suppressed`.
+  scanStaleSlice(user = {}, { after = null, units = 2000, skip = null } = {}) {
     const limit = Math.max(1, Math.trunc(units));
     const [nr, id] = after ? [String(after.next_review ?? ''), String(after.id ?? '')] : ['', ''];
     const batch = this.rows('SELECT id, owner, title, data, state, status, next_review FROM refs WHERE merged_into IS NULL AND next_review < ? AND (next_review, id) > (?, ?) ORDER BY next_review, id LIMIT ?', this.now(), nr, id, limit);
     const tenant = user.tenantEnforced === true ? String(user.tenant || '').toLowerCase() : '';
-    let invited = 0, spent = 0, last = after, examined = 0;
+    let invited = 0, spent = 0, last = after, examined = 0, suppressed = 0;
     this.scan(() => {
       for (const raw of batch) {
         if (spent >= limit) break; // the budget is spent: the rest comes in the next slice
@@ -2237,11 +2238,12 @@ export class Library {
         catch { malformedRow(r.id); continue; }
         const to = this.reachableOwnerAddress({ owner: r.owner, tenant: recordTenant, state: { tenant: recordTenant } });
         if (!to) continue;
+        if (skip && skip(to)) { suppressed++; continue; }
         this.invite('atlas', { email: to, reason: 'six_month_update', referenceId: r.id, projectId, title: r.title, source: 'six-month scan', tenant });
         invited++; spent += 9;
       }
     });
-    return { invited, examined, last, done: examined === batch.length && batch.length < limit };
+    return { invited, examined, last, done: examined === batch.length && batch.length < limit, ...(suppressed ? { suppressed } : {}) };
   }
   // Daily: every reference not updated for six months gets one open update invitation for its owner.
   // The status compare is the decoded publication status. CAS still compares the stored column.
