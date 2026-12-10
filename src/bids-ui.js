@@ -14,7 +14,7 @@ const STATUS={in_review:'In review',needs_work:'Needs work',changes_requested:'C
 const FIT={'strong-contextual-fit':'JEV: strong contextual fit','partial-fit':'JEV: partial fit','poor-contextual-fit':'JEV: poor contextual fit','review-first':'JEV: review first'};
 const VCHIP={strong:'Strong proof',partial:'Partial',none:'No strong match',unranked:'Not ranked',empty_library:'Library empty'};
 const GAP_RESULT={answered_unverified:'answered · unverified',unknown:'answered: not known',deferred:'deferred',open:'not answered'};
-const S={built:false,boot:{},list:[],all:false,bid:null,picks:new Set(),onePager:null,editing:false,prospects:[],fileName:'',crm:null,crmRef:null,gapDetails:new Map(),seq:0};
+const S={built:false,boot:{},list:[],all:false,bid:null,picks:new Set(),onePager:null,editing:false,prospects:[],fileName:'',crm:null,crmRef:null,outcome:new Map(),gapDetails:new Map(),seq:0};
 const verdictChip=v=>html`<span class="verdict-chip v-${VCHIP[v]?v:'pending'}">${VCHIP[v]||'Not matched yet'}</span>`;
 const say=(id,text)=>{const el=$(id);if(el)el.textContent=text||'';};
 async function ensure(){const b=await app().bootInfo();S.boot=b||{};const sec=$('bids');
@@ -55,17 +55,14 @@ function build(sec){S.built=true;const F=S.boot.features||{},rev=['admin','revie
 // An admin reads the integrations report (no CRM call). Anyone else cannot, so one read of the opportunities route (limit 1) tells the page:
 // 503 not_configured or 403 hides the button. Only the opportunity reference {provider,id} is kept on the draft; the rest lands in editable fields.
 const cel=(tag,attrs,kids)=>{const n=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k==='text')n.textContent=v;else if(v!=null)n.setAttribute(k,v);}for(const c of kids||[])n.append(c);return n;};
-async function crmStatus(role){const Crm=window.AtlasCrm,A=window.AtlasAuth;
- try{
-  if(role==='admin'){const r=await A.fetch('/api/admin/integrations',{headers:{Accept:'application/json'}});if(!r.ok)return 'unknown';
-   const row=Crm.integrationRows(await r.json().catch(()=>null)).find(x=>x.id==='crm');return row&&row.status==='on'?'on':'off';}
-  const r=await A.fetch('/api/crm/opportunities?q=&limit=1',{headers:{Accept:'application/json'}});
-  return Crm.probeStatus(r.status,await r.json().catch(()=>null));
- }catch{return 'unknown';}}
+// One cheap config read for every CRM role (no CRM call, no rate-limit count): { status: on|off|unknown, write: off|approval }.
+async function crmStatus(){const Crm=window.AtlasCrm,A=window.AtlasAuth;
+ try{const r=await A.fetch('/api/crm/status',{headers:{Accept:'application/json'}});return Crm.parseStatus(r.status,await r.json().catch(()=>null));}
+ catch{return {status:'unknown',write:'off'};}}
 async function initCrm(){const Crm=window.AtlasCrm,role=S.boot.libraryRole,host=$('bidCrm');
  if(!Crm||!host||!Crm.canUseCrm(role))return;
- if(S.crm===null)S.crm=crmStatus(role);
- const status=await S.crm;
+ if(S.crm===null)S.crm=crmStatus();
+ const status=(await S.crm).status;
  if(!Crm.showPrefill(role,status)||!$('bidCrm'))return;
  mountCrm(host);}
 function clearCrmPrefill(){S.crmRef=null;const b=$('bidCrmBanner');if(b)b.remove();const p=$('bidCrmPanel');if(p)p.hidden=true;}
@@ -120,6 +117,50 @@ function mountCrm(host){const Crm=window.AtlasCrm;
  list.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)choose(Number(b.dataset.i));});
  // Leaving the Bids view or re-signing in must not leave a request running.
  window.addEventListener('hashchange',abort);}
+// ---- ATL-122/123: the bid's CRM outcome chip (lazy) and "Prepare CRM note" (approval per note). ----
+// The text in the box is the text the server built from the published shortlist; Approve sends only its digest, and the server rebuilds the note and
+// refuses (stale) if it differs. Nothing is sent without the Approve click; a failed or finished note needs a new Prepare; nothing retries.
+const enc=encodeURIComponent;
+const codeOf=err=>(err&&typeof err.code==='string'&&err.code)||({429:'rate_limited',503:'unavailable',404:'not_found',403:'forbidden',409:'conflict'}[err&&err.status])||'upstream';
+function outcomeOf(bid){const hit=S.outcome.get(bid.id);if(hit&&Date.now()-hit.t<300000)return hit.p;
+ const p=app().libraryApi('/bids/'+enc(bid.id)+'/crm').catch(()=>{S.outcome.delete(bid.id);return null;});S.outcome.set(bid.id,{t:Date.now(),p});return p;}
+async function crmBid(){const Crm=window.AtlasCrm,role=S.boot.libraryRole,bid=S.bid,host=$('bidCrmNote'),chip=$('bidCrmChip');
+ if(!Crm||!bid||!host||!chip||!Crm.canUseCrm(role)||!bid.opportunityRef)return;
+ if(S.crm===null)S.crm=crmStatus();
+ const st=await S.crm;
+ if(st.status!=='on'||S.bid!==bid||$('bidCrmNote')!==host)return;
+ outcomeOf(bid).then(o=>{const c=Crm.outcomeChip(o);if(!c||S.bid!==bid||$('bidCrmChip')!==chip)return;chip.textContent=c.text;chip.title=c.title;chip.className='tag crm-chip crm-'+c.status;chip.hidden=false;});
+ if(Crm.showNoteButton(role,st,bid))mountNote(host,bid);}
+function mountNote(host,bid){const Crm=window.AtlasCrm;
+ const title=cel('h3',{id:'bidCrmNoteTitle',text:'Write the shortlist to the CRM'});
+ const intro=cel('p',{class:'tiny muted',text:'ATLAS adds one note to the linked CRM opportunity, listing the published stories on this shortlist with client names masked. You read the exact text first. Nothing is sent until you click Approve and send.'});
+ const prepare=cel('button',{class:'btn',type:'button',id:'bidCrmPrepare',text:'Prepare CRM note'});
+ const box=cel('textarea',{id:'bidCrmNoteText',class:'crm-note-text',readonly:'',rows:'10','aria-label':'The exact note that will be sent to the CRM'});
+ const approve=cel('button',{class:'btn primary',type:'button',id:'bidCrmApprove',text:'Approve and send'});
+ const cancel=cel('button',{class:'btn',type:'button',id:'bidCrmCancel',text:'Cancel'});
+ const actions=cel('div',{class:'validation-actions',id:'bidCrmNoteActions'},[approve,cancel]);
+ const msg=cel('p',{class:'tiny',id:'bidCrmNoteMsg',role:'status','aria-live':'polite'});
+ host.setAttribute('aria-labelledby','bidCrmNoteTitle');host.hidden=false;host.replaceChildren(title,intro,prepare,box,actions,msg);
+ let st=Crm.noteInitial();
+ const name=async()=>{const o=await outcomeOf(bid);return (o&&typeof o.name==='string'&&o.name)||(st.preview&&st.preview.opportunity.name)||'';};
+ const paint=()=>{const s=st.status,shown=s==='ready'||s==='sending'||s==='done';
+  prepare.hidden=s==='ready'||s==='sending';prepare.disabled=s==='preparing';box.hidden=!shown;actions.hidden=!(s==='ready'||s==='sending');approve.disabled=s!=='ready';cancel.disabled=s!=='ready';
+  if(shown)box.value=st.preview.text;
+  msg.className='tiny'+(s==='error'?' crm-error':'');
+  msg.textContent=s==='preparing'?'Preparing the note…':s==='ready'?'Check the text. Nothing is sent until you approve.':s==='sending'?'Sending…':s==='error'?Crm.noteErrorText(st.code,st.phase):'';};
+ const apply=ev=>{const r=Crm.noteTransition(st,ev);if(!r.ok||r.ignored)return;st=r.state;paint();for(const e of r.effects)run(e);};
+ async function run(e){
+  if(e==='preview'){
+   try{const p=await app().libraryApi('/bids/'+enc(bid.id)+'/crm-note/preview',{method:'POST',body:{}});apply({type:'prepared',preview:p});}
+   catch(err){apply({type:'prepare_failed',code:codeOf(err)});}}
+  else if(e==='send'){
+   try{const r=await app().libraryApi('/bids/'+enc(bid.id)+'/crm-note',{method:'POST',body:{digest:st.preview.digest}});apply({type:'sent',at:r&&r.at});}
+   catch(err){apply({type:'send_failed',code:codeOf(err)});}}
+  else if(e==='show_result'){const line=Crm.noteResultText(await name(),st.at);msg.className='tiny';msg.textContent=line;if(!host.isConnected)app().toast(line);}}
+ prepare.addEventListener('click',()=>apply({type:'prepare'}));
+ approve.addEventListener('click',()=>apply({type:'approve'}));
+ cancel.addEventListener('click',()=>apply({type:'cancel'}));
+ paint();}
 // ---- new bid form
 function addProspect(){const el=$('bidProspects'),v=el.value.replace(/,+$/,'').trim().slice(0,120);el.value='';if(!v)return;
  if(S.prospects.length>=10){say('bidNewStatus','Up to 10 names. Remove one first.');return;}
@@ -172,7 +213,7 @@ function renderDetail(){const el=$('bidDetail');if(!el)return;const bid=S.bid;
  const P=bid.permissions||{},author=bid.view==='author',m=bid.match,F=S.boot.features||{},cov=new Map((Array.isArray(m?.coverage)?m.coverage:[]).map(c=>[c.requirementId,c]));
  const reqs=Array.isArray(bid.requirements)?bid.requirements:[];
  setHTML(el,(html`<header class="bid-head"><div><p class="eyebrow">${author?'YOUR BID':'SHARED VIEW · NAMES MASKED'}${bid.purged?' · BRIEF DELETED':''}</p><h2 id="bidHeading">${bid.alias}</h2>
-${(author&&bid.title)?(html`<p class="tiny muted bid-own-title">Internal title (only you see it): ${bid.title}</p>`):('')}${(author)?(''):(html`<p class="tiny muted">Names show as [company], [person] and [contact] in this view.</p>`)}</div><div class="bid-chips">${verdictChip(m?.verdict)}<span class="tag">${OUTCOME[bid.outcome]||bid.outcome||''}</span></div></header>
+${(author&&bid.title)?(html`<p class="tiny muted bid-own-title">Internal title (only you see it): ${bid.title}</p>`):('')}${(author)?(''):(html`<p class="tiny muted">Names show as [company], [person] and [contact] in this view.</p>`)}</div><div class="bid-chips">${verdictChip(m?.verdict)}<span class="tag">${OUTCOME[bid.outcome]||bid.outcome||''}</span><span class="tag crm-chip" id="bidCrmChip" hidden=""></span></div></header>
 ${(bid.purged)?(html`<p class="gap-note">The internal title, the brief and the declared names were deleted. The alias, the masked requirements, the outcome and the references used are kept for the win statistics.</p>`):('')}
 ${(author&&typeof bid.maskedPreview==='string')?(html`<details class="masked-preview" id="bidMaskedPreview"><summary>Declared names and contact details the AI never sees</summary><p class="tiny muted">Declared names and contact details are masked before any AI step. Other client names known to ATLAS are masked too, without being shown here.</p>${(Array.isArray(bid.prospectNames)&&bid.prospectNames.length)?(html`<p class="tiny">Declared: ${bid.prospectNames.join(" · ")}</p>`):('')}<pre class="masked-text">${bid.maskedPreview}</pre>${(int(bid.briefChars))?(html`<p class="tiny muted">Brief: ${int(bid.briefChars).toLocaleString()} characters.</p>`):('')}</details>`):('')}
 <section class="bid-section" aria-labelledby="bidReqTitle"><div class="impact-head"><h3 id="bidReqTitle">What the bid must prove</h3>${(P.edit&&!bid.purged)?(html`<button class="quiet" id="bidReqEdit" type="button">${S.editing?'Cancel editing':'Edit requirements'}</button>`):('')}</div>
@@ -183,9 +224,10 @@ ${(S.editing)?(html`<div class="validation-actions"><button class="quiet" id="bi
 <p class="tiny bid-status" id="bidMatchStatus" role="status"></p><div id="bidVerdict"${m?'':' hidden'}>${(m)?(verdictHTML(m,bid,P,F)):('')}</div><div class="bid-results" id="bidResults">${(m)?(resultsHTML(m,bid)):('')}</div>
 <div class="onepager-controls"${m?.results?.length?'':' hidden'}><button class="btn" id="bidOnePagerGo" type="button" disabled="">Build the one-pager</button><span class="tiny muted" id="bidPickCount">Select 1 to 3 references.</span><label class="check"><input id="bidIncludeClient" type="checkbox"/><span>Include client names where you have full access (internal use only)</span></label></div>
 <div class="onepager" id="onePager"${S.onePager?'':' hidden'}>${(S.onePager)?(trusted(B.footnoteHTML(S.onePager))):('')}</div><div class="validation-actions" id="onePagerExports"${S.onePager?'':' hidden'}><button class="btn" data-export="docx" type="button">Word (.docx)</button><button class="btn" data-export="md" type="button">Markdown (.md)</button><button class="btn" data-export="print" type="button">Print</button></div></section>
+<section class="bid-section" id="bidCrmNote" hidden=""></section>
 <section class="bid-section" aria-labelledby="bidOutcomeTitle"><h3 id="bidOutcomeTitle">Outcome</h3>${(P.decide)?(html`<div class="bid-outcome"><label class="sr" for="bidOutcome">Outcome</label><select id="bidOutcome">${frag(Object.entries(OUTCOME).map(([k,v])=>html`<option value="${k}"${bid.outcome===k?' selected':''}>${k==='pending'?'Pending':v}</option>`))}</select><label class="sr" for="bidOutcomeNote">Note</label><input id="bidOutcomeNote" maxlength="300" placeholder="Note (optional)"/><button class="btn" id="bidOutcomeSave" type="button">Save outcome</button></div><p class="tiny muted">The outcome feeds the win statistics: association, not causation.</p>`):(html`<p>${OUTCOME[bid.outcome]||''}</p>`)}</section>
 ${(P.delete&&!bid.purged)?(html`<section class="bid-section bid-danger"><button class="btn" id="bidDelete" type="button">Delete the brief and names</button><p class="tiny muted">Erases the internal title, the brief and the declared names. The alias, masked requirements, outcome and uses stay for the statistics.</p></section>`):('')}`||html``));
- syncPicks();fillGaps();}
+ syncPicks();fillGaps();crmBid();}
 function reqRow(q,bid,cov,P,F){const c=cov.get(q.id),st=c?.status;const canAsk=P.edit&&F.gaps&&!bid.purged&&(st==='partial'||st==='unmet');
  return html`<li class="bid-req" data-req="${q.id}"><div class="req-line"><span class="req-id">${q.id}</span><span class="req-text">${q.text}</span></div><div class="tags">${(st)?(html`<span class="cov-chip cov-${COV[st]?st:'unknown'}">${COV[st]||st}</span>`):(html`<span class="cov-chip cov-none">Not matched yet</span>`)}<span class="tag">${KIND[q.kind]||q.kind}</span>${(q.must)?(html`<span class="tag yellow">Must</span>`):('')}${(canAsk)?(html`<button class="quiet" data-gap-ask="${q.id}" type="button">Ask for proof</button>`):('')}</div><div class="req-gaps" data-req-gaps="${q.id}"></div></li>`;}
 function editRow(q={id:'',text:'',kind:'capability',must:false}){return html`<li class="bid-req editing" data-req="${q.id}"><input aria-label="Requirement ${q.id||'new'}" class="req-edit-text" maxlength="240" value="${q.text}"/><select aria-label="Kind" class="req-edit-kind">${frag(Object.entries(KIND).map(([k,v])=>html`<option value="${k}"${q.kind===k?' selected':''}>${v}</option>`))}</select><label class="check inline"><input class="req-edit-must" type="checkbox"${q.must?' checked':''}/><span>Must</span></label><button class="quiet" data-req-remove="" type="button">Remove</button></li>`;}

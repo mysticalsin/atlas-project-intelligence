@@ -66,16 +66,16 @@ test('getAccount by id through the same query endpoint; a bad id is not_found wi
 test('searchOpportunities: name and account filters; IsWon and IsClosed give won, lost, open', async () => {
   const { f, client } = world([orec(), orec({ Id: '006000000000002AAA', IsClosed: true, IsWon: true }), orec({ Id: '006000000000003AAA', IsClosed: true, IsWon: false })]);
   const out = await client.searchOpportunities({ q: "it's", accountId: ACC, limit: 3 });
-  assert.equal(soql(f.calls[1]), `SELECT Id, Name, AccountId, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity WHERE Name LIKE '%it\\'s%' AND AccountId = '${ACC}' ORDER BY CloseDate DESC LIMIT 3`);
+  assert.equal(soql(f.calls[1]), `SELECT Id, Name, AccountId, Account.Name, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity WHERE Name LIKE '%it\\'s%' AND AccountId = '${ACC}' ORDER BY CloseDate DESC LIMIT 3`);
   assert.deepEqual(out.map(o => o.status), ['open', 'won', 'lost']);
-  assert.deepEqual(out[0], { ref: { provider: 'salesforce', id: OPP }, accountRef: { provider: 'salesforce', id: ACC }, name: 'Deal', stage: 'Negotiation', status: 'open', closeDate: '2026-12-31', amount: 1000, currency: '', description: 'Brief', url: `https://contoso.my.salesforce.com/${OPP}` });
+  assert.deepEqual(out[0], { ref: { provider: 'salesforce', id: OPP }, accountRef: { provider: 'salesforce', id: ACC }, accountName: '', name: 'Deal', stage: 'Negotiation', status: 'open', closeDate: '2026-12-31', amount: 1000, currency: '', description: 'Brief', url: `https://contoso.my.salesforce.com/${OPP}` });
   await assert.rejects(client.searchOpportunities({ accountId: "x' OR '1'='1" }), e => e.code === 'not_found');
 });
 
 test('getOpportunity', async () => {
   const { f, client } = world([orec({ IsClosed: true, IsWon: true })]);
   assert.equal((await client.getOpportunity(OPP)).status, 'won');
-  assert.equal(soql(f.calls[1]), `SELECT Id, Name, AccountId, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity WHERE Id = '${OPP}' LIMIT 1`);
+  assert.equal(soql(f.calls[1]), `SELECT Id, Name, AccountId, Account.Name, StageName, IsClosed, IsWon, CloseDate, Amount, Description FROM Opportunity WHERE Id = '${OPP}' LIMIT 1`);
 });
 
 test('429 with Retry-After then success; 401 is auth and drops the cached token; nothing secret in errors or logs', async () => {

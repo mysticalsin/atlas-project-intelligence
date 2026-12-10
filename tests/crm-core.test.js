@@ -189,14 +189,93 @@ test('keyboard: arrows move and wrap, Enter selects, Escape closes', () => {
   assert.deepEqual(C.keyNav(0, 'a', 3), { index: 0, action: 'none' });
 });
 
-test('probe outcome: how the page learns CRM status without admin rights', () => {
-  assert.equal(C.probeStatus(200, {}), 'on');
-  assert.equal(C.probeStatus(503, { status: 'BLOCKED_EXTERNAL' }), 'off');
-  assert.equal(C.probeStatus(503, { code: 'not_configured' }), 'off');
-  assert.equal(C.probeStatus(403, {}), 'off');
-  assert.equal(C.probeStatus(429, { code: 'rate_limited' }), 'on'); // configured, just busy
-  assert.equal(C.probeStatus(502, { code: 'auth' }), 'on'); // configured but failing; the panel shows the code
-  assert.equal(C.probeStatus(0, null), 'unknown');
+test('parseStatus: the page learns CRM status and write mode from GET /api/crm/status alone', () => {
+  assert.deepEqual(C.parseStatus(200, { status: 'on', provider: 'hubspot', write: 'approval' }), { status: 'on', write: 'approval' });
+  assert.deepEqual(C.parseStatus(200, { status: 'on', provider: 'hubspot', write: 'off' }), { status: 'on', write: 'off' });
+  assert.deepEqual(C.parseStatus(200, { status: 'on', write: 'yes please' }), { status: 'on', write: 'off' }, 'only the word approval turns the button on');
+  assert.deepEqual(C.parseStatus(200, { status: 'BLOCKED_EXTERNAL', provider: 'salesforce', write: 'off' }), { status: 'off', write: 'off' });
+  assert.deepEqual(C.parseStatus(200, { status: 'off', provider: '', write: 'approval' }), { status: 'off', write: 'off' }, 'write is never on when the CRM is not');
+  for (const h of [403, 404, 503]) assert.deepEqual(C.parseStatus(h, { status: 'BLOCKED_EXTERNAL' }), { status: 'off', write: 'off' }, String(h));
+  for (const h of [0, 401, 429, 500, 502]) assert.deepEqual(C.parseStatus(h, null), { status: 'unknown', write: 'off' }, String(h));
+  assert.deepEqual(C.parseStatus(200, null), { status: 'off', write: 'off' });
+  assert.equal(C.probeStatus, undefined, 'the opportunities probe is gone');
+});
+
+test('showNoteButton: a CRM role, the bid has an opportunity reference, write is approval, the bid is not purged', () => {
+  const bid = { opportunityRef: { provider: 'hubspot', id: '55' }, purged: false };
+  const on = { status: 'on', write: 'approval' };
+  assert.equal(C.showNoteButton('presales', on, bid), true); assert.equal(C.showNoteButton('reviewer', on, bid), true); assert.equal(C.showNoteButton('admin', on, bid), true);
+  assert.equal(C.showNoteButton('user', on, bid), false);
+  assert.equal(C.showNoteButton('presales', { status: 'on', write: 'off' }, bid), false);
+  assert.equal(C.showNoteButton('presales', { status: 'off', write: 'approval' }, bid), false);
+  assert.equal(C.showNoteButton('presales', on, { ...bid, opportunityRef: null }), false);
+  assert.equal(C.showNoteButton('presales', on, { ...bid, opportunityRef: { provider: 'hubspot' } }), false);
+  assert.equal(C.showNoteButton('presales', on, { ...bid, purged: true }), false);
+  assert.equal(C.showNoteButton('presales', null, bid), false); assert.equal(C.showNoteButton('presales', on, null), false);
+});
+
+test('note machine: idle -> preparing -> ready -> sending -> done | error; the only way to the send effect is Approve from ready', () => {
+  const preview = { text: 'T', digest: 'a'.repeat(64), storyIds: ['s1'], opportunity: { provider: 'hubspot', id: '55', name: '' } };
+  let r = C.noteTransition(C.noteInitial(), { type: 'prepare' });
+  assert.equal(r.state.status, 'preparing'); assert.deepEqual(r.effects, ['preview']);
+  assert.equal(C.noteTransition(r.state, { type: 'prepare' }).ignored, true);
+  assert.equal(C.noteTransition(r.state, { type: 'approve' }).ok, false, 'nothing to approve before the text is shown');
+  const ready = C.noteTransition(r.state, { type: 'prepared', preview });
+  assert.equal(ready.state.status, 'ready'); assert.deepEqual(ready.state.preview, preview); assert.deepEqual(ready.effects, ['show_preview']);
+  const sending = C.noteTransition(ready.state, { type: 'approve' });
+  assert.equal(sending.state.status, 'sending'); assert.deepEqual(sending.effects, ['send']); assert.equal(sending.state.preview.digest, preview.digest);
+  assert.equal(C.noteTransition(sending.state, { type: 'approve' }).ignored, true, 'a second click while sending is ignored');
+  assert.deepEqual(C.noteTransition(sending.state, { type: 'approve' }).effects, []);
+  assert.equal(C.noteTransition(sending.state, { type: 'cancel' }).ignored, true, 'a request in flight cannot be taken back');
+  const done = C.noteTransition(sending.state, { type: 'sent', at: '2026-12-10T14:05:00.000Z' });
+  assert.equal(done.state.status, 'done'); assert.equal(done.state.at, '2026-12-10T14:05:00.000Z'); assert.deepEqual(done.effects, ['show_result']);
+  assert.equal(C.noteTransition(done.state, { type: 'approve' }).ok, false, 'a sent note is not sent again by a click');
+  const failed = C.noteTransition(sending.state, { type: 'send_failed', code: 'stale' });
+  assert.deepEqual([failed.state.status, failed.state.code, failed.state.phase], ['error', 'stale', 'send']);
+  assert.equal(C.noteTransition(failed.state, { type: 'approve' }).ok, false, 'a failed send is never retried by a click: prepare again');
+  assert.equal(C.noteTransition(failed.state, { type: 'prepare' }).state.status, 'preparing');
+  const pf = C.noteTransition(C.noteTransition(C.noteInitial(), { type: 'prepare' }).state, { type: 'prepare_failed', code: 'Bad Code!' });
+  assert.deepEqual([pf.state.status, pf.state.code, pf.state.phase], ['error', 'upstream', 'prepare'], 'only a short code survives');
+  for (const s of [ready.state, failed.state, done.state]) assert.equal(C.noteTransition(s, { type: 'cancel' }).state.status, 'idle');
+  assert.equal(C.noteTransition(C.noteTransition(C.noteInitial(), { type: 'prepare' }).state, { type: 'cancel' }).state.status, 'idle');
+  assert.equal(C.noteTransition({ status: 'nonsense' }, { type: 'prepare' }).ok, false);
+});
+
+test('note machine: exhaustive, no event from any other state or in any other order produces the send effect', () => {
+  const preview = { text: 'T', digest: 'a'.repeat(64), storyIds: [], opportunity: { provider: 'p', id: 'i', name: '' } };
+  const states = [{ status: 'idle' }, { status: 'preparing' }, { status: 'ready', preview }, { status: 'sending', preview }, { status: 'done', at: 'x', preview }, { status: 'error', code: 'upstream', phase: 'send' }];
+  const events = [{ type: 'prepare' }, { type: 'prepared', preview }, { type: 'prepare_failed', code: 'x' }, { type: 'approve' }, { type: 'sent', at: 'x' }, { type: 'send_failed', code: 'x' }, { type: 'cancel' }, { type: 'reset' }, { type: 'bogus' }];
+  const sends = [];
+  for (const s of states) for (const e of events) { const r = C.noteTransition(s, e); if ((r.effects || []).includes('send')) sends.push(s.status + ' + ' + e.type); }
+  assert.deepEqual(sends, ['ready + approve']);
+});
+
+test('cleanPreview: only a complete, well-formed preview is shown or approved; the digest must be 64 hex', () => {
+  const ok = { text: 'Note', digest: 'f'.repeat(64), storyIds: ['s1', 's2'], opportunity: { provider: 'hubspot', id: '55', name: '' } };
+  assert.deepEqual(C.cleanPreview(ok), ok);
+  assert.equal(C.cleanPreview({ ...ok, digest: 'xyz' }), null); assert.equal(C.cleanPreview({ ...ok, text: '' }), null); assert.equal(C.cleanPreview({ ...ok, storyIds: 'a' }), null);
+  assert.equal(C.cleanPreview({ ...ok, opportunity: { provider: 'hubspot' } }), null); assert.equal(C.cleanPreview(null), null);
+  assert.deepEqual(C.cleanPreview({ ...ok, extra: 'dropped', storyIds: ['s1', 5] }).storyIds, ['s1']);
+});
+
+test('noteResultText and noteErrorText: the result line and short, fixed error sentences with the code', () => {
+  const at = new Date(2026, 11, 10, 14, 5, 9).toISOString();
+  assert.equal(C.noteResultText('Big deal', at), 'Note added to opportunity Big deal at 14:05');
+  assert.equal(C.noteResultText('  Big\n deal ', at), 'Note added to opportunity Big deal at 14:05');
+  assert.equal(C.noteResultText('', at), 'Note added to the opportunity at 14:05');
+  assert.equal(C.noteResultText('Big deal', 'not a date'), 'Note added to opportunity Big deal');
+  assert.match(C.noteErrorText('stale', 'send'), /changed.*Prepare/i);
+  assert.equal(C.noteErrorText('auth', 'send'), 'The note was not sent to the CRM (auth). Nothing was retried.');
+  assert.equal(C.noteErrorText('rate_limited', 'prepare'), 'The note could not be prepared (rate_limited).');
+  assert.equal(C.noteErrorText('<script>', 'send'), 'The note was not sent to the CRM (upstream). Nothing was retried.');
+  assert.match(C.noteErrorText('no_shortlist', 'prepare'), /no_shortlist/);
+});
+
+test('outcomeChip: won, lost and open from the read-back, nothing for an unknown answer', () => {
+  assert.deepEqual(C.outcomeChip({ status: 'won', stage: 'Closed won', name: 'Big deal' }), { status: 'won', text: 'CRM: won', title: 'Big deal · Closed won' });
+  assert.equal(C.outcomeChip({ status: 'lost', stage: '', name: 'X' }).text, 'CRM: lost');
+  assert.deepEqual(C.outcomeChip({ status: 'open', stage: '3-Propose', name: 'X' }), { status: 'open', text: 'CRM: open', title: 'X · 3-Propose' });
+  assert.equal(C.outcomeChip({ status: 'weird' }), null); assert.equal(C.outcomeChip(null), null); assert.equal(C.outcomeChip({}), null);
 });
 
 // ATL-122: "Link to CRM account" next to the story's client field.

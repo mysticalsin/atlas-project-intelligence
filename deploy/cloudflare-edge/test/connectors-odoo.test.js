@@ -56,7 +56,7 @@ test('searchOpportunities: crm.lead, type opportunity, archived leads included, 
   assert.equal(c.url, 'https://acme.odoo.example/json/2/crm.lead/search_read');
   assert.deepEqual(JSON.parse(c.body), { domain: [['type', '=', 'opportunity'], ['active', 'in', [true, false]], ['name', 'ilike', 'big'], ['partner_id', '=', 7]], fields: LFIELDS, limit: 3, order: 'id desc' });
   assert.deepEqual(out.map(o => o.status), ['open', 'won', 'lost']);
-  assert.deepEqual(out[0], { ref: { provider: 'odoo', id: '12' }, accountRef: { provider: 'odoo', id: '7' }, name: 'Big deal', stage: 'Proposition', status: 'open', closeDate: '2026-12-31', amount: 5000, currency: 'EUR', description: 'Brief', url: 'https://acme.odoo.example/odoo/crm.lead/12' });
+  assert.deepEqual(out[0], { ref: { provider: 'odoo', id: '12' }, accountRef: { provider: 'odoo', id: '7' }, accountName: 'Acme', name: 'Big deal', stage: 'Proposition', status: 'open', closeDate: '2026-12-31', amount: 5000, currency: 'EUR', description: 'Brief', url: 'https://acme.odoo.example/odoo/crm.lead/12' });
   await assert.rejects(client.searchOpportunities({ accountId: 'x' }), e => e.code === 'not_found');
 });
 

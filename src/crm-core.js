@@ -67,15 +67,17 @@ function integrationRows(report){
 // ---- Who sees the prefill button and how the page learns CRM status
 const canUseCrm=role=>role==='presales'||role==='reviewer'||role==='admin';
 const showPrefill=(role,crmStatus)=>canUseCrm(role)&&crmStatus==='on';
-// A person who is not an admin cannot read the integrations report, so the page asks the read route once. Not connected or not allowed hides the button.
-function probeStatus(httpStatus,body){
- if(httpStatus>=200&&httpStatus<300)return 'on';
- if(httpStatus===403||httpStatus===404)return 'off';
- const b=obj(body)||{};
- if(httpStatus===503)return 'off';
- if(b.status==='BLOCKED_EXTERNAL'||b.code==='not_configured')return 'off';
- if(httpStatus===429||httpStatus===502||httpStatus===504)return 'on';
- return 'unknown';}
+// "Prepare CRM note": a CRM role, a bid that holds an opportunity reference, write-back on (approval per note), and a bid that still has its brief.
+const showNoteButton=(role,status,bid)=>{const st=obj(status),b=obj(bid);return canUseCrm(role)&&!!st&&st.status==='on'&&st.write==='approval'&&!!b&&refOk(b.opportunityRef)&&b.purged!==true;};
+// GET /api/crm/status answers { status, provider, write } from configuration alone (no CRM call, no rate-limit count), for every CRM role.
+// Write is 'approval' only when the CRM is on and the server says so; any other word, or a CRM that is not on, is 'off'.
+function parseStatus(httpStatus,body){
+ if(httpStatus>=200&&httpStatus<300){
+  const b=obj(body)||{};
+  if(b.status!=='on')return {status:'off',write:'off'};
+  return {status:'on',write:b.write==='approval'?'approval':'off'};}
+ if(httpStatus===403||httpStatus===404||httpStatus===503)return {status:'off',write:'off'};
+ return {status:'unknown',write:'off'};}
 
 // ---- Search
 const MIN_Q=2,MAX_Q=100,MAX_RESULTS=10;
@@ -119,6 +121,52 @@ function linkFromAccount(a,currentName){
  const name=line(x.name).slice(0,120),ref={provider:x.ref.provider.slice(0,40),id:x.ref.id.slice(0,128)};
  return {ref,name,prefillName:line(currentName)?'':name,label:linkLabel(ref,name)};}
 
-return {asyncInitial,asyncTransition,safeCode,settingNames,providerLabel,testResultText,integrationRows,canUseCrm,showPrefill,probeStatus,
+// ---- CRM note (ATL-123). The text on screen is the text the server built; Approve sends only its digest. The only path to the 'send' effect is
+// Approve from 'ready'. A second click while sending is ignored, a failed or finished note needs a new Prepare, and nothing retries.
+const noteInitial=()=>({status:'idle'});
+const NOTE_STATES=['idle','preparing','ready','sending','done','error'];
+const HEX64=/^[0-9a-f]{64}$/;
+function cleanPreview(body){
+ const b=obj(body);if(!b)return null;
+ const o=obj(b.opportunity);
+ if(typeof b.text!=='string'||!b.text.trim()||typeof b.digest!=='string'||!HEX64.test(b.digest)||!Array.isArray(b.storyIds)||!o||typeof o.provider!=='string'||typeof o.id!=='string'||!o.provider||!o.id)return null;
+ return {text:b.text,digest:b.digest,storyIds:b.storyIds.filter(x=>typeof x==='string'),opportunity:{provider:o.provider,id:o.id,name:line(o.name)}};}
+function noteTransition(state,event){
+ const status=state&&state.status,type=event&&event.type;
+ const illegal=()=>({ok:false,ignored:false,state,effects:[],rejection:{atlas_metric:'crm_note',illegal:true,status:status||'unknown',event:type||'unknown'}});
+ const ignore=()=>({ok:true,ignored:true,state,effects:[]});
+ const go=(next,effects)=>({ok:true,ignored:false,state:next,effects});
+ if(!NOTE_STATES.includes(status))return illegal();
+ if(type==='prepare'){
+  if(status==='preparing'||status==='sending')return ignore();
+  return go({status:'preparing'},['preview']);}
+ if(type==='prepared'&&status==='preparing'){const p=cleanPreview(event.preview);return p?go({status:'ready',preview:p},['show_preview']):go({status:'error',code:'bad_response',phase:'prepare'},['show_error']);}
+ if(type==='prepare_failed'&&status==='preparing')return go({status:'error',code:safeCode(event.code),phase:'prepare'},['show_error']);
+ if(type==='approve'){
+  if(status==='sending')return ignore();
+  if(status==='ready')return go({status:'sending',preview:state.preview},['send']);
+  return illegal();}
+ if(type==='sent'&&status==='sending')return go({status:'done',at:str(event.at),preview:state.preview},['show_result']);
+ if(type==='send_failed'&&status==='sending')return go({status:'error',code:safeCode(event.code),phase:'send'},['show_error']);
+ if(type==='cancel'||type==='reset'){
+  if(status==='sending')return ignore();
+  if(status==='preparing')return go({status:'idle'},['cancel']);
+  return go({status:'idle'},[]);}
+ return illegal();}
+// "Note added to opportunity <name> at HH:MM" (the person's local time). Names are server text, so a short plain line only.
+function noteResultText(name,at){
+ const n=line(name).slice(0,200),d=new Date(str(at)),ok=!Number.isNaN(d.getTime());
+ const hh=ok?String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'):'';
+ return (n?'Note added to opportunity '+n:'Note added to the opportunity')+(ok?' at '+hh:'');}
+function noteErrorText(code,phase){
+ const c=safeCode(code);
+ if(c==='stale')return 'The shortlist changed after the note was prepared. Prepare it again and check it.';
+ return phase==='send'?'The note was not sent to the CRM ('+c+'). Nothing was retried.':'The note could not be prepared ('+c+').';}
+// ---- Outcome read-back chip: lazy, from GET /api/library/bids/:id/crm. Unknown answers show nothing.
+function outcomeChip(body){
+ const b=obj(body);if(!b||!['won','lost','open'].includes(b.status))return null;
+ return {status:b.status,text:'CRM: '+b.status,title:[line(b.name),line(b.stage)].filter(Boolean).join(' · ')};}
+
+return {asyncInitial,asyncTransition,safeCode,settingNames,providerLabel,testResultText,integrationRows,canUseCrm,showPrefill,parseStatus,showNoteButton,noteInitial,noteTransition,cleanPreview,noteResultText,noteErrorText,outcomeChip,
  queryOk,clampQuery,opportunityLine,cleanResults,searchErrorText,prefillFromOpportunity,mergeBrief,keyNav,showClientLink,cleanAccounts,accountLine,linkLabel,linkFromAccount,MIN_Q,MAX_Q,MAX_RESULTS};
 });

@@ -79,7 +79,7 @@ test('opportunities (entity set UNVERIFIED): filter by name and account, state c
   const p = parts(f.calls[1].url);
   assert.equal(p.path, '/api/data/v9.2/opportunities'); assert.equal(p.q.$top, '3'); assert.equal(p.q.$filter, `contains(name,'it''s') and _parentaccountid_value eq ${ACC}`);
   assert.deepEqual(out.map(o => o.status), ['open', 'won', 'lost']);
-  assert.deepEqual(out[0], { ref: { provider: 'dynamics', id: OPP }, accountRef: { provider: 'dynamics', id: ACC }, name: 'Big deal', stage: '3-Propose', status: 'open', closeDate: '2026-12-31', amount: 90000.5, currency: 'EUR', description: 'Brief', url: `https://contoso.crm4.dynamics.com/main.aspx?etn=opportunity&id=${OPP}&pagetype=entityrecord` });
+  assert.deepEqual(out[0], { ref: { provider: 'dynamics', id: OPP }, accountRef: { provider: 'dynamics', id: ACC }, accountName: '', name: 'Big deal', stage: '3-Propose', status: 'open', closeDate: '2026-12-31', amount: 90000.5, currency: 'EUR', description: 'Brief', url: `https://contoso.crm4.dynamics.com/main.aspx?etn=opportunity&id=${OPP}&pagetype=entityrecord` });
   await assert.rejects(client.searchOpportunities({ accountId: 'not-a-guid' }), e => e.code === 'not_found');
 });
 

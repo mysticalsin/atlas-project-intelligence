@@ -14,6 +14,7 @@ export const LIMITS = Object.freeze({
   STUDIO_HOUR: 30, // Interaction Studio simulate and replay run (one replay run is 8 talker calls)
   CRM_HOUR: 60, CRM_TEST_HOUR: 10, // ATL-121: CRM reads per person, and the admin connection test per admin
   GRAPH_TEST_HOUR: 10, // ATL-125b: the admin Microsoft Graph connection test
+  CRM_WRITE_HOUR: 20, // ATL-123: approved CRM notes per person (each is one person's click on Approve and send)
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({

@@ -7,19 +7,16 @@ const Crm=window.AtlasCrm,$=id=>document.getElementById(id),app=()=>window.ATLAS
 if(!Crm)return;
 const cel=(tag,attrs,kids)=>{const n=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k==='text')n.textContent=v;else if(v!=null)n.setAttribute(k,v);}for(const c of kids||[])n.append(c);return n;};
 let ref=null,shownName='',mounted=null,statusP=null,paint=()=>{};
-async function status(role){
- const A=window.AtlasAuth;
- try{
-  if(role==='admin'){const r=await A.fetch('/api/admin/integrations',{headers:{Accept:'application/json'}});if(!r.ok)return 'unknown';
-   const row=Crm.integrationRows(await r.json().catch(()=>null)).find(x=>x.id==='crm');return row&&row.status==='on'?'on':'off';}
-  const r=await A.fetch('/api/crm/accounts?q=&limit=1',{headers:{Accept:'application/json'}});
-  return Crm.probeStatus(r.status,await r.json().catch(()=>null));
- }catch{return 'unknown';}}
+// GET /api/crm/status: configuration only (no CRM call, no rate-limit count), the same answer the bid form reads, for every CRM role.
+async function status(){
+ try{const r=await window.AtlasAuth.fetch('/api/crm/status',{headers:{Accept:'application/json'}});
+  return Crm.parseStatus(r.status,await r.json().catch(()=>null)).status;}
+ catch{return 'unknown';}}
 async function ensure(){
  const host=$('clientCrmLink');if(!host||mounted)return;
  let b;try{b=await app().bootInfo();}catch{return;}
  const role=b&&b.libraryRole;if(!Crm.canUseCrm(role))return;
- if(statusP===null)statusP=status(role);
+ if(statusP===null)statusP=status();
  if(!Crm.showClientLink(role,await statusP)||mounted)return;
  mount(host);}
 function mount(host){

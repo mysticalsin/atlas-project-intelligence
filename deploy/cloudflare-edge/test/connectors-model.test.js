@@ -22,7 +22,7 @@ test('Account: no id or no name is no account; a name is capped at 200 character
 
 test('Opportunity: status is open, won or lost; date, amount and currency are checked', () => {
   const o = normaliseOpportunity('salesforce', { id: '006x', accountRef: '001y', name: 'Deal', stage: 'Negotiation', status: 'won', closeDate: '2026-11-30T00:00:00Z', amount: '1250.50', currency: 'eur', description: 'd'.repeat(5000), url: 'https://x.example/o', extra: 1 });
-  assert.deepEqual(Object.keys(o), ['ref', 'accountRef', 'name', 'stage', 'status', 'closeDate', 'amount', 'currency', 'description', 'url']);
+  assert.deepEqual(Object.keys(o), ['ref', 'accountRef', 'accountName', 'name', 'stage', 'status', 'closeDate', 'amount', 'currency', 'description', 'url']);
   assert.deepEqual(o.ref, { provider: 'salesforce', id: '006x' }); assert.deepEqual(o.accountRef, { provider: 'salesforce', id: '001y' });
   assert.equal(o.status, 'won'); assert.equal(o.closeDate, '2026-11-30'); assert.equal(o.amount, 1250.5); assert.equal(o.currency, 'EUR'); assert.equal(o.description.length, 2000);
   const bad = normaliseOpportunity('salesforce', { id: '1', name: 'n', status: 'pending', closeDate: 'soon', amount: 'lots', currency: 'euro', accountRef: '' });

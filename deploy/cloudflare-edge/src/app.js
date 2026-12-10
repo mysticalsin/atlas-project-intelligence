@@ -23,6 +23,7 @@ import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, s
 import { limitOf } from './ratelimit.js';
 import { graphTestPlan } from './graph.js'; // ATL-125b
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
+import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
@@ -604,6 +605,62 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const out = await plan.run({ log: line => console.log(JSON.stringify(line)) }); // one metric line per provider call: provider, op, status, ms, retries
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
+    // ---- ATL-122/123 begin: CRM status, the bid's opportunity outcome, and the approved CRM note. -------------------------------------------------
+    // /api/crm/status is config only (no CRM call, no rate-limit count). The two bid routes need the bid, which lives in the library object, so they
+    // read it there with the caller's own verified identity (the library's bid access rules decide, not this Worker). The write is the only place
+    // addOpportunityNote is reached: a signed-in presales, reviewer or admin, origin and CSRF, CRM_WRITE_ENABLED=1, the CRM tenant gate, a digest
+    // that must equal the note the library rebuilds now, the crm-write bucket, one call, never retried, one audit line (no note text).
+    // No API or MCP caller, and no tool, has a path here: those ingresses do not route to this block and the sign-in above is a person's.
+    const crmBid = /^\/api\/library\/bids\/([^/]+)\/(crm|crm-note)\/?$/.exec(url.pathname);
+    if (url.pathname === '/api/crm/status' || crmBid) {
+      const writing = crmBid?.[2] === 'crm-note';
+      if (request.method !== (writing ? 'POST' : 'GET')) return json(env, { error: 'Not found.' }, 404);
+      if (!['admin', 'presales', 'reviewer'].includes(role) || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'The CRM is for pre-sales, reviewers and admins.' }, 403); }
+      if (writing) { const refused = sessionGuard(); if (refused) return refused; }
+      if (writing && env.CRM_WRITE_ENABLED !== '1') return json(env, crmWriteOff().body, 503, { 'Cache-Control': 'no-store' });
+      const wrongCrmTenant = crmTenantRefusal(env, tenant);
+      if (wrongCrmTenant) { slog.log('access_denied', 'CRM_TENANT', wrongCrmTenant.status); return json(env, wrongCrmTenant.body, wrongCrmTenant.status, { 'Cache-Control': 'no-store' }); }
+      if (!crmBid) return json(env, crmPublicStatus(env), 200, { 'Cache-Control': 'no-store' });
+      const libraryAs = (path, method, body) => {
+        const h = new Headers({ 'Content-Type': 'application/json' });
+        h.set('x-atlas-user', libraryUser); h.set('x-atlas-role', role); h.set('x-atlas-email', mail); h.set('x-atlas-tenant', tenant); h.set('x-atlas-tenant-enforced', tenantFlag);
+        h.set('x-atlas-idp', toB64url(JSON.stringify(entraDirect(env) ? nameClaims({ name: who.name }) : signinClaims(request))));
+        return libraryFetch(env, tenant, new Request(new URL(path, request.url), { method, headers: h, body }), slog);
+      };
+      const asked = async res => { let b = {}; try { b = await res.json(); } catch { b = {}; } return b; };
+      const relay = async res => { const b = await asked(res); return json(env, { error: typeof b.error === 'string' ? b.error.slice(0, 300) : 'The bid could not be read.' }, res.status >= 400 ? res.status : 502, { 'Cache-Control': 'no-store' }); };
+      const bidPath = '/api/library/bids/' + crmBid[1];
+      if (!writing) {
+        const res = await libraryAs(bidPath, 'GET');
+        if (!res.ok) return relay(res);
+        const ref = (await asked(res)).opportunityRef;
+        if (!ref || typeof ref.provider !== 'string' || typeof ref.id !== 'string') return json(env, { error: 'This bid has no CRM opportunity.', code: 'no_opportunity' }, 404, { 'Cache-Control': 'no-store' });
+        const plan = crmOutcomePlan(ref, env);
+        if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+        const limited = await spend('crm', limitOf(env, 'CRM_HOUR')); if (limited) return limited;
+        const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
+        return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+      }
+      // The browser sends the digest of the note it was shown and nothing else: the text, the stories and the reference are rebuilt by the library now.
+      const raw = await boundedText(request, 1024);
+      let sent; try { sent = raw == null ? null : JSON.parse(raw); } catch { sent = null; }
+      if (raw == null) return json(env, { error: 'Request too large.' }, 413);
+      const digest = sent && typeof sent === 'object' && !Array.isArray(sent) && typeof sent.digest === 'string' && /^[0-9a-f]{64}$/.test(sent.digest) ? sent.digest : '';
+      if (!digest) return json(env, { error: 'Send the digest of the note you approved.' }, 400);
+      const built = await libraryAs(bidPath + '/crm-note/preview', 'POST', '{}');
+      if (!built.ok) return relay(built);
+      const note = await asked(built), opp = note.opportunity;
+      if (typeof note.text !== 'string' || !note.text || typeof note.digest !== 'string' || !Array.isArray(note.storyIds) || typeof opp?.provider !== 'string' || typeof opp?.id !== 'string')
+        return json(env, { error: 'The note could not be prepared.' }, 502, { 'Cache-Control': 'no-store' });
+      if (note.digest !== digest) return json(env, { error: 'The shortlist changed after you prepared the note. Prepare it again and check it.', code: 'stale' }, 409, { 'Cache-Control': 'no-store' });
+      const plan = crmNoteSendPlan({ provider: opp.provider, id: opp.id }, note.text, env);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = await spend('crm-write', limitOf(env, 'CRM_WRITE_HOUR')); if (limited) return limited;
+      const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
+      slog.log('audit_crm_write', out.body.ok ? 'CRM_NOTE_SENT' : 'CRM_NOTE_FAILED', out.status, { ref: `${opp.provider}:${opp.id}`, ids: note.storyIds.join(','), digest });
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+    }
+    // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
     if (url.pathname === '/api/admin/scale') {

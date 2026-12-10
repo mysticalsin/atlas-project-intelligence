@@ -7,7 +7,8 @@
 // readable field, so a won stage that leaves probability below 100 reads as open); lost = an archived lead (active false, which
 // is why the search adds ['active','in',[true,false]]); `ilike` wildcard handling of % and _ inside the query (the domain is data,
 // never parsed as SQL by ATLAS); the record links /odoo/res.partner/<id> and /odoo/crm.lead/<id>; company_currency as a
-// many2one to res.currency whose name is the ISO code; the owner email (user_id gives a name only) is left empty.
+// many2one to res.currency whose name is the ISO code; the owner email (user_id gives a name only) is left empty. The account name is partner_id's display name (it can carry a
+// parent company or contact depending on the Odoo setup: UNVERIFIED).
 import { connectorFetch, baseUrl, requireWrite, notConfigured, notFound, listOf, urlOk, val } from './http.js';
 import { normaliseAccount, normaliseOpportunity, clampLimit, NUMERIC_ID, noteHtml } from './model.js';
 import { str } from '../util.js';
@@ -20,6 +21,7 @@ const text = v => (typeof v === 'string' ? v.replace(/<[^>]*>/g, ' ').replace(/\
 
 export default {
   id: P, label: 'Odoo',
+  validId: id => NUMERIC_ID.test(String(id ?? '')),
   needs(env) {
     return [!urlOk(P, val(env, 'ODOO_URL')) && 'ODOO_URL', !val(env, 'ODOO_API_KEY') && 'ODOO_API_KEY', val(env, 'ODOO_DATABASE') && !DB.test(val(env, 'ODOO_DATABASE')) && 'ODOO_DATABASE'].filter(Boolean);
   },
@@ -32,7 +34,7 @@ export default {
     const rpc = (op, model, method, args) => connectorFetch(deps, { provider: P, op, url: `${base}/json/2/${model}/${method}`, init: { method: 'POST', headers, body: JSON.stringify(args) } });
     const rows = async (...a) => listOf(await rpc(...a), P, a[0]);
     const account = r => r && normaliseAccount(P, { id: r.id, name: r.name, domain: r.website || '', industry: m2o(r.industry_id)[1], country: m2o(r.country_id)[1], url: r.id && `${base}/odoo/res.partner/${r.id}` });
-    const opportunity = r => r && normaliseOpportunity(P, { id: r.id, accountRef: m2o(r.partner_id)[0], name: r.name, stage: m2o(r.stage_id)[1], status: r.active === false ? 'lost' : Number(r.probability) >= 100 ? 'won' : 'open',
+    const opportunity = r => r && normaliseOpportunity(P, { id: r.id, accountRef: m2o(r.partner_id)[0], accountName: m2o(r.partner_id)[1], name: r.name, stage: m2o(r.stage_id)[1], status: r.active === false ? 'lost' : Number(r.probability) >= 100 ? 'won' : 'open',
       closeDate: r.date_deadline || '', amount: r.expected_revenue, currency: m2o(r.company_currency)[1], description: text(r.description), url: r.id && `${base}/odoo/crm.lead/${r.id}` });
     const need = (id, op) => { if (!NUMERIC_ID.test(String(id ?? ''))) throw notFound(P, op); return Number(id); };
     const one = async (op, model, id, fields, map) => { const r = map((await rows(op, model, 'read', { ids: [need(id, op)], fields }))[0]); if (!r) throw notFound(P, op); return r; };
