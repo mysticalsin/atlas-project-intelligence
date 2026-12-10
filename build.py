@@ -52,7 +52,7 @@ slots={'__CSS__':read_text(ROOT/'src/styles.css')+'\n'+read_text(ROOT/'src/voice
  # Bid proof, Ask ATLAS, trust and capture (T4) and the live story board (T5). Replaced last, so nothing inside them is re-expanded.
  '__POLICY__':'window.ATLAS_POLICY='+json.dumps({'NUMERIC_SRC':NUMERIC.pattern,'FIELDS':FIELDS,'TO_TOPIC':TO_TOPIC}).replace('</','<\\/'),
  '__BIDS_CORE__':read_text(ROOT/'src/bids-core.js'),
- '__WOW_UI__':'\n'.join(read_text(ROOT/'src'/n) for n in ('bids-ui.js','ask-ui.js','trust-ui.js')),
+ '__WOW_UI__':'\n'.join(read_text(ROOT/'src'/n) for n in ('crm-core.js','bids-ui.js','ask-ui.js','trust-ui.js')),
  '__BOARD_CORE__':read_text(ROOT/'src/storyboard-core.js'),
  '__BOARD_UI__':read_text(ROOT/'src/storyboard-ui.js'),
  # Zero-setup start and the profile (WOW_ZERO_CONFIG): the live address, the auth helper and the profile. Replaced last.

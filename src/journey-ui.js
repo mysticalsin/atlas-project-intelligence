@@ -107,6 +107,68 @@ function scalePanel(){
   }catch(e){out.replaceChildren(banner('warn',e.message||'Scale signals failed.'));}}
  go.addEventListener('click',load);
  return {el:h('div',{},[h('div',{class:'filters'},[go]),out]),show:load};}
+// ATL-120/122: the Integrations tab. Reads GET /api/admin/integrations once on first show. Rows come from AtlasCrm.integrationRows, which keeps only
+// the status, the setting NAMES and a short code. Every string is set with textContent. The CRM row can test the connection: one POST per click, never retried.
+function integrationsPanel(){
+ const C=window.AtlasCrm,out=h('div',{id:'integOut'});
+ let loaded=false,loading=false,ctl=null,test={stop(){}};
+ function shake(el){el.classList.add('studio-invalid','studio-shake');el.addEventListener('animationend',()=>el.classList.remove('studio-shake'),{once:true});}
+ function crmTest(){
+  let st=C.asyncInitial(),tctl=null;
+  const btn=h('button',{class:'btn',type:'button',text:'Test connection'});
+  const res=h('span',{class:'integ-result tiny','aria-live':'polite',role:'status'});
+  const last=h('span',{class:'tiny muted'});
+  btn.addEventListener('click',async()=>{
+   const go=C.asyncTransition(st,{type:'start'});
+   if(go.ignored||!go.ok)return;
+   st=go.state;btn.disabled=true;btn.setAttribute('aria-busy','true');res.classList.remove('studio-invalid');res.textContent='Testing…';tctl=new AbortController();
+   let done;
+   try{
+    const b=await app().bootInfo();
+    const r=await window.AtlasAuth.fetch('/api/admin/integrations/crm/test',{method:'POST',headers:{'X-Atlas-CSRF':b.csrf||''},signal:tctl.signal});
+    const body=await r.json().catch(()=>null);
+    if(r.ok&&body&&body.ok===true)done=C.asyncTransition(st,{type:'succeed',result:body});
+    else done=C.asyncTransition(st,{type:'fail',code:body&&typeof body.code==='string'?body.code:r.status===503?'not_configured':r.status===403?'forbidden':'upstream'});
+   }catch(e){
+    done=e&&e.name==='AbortError'?C.asyncTransition(st,{type:'abort'}):C.asyncTransition(st,{type:'fail',code:'upstream'});
+   }
+   tctl=null;
+   if(done.ok){st=done.state;
+    if(st.status==='ok'){res.textContent=C.testResultText(st.result);last.textContent='last: '+C.testResultText(st.result);}
+    else if(st.status==='error'){res.textContent=st.code;last.textContent='last: '+st.code;res.classList.add('studio-invalid');shake(res);}
+    else res.textContent='';
+    st=C.asyncTransition(st,{type:'reset'}).state; // back to idle: the next click is a fresh, deliberate test
+   }
+   btn.disabled=false;btn.removeAttribute('aria-busy');
+  });
+  return {nodes:[btn,res,last],abort(){if(tctl)tctl.abort();}};}
+ function paintRow(r){
+  const mark={on:'● ',off:'— ',needs_it:'○ ',error:'! '}[r.status]||'';
+  const name=h('div',{class:'integ-name'},[h('b',{text:r.label}),h('span',{class:'tiny muted',text:r.detail})]);
+  const status=h('span',{class:'pill integ-status',role:'status',text:mark+r.word+(r.status==='error'&&r.code?' · '+r.code:'')});
+  const extra=h('div',{class:'integ-extra'});
+  if(r.needs.length){const n=h('span',{class:'integ-needs'});for(const k of r.needs)n.append(h('code',{text:k}));extra.append(h('span',{class:'tiny',text:'Needs from IT:'}),n);}
+  if(r.writeLabel)extra.append(h('span',{class:'tiny muted integ-write',text:r.writeLabel}));
+  if(r.test){const t=crmTest();test=t;extra.append(...t.nodes);}
+  return h('li',{class:'integ-row','data-integ':r.id,'data-status':r.status},[name,status,extra]);}
+ async function load(){
+  if(loaded||loading)return;loading=true;
+  out.replaceChildren(h('p',{role:'status',text:'Loading…'}));
+  ctl=new AbortController();
+  try{
+   const r=await window.AtlasAuth.fetch('/api/admin/integrations',{headers:{Accept:'application/json'},signal:ctl.signal});
+   const d=await r.json().catch(()=>null);
+   if(!r.ok)throw Error(d&&typeof d.error==='string'?d.error:'Integrations could not be read.');
+   const rows=C.integrationRows(d),list=h('ul',{class:'integ-list',id:'integList'});
+   for(const row of rows)list.append(paintRow(row));
+   out.replaceChildren(rows.length?list:h('p',{text:'The server reported no integrations.'}),
+    h('p',{class:'tiny muted',text:'Write-back is a deployment setting (CRM_WRITE_ENABLED), not a switch here. Turning it on goes through IT and the deploy gate.'}));
+   loaded=true;
+  }catch(e){if(!(e&&e.name==='AbortError'))out.replaceChildren(banner('warn',e.message||'Integrations could not be read.'));}
+  finally{loading=false;ctl=null;}}
+ const refresh=h('button',{class:'btn',type:'button',text:'Refresh'});
+ refresh.addEventListener('click',()=>{loaded=false;load();});
+ return {el:h('div',{},[h('div',{class:'filters'},[refresh]),out]),show:load,hide(){if(ctl)ctl.abort();test.abort&&test.abort();}};}
 async function renderAdmin(){const root=$('admin');if(!root)return;
  let metricsView=initialAdminMetrics();
  root.replaceChildren(h('p',{text:'Loading admin metrics…'}));
@@ -146,13 +208,14 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
  const TABS=[{id:'ops',label:'Operations',title:'Operations.',intro:'Pseudonymous counts. Tokens are actual only when a provider returned them.',hash:'#admin'},
   {id:'studio',label:'Interaction Studio',title:'Interaction Studio.',intro:'Change how Atlas interviews without a deploy. Every change is a draft, tested before anyone hears it.',hash:'#admin/studio'},
   {id:'health',label:'Voice health',title:'Voice health.',intro:'How voice interviews ran, by version. Numbers only.',hash:'#admin/health'},
-  {id:'scale',label:'Scale',title:'Scale.',intro:'How near ATLAS is to each measured limit. Numbers only. Not measured yet means no data, never healthy.',hash:'#admin/scale'}];
+  {id:'scale',label:'Scale',title:'Scale.',intro:'How near ATLAS is to each measured limit. Numbers only. Not measured yet means no data, never healthy.',hash:'#admin/scale'},
+  {id:'integrations',label:'Integrations',title:'Integrations.',intro:'What ATLAS is connected to, and what IT still has to provide. Names only; secrets are never shown.',hash:'#admin/integrations'}];
  const title=h('h1',{id:'adminTitle',text:TABS[0].title}),intro=h('p',{text:TABS[0].intro});
  const tablist=h('div',{role:'tablist','aria-label':'Admin sections',id:'adminTabs',class:'admin-tabs'});
  const panels={},tabEls={};
  const ui=window.AtlasStudioUI;
- const scale=scalePanel();
- const body={ops:[h('div',{class:'filters'},[range,bucket,go,exp]),out],studio:[],health:[],scale:[scale.el]};
+ const scale=scalePanel(),integ=integrationsPanel();
+ const body={ops:[h('div',{class:'filters'},[range,bucket,go,exp]),out],studio:[],health:[],scale:[scale.el],integrations:[integ.el]};
  for(const t of TABS){
   const tab=h('button',{type:'button',role:'tab',id:'adminTab-'+t.id,'aria-controls':'adminPanel-'+t.id,class:'btn',text:t.label});
   tab.addEventListener('click',()=>select(t.id,true));tabEls[t.id]=tab;tablist.append(tab);
@@ -168,6 +231,7 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   if(location.hash!==t.hash&&(/^#admin/.test(location.hash)||t.id!=='ops'))try{history.replaceState(null,'',location.pathname+location.search+t.hash);}catch(e){}
   if(focus)tabEls[t.id].focus();
   if(t.id==='scale')scale.show();
+  if(t.id==='integrations')integ.show();else integ.hide();
   if(t.id==='studio'||t.id==='health'){
    if(!ui){panels[t.id].replaceChildren(banner('warn','This page build does not include the '+t.label+' panel.'));return;}
    const inst=ui[t.id]();if(!shown[t.id]){panels[t.id].replaceChildren(inst.el);shown[t.id]=true;}inst.show(boot);
@@ -179,7 +243,7 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   if(to<0)return;e.preventDefault();select(TABS[to].id,true);
  });
  root.replaceChildren(h('div',{class:'journey-head'},[h('div',{},[h('p',{class:'eyebrow',text:'ADMIN ONLY'}),title,intro]),personaBar()]),tablist,...TABS.map(t=>panels[t.id]));
- select(location.hash==='#admin/studio'?'studio':location.hash==='#admin/health'?'health':location.hash==='#admin/scale'?'scale':'ops',false);
+ select(location.hash==='#admin/studio'?'studio':location.hash==='#admin/health'?'health':location.hash==='#admin/scale'?'scale':location.hash==='#admin/integrations'?'integrations':'ops',false);
  load();}
 function render(view){if(view==='admin')renderAdmin();else renderJourney();}
 async function revealAdmin(){try{const b=await window.AtlasAuth?.boot?.();const n=$('adminNav');if(n)n.hidden=b?.libraryRole!=='admin';}catch{}}

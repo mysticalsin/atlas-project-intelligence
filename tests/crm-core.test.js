@@ -1,0 +1,200 @@
+// ATL-120/122: pure logic for the admin Integrations tab and the bid "Start from a CRM opportunity" panel. No DOM, no network.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const C = require('../src/crm-core.js');
+
+test('async machine: idle -> loading -> ok|error -> idle, and a second start while loading is ignored', () => {
+  const s = C.asyncInitial();
+  assert.equal(s.status, 'idle');
+  const r = C.asyncTransition(s, { type: 'start' });
+  assert.equal(r.state.status, 'loading'); assert.deepEqual(r.effects, ['fetch']);
+  const again = C.asyncTransition(r.state, { type: 'start' });
+  assert.equal(again.ignored, true); assert.equal(again.state.status, 'loading'); assert.deepEqual(again.effects, []);
+  const ok = C.asyncTransition(r.state, { type: 'succeed', result: { ms: 212 } });
+  assert.equal(ok.state.status, 'ok'); assert.deepEqual(ok.state.result, { ms: 212 });
+  const err = C.asyncTransition(r.state, { type: 'fail', code: 'auth' });
+  assert.equal(err.state.status, 'error'); assert.equal(err.state.code, 'auth');
+  assert.equal(C.asyncTransition(ok.state, { type: 'reset' }).state.status, 'idle');
+  assert.equal(C.asyncTransition(err.state, { type: 'reset' }).state.status, 'idle');
+  assert.equal(C.asyncTransition(ok.state, { type: 'start' }).state.status, 'loading'); // a new run after a result is allowed
+});
+
+test('async machine: abort returns loading to idle; every other pair is illegal and changes nothing', () => {
+  const loading = { status: 'loading' };
+  assert.equal(C.asyncTransition(loading, { type: 'abort' }).state.status, 'idle');
+  for (const st of ['idle', 'ok', 'error']) {
+    for (const type of ['succeed', 'fail', 'abort']) {
+      const r = C.asyncTransition({ status: st }, { type, code: 'x' });
+      assert.equal(r.ok, false, st + '+' + type); assert.equal(r.state.status, st);
+    }
+  }
+  assert.equal(C.asyncTransition({ status: 'idle' }, { type: 'reset' }).state.status, 'idle');
+  assert.equal(C.asyncTransition({ status: 'loading' }, { type: 'reset' }).ok, false);
+  assert.equal(C.asyncTransition({ status: 'bogus' }, { type: 'start' }).ok, false);
+  assert.equal(C.asyncTransition(loading, { type: 'nope' }).ok, false);
+});
+
+test('error codes are short tokens only; anything else collapses to "upstream"', () => {
+  assert.equal(C.safeCode('rate_limited'), 'rate_limited');
+  assert.equal(C.safeCode('auth'), 'auth');
+  assert.equal(C.safeCode('Bearer abc.def.ghi'), 'upstream');
+  assert.equal(C.safeCode('x'.repeat(40)), 'upstream');
+  assert.equal(C.safeCode(undefined), 'upstream');
+  assert.equal(C.safeCode(42), 'upstream');
+});
+
+test('test result text: ok · N ms, or the code', () => {
+  assert.equal(C.testResultText({ ok: true, ms: 212 }), 'ok · 212 ms');
+  assert.equal(C.testResultText({ ok: true, ms: 'abc' }), 'ok');
+  assert.equal(C.testResultText({ ok: false, code: 'timeout' }), 'timeout');
+  assert.equal(C.testResultText({ ok: false, code: '<img src=x>' }), 'upstream');
+  assert.equal(C.testResultText(null), 'upstream');
+});
+
+test('setting names: only UPPER_SNAKE tokens survive, deduped, never prose or values', () => {
+  assert.deepEqual(C.settingNames(['TEAMS_APP_ID', 'TEAMS_BOT_SECRET']), ['TEAMS_APP_ID', 'TEAMS_BOT_SECRET']);
+  assert.deepEqual(C.settingNames(['from Mantu IT: DNA_PROFILE_URL, DNA_FIELD_MAP, the secret DNA_API_KEY and, if not Authorization, DNA_AUTH_HEADER']),
+    ['DNA_PROFILE_URL', 'DNA_FIELD_MAP', 'DNA_API_KEY', 'DNA_AUTH_HEADER']);
+  assert.deepEqual(C.settingNames(['CRM_PROVIDER', 'CRM_PROVIDER']), ['CRM_PROVIDER']);
+  assert.deepEqual(C.settingNames(['sk-live-0123456789abcdef', 'eyJhbGciOi.payload.sig']), []);
+  assert.deepEqual(C.settingNames('nope'), []);
+  assert.equal(C.settingNames(Array.from({ length: 30 }, (_, i) => 'SETTING_' + String.fromCharCode(65 + (i % 26)) + i)).length, 12);
+});
+
+test('provider label', () => {
+  assert.equal(C.providerLabel('dynamics'), 'Dynamics 365');
+  assert.equal(C.providerLabel('salesforce'), 'Salesforce');
+  assert.equal(C.providerLabel('hubspot'), 'HubSpot');
+  assert.equal(C.providerLabel('odoo'), 'Odoo');
+  assert.equal(C.providerLabel('rest'), 'Generic REST');
+  assert.equal(C.providerLabel(''), '');
+  assert.equal(C.providerLabel('<b>x</b>'), '');
+});
+
+const REPORT = {
+  crm: { provider: 'dynamics', status: 'on', reason: '', needs: [], capabilities: ['accounts.read', 'opportunities.read'] },
+  teams: { status: 'BLOCKED_EXTERNAL', needs: ['TEAMS_APP_ID', 'TEAMS_BOT_SECRET'] },
+  directory: { push: { status: 'BLOCKED_EXTERNAL', reason: 'x', needs: ['DIRECTORY_PUSH_SECRET'] }, pull: { status: 'on', placeholder: 'email', header: 'Authorization', map: { name: 'a' } } },
+};
+
+test('rows: only what the server sent, status words, no values from the report leak through', () => {
+  const rows = C.integrationRows(REPORT);
+  assert.deepEqual(rows.map(r => r.id), ['crm', 'teams', 'dir-push', 'dir-pull']);
+  const crm = rows[0];
+  assert.equal(crm.word, 'On'); assert.equal(crm.status, 'on'); assert.equal(crm.test, true);
+  assert.equal(crm.detail, 'Dynamics 365'); assert.equal(crm.writeLabel, 'write off');
+  const teams = rows[1];
+  assert.equal(teams.word, 'Needs IT'); assert.deepEqual(teams.needs, ['TEAMS_APP_ID', 'TEAMS_BOT_SECRET']); assert.equal(teams.test, false);
+  assert.equal(rows[3].word, 'On');
+  assert.equal(JSON.stringify(rows).includes('Authorization'), false);
+  assert.equal(JSON.stringify(rows).includes('"map"'), false);
+});
+
+test('rows: CRM off, needs IT, error, write on', () => {
+  const off = C.integrationRows({ crm: { provider: '', status: 'off', reason: 'CRM_PROVIDER is not set.', needs: [], capabilities: [] } });
+  assert.equal(off.length, 1); assert.equal(off[0].word, 'Off'); assert.equal(off[0].status, 'off'); assert.equal(off[0].test, false); assert.equal(off[0].writeLabel, '');
+  const needs = C.integrationRows({ crm: { provider: 'salesforce', status: 'BLOCKED_EXTERNAL', needs: ['SALESFORCE_INSTANCE_URL'], capabilities: [] } })[0];
+  assert.equal(needs.word, 'Needs IT'); assert.deepEqual(needs.needs, ['SALESFORCE_INSTANCE_URL']); assert.equal(needs.test, false);
+  const bad = C.integrationRows({ crm: { provider: 'odoo', status: 'error', code: 'auth', needs: [] } })[0];
+  assert.equal(bad.word, 'Error'); assert.equal(bad.code, 'auth');
+  const w = C.integrationRows({ crm: { provider: 'hubspot', status: 'on', capabilities: ['accounts.read', 'notes.write'] } })[0];
+  assert.equal(w.writeLabel, 'write on, approval per note');
+  const unknown = C.integrationRows({ crm: { provider: 'odoo', status: 'weird' } })[0];
+  assert.equal(unknown.word, 'Error'); assert.equal(unknown.code, 'upstream'); // an unrecognised status is never shown as On
+});
+
+test('rows: a missing or malformed report gives no rows', () => {
+  assert.deepEqual(C.integrationRows(null), []);
+  assert.deepEqual(C.integrationRows('x'), []);
+  assert.deepEqual(C.integrationRows({}), []);
+  assert.deepEqual(C.integrationRows({ crm: 'on' }), []);
+});
+
+test('who may use the CRM panel', () => {
+  for (const r of ['presales', 'reviewer', 'admin']) assert.equal(C.canUseCrm(r), true, r);
+  for (const r of ['consultant', 'plain', '', undefined, null, 'owner']) assert.equal(C.canUseCrm(r), false, String(r));
+});
+
+test('prefill button: role AND CRM on', () => {
+  assert.equal(C.showPrefill('admin', 'on'), true);
+  assert.equal(C.showPrefill('presales', 'on'), true);
+  assert.equal(C.showPrefill('presales', 'off'), false);
+  assert.equal(C.showPrefill('presales', 'unknown'), false);
+  assert.equal(C.showPrefill('consultant', 'on'), false);
+});
+
+test('query rule: 2 to 100 characters after trimming', () => {
+  assert.equal(C.queryOk('a'), false);
+  assert.equal(C.queryOk(' a '), false);
+  assert.equal(C.queryOk('ab'), true);
+  assert.equal(C.queryOk('x'.repeat(100)), true);
+  assert.equal(C.queryOk('x'.repeat(101)), false);
+  assert.equal(C.queryOk(undefined), false);
+  assert.equal(C.clampQuery('x'.repeat(150)).length, 100);
+});
+
+const OPP = { ref: { provider: 'dynamics', id: '11111111-2222-3333-4444-555555555555' }, accountRef: 'dynamics:aaa', name: 'Claims modernisation', stage: 'Proposal', status: 'open', closeDate: '2027-03-31', amount: 1200000, currency: 'EUR', description: 'Insurer needs faster claims handling.', url: 'https://crm.example/o/1' };
+
+test('result line: name · account · stage · close date, only the parts present', () => {
+  assert.equal(C.opportunityLine(OPP), 'Claims modernisation · Proposal · 2027-03-31');
+  assert.equal(C.opportunityLine({ ...OPP, accountName: 'Acme Insurance' }), 'Claims modernisation · Acme Insurance · Proposal · 2027-03-31');
+  assert.equal(C.opportunityLine({ ref: { provider: 'odoo', id: '7' }, name: 'Only name' }), 'Only name');
+  assert.equal(C.opportunityLine(null), '');
+});
+
+test('results are capped at 10 and malformed items dropped', () => {
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...OPP, ref: { provider: 'dynamics', id: String(i) }, name: 'Opp ' + i }));
+  const out = C.cleanResults({ items: [...many, null, { name: 'no ref' }, { ref: 'dynamics:str', name: 'string ref' }, 'x'] });
+  assert.equal(out.length, 10);
+  assert.deepEqual(C.cleanResults(null), []);
+  assert.deepEqual(C.cleanResults({ items: 'x' }), []);
+});
+
+test('prefill: brief from the description, prospect from the account name when sent, close date, banner, reference only', () => {
+  const p = C.prefillFromOpportunity(OPP);
+  assert.match(p.brief, /^Insurer needs faster claims handling\./);
+  assert.match(p.brief, /Expected close date: 2027-03-31/);
+  assert.equal(p.prospect, '');
+  assert.equal(p.banner, 'Prefilled from Dynamics 365 opportunity Claims modernisation. Check before saving.');
+  assert.deepEqual(p.opportunityRef, OPP.ref); // exactly {provider, id}, nothing else
+  assert.equal(JSON.stringify(p).includes('crm.example'), false); // never the record's url, amount or the raw record
+  assert.equal(JSON.stringify(p).includes('1200000'), false);
+  const q = C.prefillFromOpportunity({ ...OPP, accountName: 'Acme Insurance', description: '', closeDate: '' });
+  assert.equal(q.prospect, 'Acme Insurance'); assert.equal(q.brief, '');
+  assert.equal(C.prefillFromOpportunity({ name: 'x' }), null); // no ref, nothing to store
+  assert.equal(C.prefillFromOpportunity({ name: 'x', ref: { provider: 'odoo', id: '9' } }).banner, 'Prefilled from Odoo opportunity x. Check before saving.');
+  assert.deepEqual(C.prefillFromOpportunity({ name: 'x', ref: { provider: 'odoo', id: '9', extra: 'secret' } }).opportunityRef, { provider: 'odoo', id: '9' });
+});
+
+test('merging into an existing brief appends rather than overwrites', () => {
+  assert.equal(C.mergeBrief('', 'New text'), 'New text');
+  assert.equal(C.mergeBrief('My own words', 'New text'), 'My own words\n\nNew text');
+  assert.equal(C.mergeBrief('My own words', ''), 'My own words');
+});
+
+test('error copy for the prefill panel', () => {
+  assert.equal(C.searchErrorText('rate_limited'), 'CRM is not reachable right now (rate_limited). Type the brief instead.');
+  assert.equal(C.searchErrorText('<x>'), 'CRM is not reachable right now (upstream). Type the brief instead.');
+});
+
+test('keyboard: arrows move and wrap, Enter selects, Escape closes', () => {
+  assert.deepEqual(C.keyNav(-1, 'ArrowDown', 3), { index: 0, action: 'move' });
+  assert.deepEqual(C.keyNav(2, 'ArrowDown', 3), { index: 0, action: 'move' });
+  assert.deepEqual(C.keyNav(0, 'ArrowUp', 3), { index: 2, action: 'move' });
+  assert.deepEqual(C.keyNav(-1, 'ArrowUp', 3), { index: 2, action: 'move' });
+  assert.deepEqual(C.keyNav(1, 'Enter', 3), { index: 1, action: 'select' });
+  assert.deepEqual(C.keyNav(-1, 'Enter', 3), { index: -1, action: 'none' });
+  assert.deepEqual(C.keyNav(1, 'Escape', 3), { index: -1, action: 'close' });
+  assert.deepEqual(C.keyNav(0, 'ArrowDown', 0), { index: -1, action: 'none' });
+  assert.deepEqual(C.keyNav(0, 'a', 3), { index: 0, action: 'none' });
+});
+
+test('probe outcome: how the page learns CRM status without admin rights', () => {
+  assert.equal(C.probeStatus(200, {}), 'on');
+  assert.equal(C.probeStatus(503, { status: 'BLOCKED_EXTERNAL' }), 'off');
+  assert.equal(C.probeStatus(503, { code: 'not_configured' }), 'off');
+  assert.equal(C.probeStatus(403, {}), 'off');
+  assert.equal(C.probeStatus(429, { code: 'rate_limited' }), 'on'); // configured, just busy
+  assert.equal(C.probeStatus(502, { code: 'auth' }), 'on'); // configured but failing; the panel shows the code
+  assert.equal(C.probeStatus(0, null), 'unknown');
+});

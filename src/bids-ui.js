@@ -14,7 +14,7 @@ const STATUS={in_review:'In review',needs_work:'Needs work',changes_requested:'C
 const FIT={'strong-contextual-fit':'JEV: strong contextual fit','partial-fit':'JEV: partial fit','poor-contextual-fit':'JEV: poor contextual fit','review-first':'JEV: review first'};
 const VCHIP={strong:'Strong proof',partial:'Partial',none:'No strong match',unranked:'Not ranked',empty_library:'Library empty'};
 const GAP_RESULT={answered_unverified:'answered · unverified',unknown:'answered: not known',deferred:'deferred',open:'not answered'};
-const S={built:false,boot:{},list:[],all:false,bid:null,picks:new Set(),onePager:null,editing:false,prospects:[],fileName:'',gapDetails:new Map(),seq:0};
+const S={built:false,boot:{},list:[],all:false,bid:null,picks:new Set(),onePager:null,editing:false,prospects:[],fileName:'',crm:null,crmRef:null,gapDetails:new Map(),seq:0};
 const verdictChip=v=>html`<span class="verdict-chip v-${VCHIP[v]?v:'pending'}">${VCHIP[v]||'Not matched yet'}</span>`;
 const say=(id,text)=>{const el=$(id);if(el)el.textContent=text||'';};
 async function ensure(){const b=await app().bootInfo();S.boot=b||{};const sec=$('bids');
@@ -29,6 +29,7 @@ function build(sec){S.built=true;const F=S.boot.features||{},rev=['admin','revie
 <label class="field-label" for="bidTitle">Internal title</label><input id="bidTitle" maxlength="140" autocomplete="off" aria-describedby="bidTitleHint"/><p class="hint" id="bidTitleHint">your full internal title; only you see it</p>
 <label class="field-label" for="bidAlias">Alias (required)</label><input id="bidAlias" maxlength="80" autocomplete="off" required="" aria-describedby="bidAliasHint"/><p class="hint" id="bidAliasHint">code name colleagues and AI see; no company names</p>
 <label class="field-label" for="bidProspects">Names to keep away from AI</label><div class="chip-input"><span class="chips" id="bidProspectChips"></span><input id="bidProspects" maxlength="120" autocomplete="off" placeholder="Type a name, then Enter" aria-describedby="bidProspectsHint"/></div><p class="hint" id="bidProspectsHint">company names and aliases to keep away from AI</p>
+<div class="crm-start" id="bidCrm" hidden=""></div>
 <label class="field-label" for="bidBrief">Customer brief</label><textarea id="bidBrief" rows="7" maxlength="60000" placeholder="Paste the brief, or upload it below."></textarea><p class="hint" id="bidBriefCount">0 / 60,000 characters</p>
 <label class="field-label" for="bidFile">Or upload the brief</label><input id="bidFile" type="file" accept="${accept}"/><p class="hint" id="bidFileHint">${F.pdfBriefs?'.txt, .md, .docx, .pptx or .pdf':'.txt, .md, .docx or .pptx'}, read in your browser${F.pdfBriefs?' (PDF text is extracted by ATLAS)':''}. Images are refused.</p>
 <button class="btn primary" id="bidCreate" type="submit">Create the bid</button>
@@ -49,7 +50,76 @@ function build(sec){S.built=true;const F=S.boot.features||{},rev=['admin','revie
  $('bidBrief').addEventListener('input',()=>say('bidBriefCount',$('bidBrief').value.length.toLocaleString()+' / 60,000 characters'));
  $('bidFile').addEventListener('change',onFile);
  window.AtlasAuth?.dirty(()=>!!$('bidBrief')?.value.trim()); // an unsent brief is never reloaded away by a re-sign-in (WOW_ZERO_CONFIG §3.7)
- renderDetail();}
+ renderDetail();initCrm();}
+// ---- Start from a CRM opportunity (ATL-122). Shown only for presales, reviewer or admin when the CRM is on. The form works without it.
+// An admin reads the integrations report (no CRM call). Anyone else cannot, so one read of the opportunities route (limit 1) tells the page:
+// 503 not_configured or 403 hides the button. Only the opportunity reference {provider,id} is kept on the draft; the rest lands in editable fields.
+const cel=(tag,attrs,kids)=>{const n=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k==='text')n.textContent=v;else if(v!=null)n.setAttribute(k,v);}for(const c of kids||[])n.append(c);return n;};
+async function crmStatus(role){const Crm=window.AtlasCrm,A=window.AtlasAuth;
+ try{
+  if(role==='admin'){const r=await A.fetch('/api/admin/integrations',{headers:{Accept:'application/json'}});if(!r.ok)return 'unknown';
+   const row=Crm.integrationRows(await r.json().catch(()=>null)).find(x=>x.id==='crm');return row&&row.status==='on'?'on':'off';}
+  const r=await A.fetch('/api/crm/opportunities?q=&limit=1',{headers:{Accept:'application/json'}});
+  return Crm.probeStatus(r.status,await r.json().catch(()=>null));
+ }catch{return 'unknown';}}
+async function initCrm(){const Crm=window.AtlasCrm,role=S.boot.libraryRole,host=$('bidCrm');
+ if(!Crm||!host||!Crm.canUseCrm(role))return;
+ if(S.crm===null)S.crm=crmStatus(role);
+ const status=await S.crm;
+ if(!Crm.showPrefill(role,status)||!$('bidCrm'))return;
+ mountCrm(host);}
+function clearCrmPrefill(){S.crmRef=null;const b=$('bidCrmBanner');if(b)b.remove();const p=$('bidCrmPanel');if(p)p.hidden=true;}
+function mountCrm(host){const Crm=window.AtlasCrm;
+ const open=cel('button',{class:'btn',type:'button',id:'bidCrmOpen','aria-expanded':'false','aria-controls':'bidCrmPanel',text:'Start from a CRM opportunity'});
+ const label=cel('label',{class:'field-label',for:'bidCrmQ',text:'Search CRM opportunities'});
+ const q=cel('input',{id:'bidCrmQ',type:'search',maxlength:String(Crm.MAX_Q),autocomplete:'off',role:'combobox','aria-autocomplete':'list','aria-expanded':'false','aria-controls':'bidCrmList',placeholder:'Opportunity name'});
+ const hint=cel('p',{class:'hint',id:'bidCrmHint',text:'At least 2 characters. Up to 10 matches. Arrow keys and Enter to choose, Escape to close.'});
+ const list=cel('ul',{class:'crm-results',id:'bidCrmList',role:'listbox','aria-label':'CRM opportunities'});
+ const msg=cel('p',{class:'tiny',id:'bidCrmMsg',role:'status','aria-live':'polite'});
+ const close=cel('button',{class:'btn',type:'button',id:'bidCrmClose',text:'Close'});
+ const panel=cel('div',{class:'crm-panel',id:'bidCrmPanel',hidden:''},[label,q,hint,list,msg,close]);
+ host.replaceChildren(open,panel);host.hidden=false;
+ let st=Crm.asyncInitial(),ctl=null,timer=null,items=[],idx=-1,seq=0;
+ const abort=()=>{clearTimeout(timer);if(ctl){ctl.abort();ctl=null;}if(st.status==='loading')st=Crm.asyncTransition(st,{type:'abort'}).state;};
+ const paintList=()=>{list.replaceChildren(...items.map((o,i)=>cel('li',{role:'presentation'},[cel('button',{type:'button',role:'option',id:'bidCrmOpt'+i,'data-i':String(i),'aria-selected':i===idx?'true':'false',tabindex:'-1',text:Crm.opportunityLine(o)})])));
+  q.setAttribute('aria-expanded',items.length?'true':'false');if(idx>=0)q.setAttribute('aria-activedescendant','bidCrmOpt'+idx);else q.removeAttribute('aria-activedescendant');};
+ const setIdx=i=>{idx=i;for(const b of list.querySelectorAll('button'))b.setAttribute('aria-selected',Number(b.dataset.i)===i?'true':'false');if(i>=0){q.setAttribute('aria-activedescendant','bidCrmOpt'+i);list.querySelector('#bidCrmOpt'+i)?.scrollIntoView?.({block:'nearest'});}else q.removeAttribute('aria-activedescendant');};
+ const error=code=>{items=[];idx=-1;paintList();msg.className='tiny crm-error';msg.textContent=Crm.searchErrorText(code);msg.classList.add('studio-shake');msg.addEventListener('animationend',()=>msg.classList.remove('studio-shake'),{once:true});};
+ async function search(){
+  const text=q.value.trim();
+  abort();
+  if(!Crm.queryOk(text)){items=[];idx=-1;paintList();msg.className='tiny';msg.textContent=text?'Type at least 2 characters.':'';st=Crm.asyncInitial();return;}
+  st=Crm.asyncTransition(st.status==='loading'?Crm.asyncInitial():st,{type:'start'}).state;
+  const mine=++seq;ctl=new AbortController();msg.className='tiny';msg.textContent='Searching…';
+  try{
+   const r=await window.AtlasAuth.fetch('/api/crm/opportunities?q='+encodeURIComponent(text)+'&limit='+Crm.MAX_RESULTS,{headers:{Accept:'application/json'},signal:ctl.signal});
+   const body=await r.json().catch(()=>null);
+   if(mine!==seq)return;
+   if(!r.ok){st=Crm.asyncTransition(st,{type:'fail',code:body&&typeof body.code==='string'?body.code:r.status===503?'not_configured':'upstream'}).state;error(st.code);st=Crm.asyncTransition(st,{type:'reset'}).state;return;}
+   items=Crm.cleanResults(body);idx=-1;st=Crm.asyncTransition(st,{type:'succeed',result:items.length}).state;st=Crm.asyncTransition(st,{type:'reset'}).state;
+   paintList();msg.className='tiny';msg.textContent=items.length?items.length+(items.length===1?' opportunity':' opportunities')+'.':'No opportunities match. Type the brief instead.';
+  }catch(e){if(e&&e.name==='AbortError'||mine!==seq)return;st=Crm.asyncTransition(st,{type:'fail',code:'upstream'}).state;error(st.code);st=Crm.asyncTransition(st,{type:'reset'}).state;}}
+ function choose(i){const p=Crm.prefillFromOpportunity(items[i]);if(!p)return;
+  abort();seq++;
+  const brief=$('bidBrief');brief.value=Crm.mergeBrief(brief.value,p.brief).slice(0,60000);brief.dispatchEvent(new Event('input',{bubbles:true}));
+  if(p.prospect&&!S.prospects.some(x=>x.toLowerCase()===p.prospect.toLowerCase())&&S.prospects.length<10){S.prospects.push(p.prospect.slice(0,120));renderProspects();}
+  S.crmRef=p.opportunityRef;
+  $('bidCrmBanner')?.remove();
+  const ban=cel('p',{class:'crm-banner pill',id:'bidCrmBanner',role:'status',text:p.banner});host.insertBefore(ban,panel);
+  panel.hidden=true;open.setAttribute('aria-expanded','false');items=[];idx=-1;paintList();q.value='';msg.textContent='';
+  brief.focus();}
+ open.addEventListener('click',()=>{const show=panel.hidden;panel.hidden=!show;open.setAttribute('aria-expanded',show?'true':'false');if(show)q.focus();else abort();});
+ close.addEventListener('click',()=>{abort();seq++;panel.hidden=true;open.setAttribute('aria-expanded','false');open.focus();});
+ q.addEventListener('input',()=>{clearTimeout(timer);abort();timer=setTimeout(search,300);});
+ q.addEventListener('keydown',e=>{
+  if(e.key==='Enter')e.preventDefault(); // never submit the bid form from the search box
+  const k=Crm.keyNav(idx,e.key,items.length);
+  if(k.action==='close'){e.preventDefault();abort();seq++;panel.hidden=true;open.setAttribute('aria-expanded','false');open.focus();}
+  else if(k.action==='move'){e.preventDefault();setIdx(k.index);}
+  else if(k.action==='select'){e.preventDefault();choose(k.index);}});
+ list.addEventListener('click',e=>{const b=e.target.closest('button[data-i]');if(b)choose(Number(b.dataset.i));});
+ // Leaving the Bids view or re-signing in must not leave a request running.
+ window.addEventListener('hashchange',abort);}
 // ---- new bid form
 function addProspect(){const el=$('bidProspects'),v=el.value.replace(/,+$/,'').trim().slice(0,120);el.value='';if(!v)return;
  if(S.prospects.length>=10){say('bidNewStatus','Up to 10 names. Remove one first.');return;}
@@ -80,8 +150,8 @@ async function create(e){e.preventDefault();addProspect();const title=$('bidTitl
  if(namesProspect(alias))return stop('bidAlias','The alias must not name the prospect.');
  if(brief.length<40)return stop('bidBrief','Paste the brief (at least 40 characters) or upload it.');
  const btn=$('bidCreate');btn.disabled=true;say('bidNewStatus','Reading the brief and listing what the bid must prove…');
- try{const bid=await app().libraryApi('/bids',{method:'POST',body:{title,alias,prospectNames:S.prospects.slice(0,10),briefText:brief.slice(0,60000),...(S.fileName?{fileName:S.fileName}:{})}});
-  $('bidNew').reset();S.prospects=[];S.fileName='';renderProspects();say('bidBriefCount','0 / 60,000 characters');say('bidNewStatus','');
+ try{const bid=await app().libraryApi('/bids',{method:'POST',body:{title,alias,prospectNames:S.prospects.slice(0,10),briefText:brief.slice(0,60000),...(S.crmRef?{opportunityRef:S.crmRef}:{}),...(S.fileName?{fileName:S.fileName}:{})}});
+  $('bidNew').reset();S.prospects=[];S.fileName='';clearCrmPrefill();renderProspects();say('bidBriefCount','0 / 60,000 characters');say('bidNewStatus','');
   show(bid);reveal();loadList();app().toast('Bid created. Check its requirements, then find proof.');}
  catch(err){say('bidNewStatus',err.message);}finally{btn.disabled=false;}}
 // ---- list and detail

@@ -622,23 +622,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 1003807,
-      "sha256": "1584d2ca4f485eb2a69346f8acd1818439225905d022f54c52988232b6c7f373"
+      "bytes": 1025842,
+      "sha256": "76724258e5e8632441336765232843dc3da93ea9c1d7039242ff85fa04a6ed3d"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 1003807,
-      "sha256": "1584d2ca4f485eb2a69346f8acd1818439225905d022f54c52988232b6c7f373"
+      "bytes": 1025842,
+      "sha256": "76724258e5e8632441336765232843dc3da93ea9c1d7039242ff85fa04a6ed3d"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 1003807,
-      "sha256": "1584d2ca4f485eb2a69346f8acd1818439225905d022f54c52988232b6c7f373"
+      "bytes": 1025842,
+      "sha256": "76724258e5e8632441336765232843dc3da93ea9c1d7039242ff85fa04a6ed3d"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 1003807,
-      "sha256": "1584d2ca4f485eb2a69346f8acd1818439225905d022f54c52988232b6c7f373"
+      "bytes": 1025842,
+      "sha256": "76724258e5e8632441336765232843dc3da93ea9c1d7039242ff85fa04a6ed3d"
     },
     {
       "path": "CLAUDE.md",
@@ -847,8 +847,8 @@
     },
     {
       "path": "build.py",
-      "bytes": 6507,
-      "sha256": "a6ac44039116e6dadb2283a9c50a3e407b944d6f54baef525d0700d4f0f2ce3d"
+      "bytes": 6521,
+      "sha256": "bf25e94cc6e3733b6d116932c00595c99055e010f105de31c11b68eba8957ea6"
     },
     {
       "path": "constraints-tested.txt",
@@ -1018,7 +1018,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 147,
-      "sha256": "cfcb946714946a20cdcb28aafaef2973c05ebd90bdfdc85f64a8cc3d89e99eff"
+      "sha256": "21aad0a86c6d08270fad82f130de07ceaa66b50006c35e0c8c45c95df774f272"
     },
     {
       "path": "deploy/cloudflare-edge/generated/WASM_SHA256.txt",
@@ -1193,7 +1193,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "a17a645d491826c9c86a3a4ff3411ac2a42ca8757e909c6b346e32bcf50cb332"
+      "sha256": "444cab56a96dc646c03ae5c506c577ed8e96f8b419d2ca2136b769d64218310f"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -3712,8 +3712,8 @@
     },
     {
       "path": "src/app.js",
-      "bytes": 147392,
-      "sha256": "7e0c35d6a7834b2a1d0758f25adbbf654fe6d966ef5f75357a89eeded17dc9dc"
+      "bytes": 147411,
+      "sha256": "74905779dc6542d7b8a428df7560e0a1ec99d83b9e05ca1c6afe6ab6fba69030"
     },
     {
       "path": "src/ask-ui.js",
@@ -3727,8 +3727,8 @@
     },
     {
       "path": "src/bids-ui.js",
-      "bytes": 38543,
-      "sha256": "1f57deae1dd36cf8bff6510c9d68070f8010ba564c6db9cbe6fcda899f5d0454"
+      "bytes": 45875,
+      "sha256": "93123cd8341ad6e70224fb4c522be60d6d0b74b47b055a45c15b2246ffe4fe41"
     },
     {
       "path": "src/charts.css",
@@ -3739,6 +3739,11 @@
       "path": "src/charts.js",
       "bytes": 56971,
       "sha256": "aada46b936099f53529e6bffb4e41ccb7b35d3d9249d236866dd4dbe999a89e5"
+    },
+    {
+      "path": "src/crm-core.js",
+      "bytes": 7332,
+      "sha256": "81e170ffb8e6d8f222536dce4282221161def3a4da706db73b8078ce7d35223b"
     },
     {
       "path": "src/docx.js",
@@ -3782,13 +3787,13 @@
     },
     {
       "path": "src/journey-ui.js",
-      "bytes": 23482,
-      "sha256": "2410529f682af646384aa04f2b7b41ee94d3d7dfc55b879c72b289c5f14e2d5e"
+      "bytes": 28355,
+      "sha256": "05bd4a5dd3080d56db312e7153c0dc2c7d29c0b59a0caa0892c5185ccfa5d231"
     },
     {
       "path": "src/journey.css",
-      "bytes": 11359,
-      "sha256": "9244d0e2a3dc7ff6f1817d556655c4b2b462396ac3f062b6c31a54e6f8d7c85d"
+      "bytes": 12921,
+      "sha256": "1a166c3fcd583e0e13e750abfcb03ad9251846f5ef922395dcad4dac081c6217"
     },
     {
       "path": "src/office.js",
@@ -3927,8 +3932,8 @@
     },
     {
       "path": "src/wow.css",
-      "bytes": 11283,
-      "sha256": "2b3f3996c9349bd5e3a9bb48838a5f2d0d81dd2773cd1d9d4f7f6a199fe440c6"
+      "bytes": 12199,
+      "sha256": "bd4ce92ec034c006e90ba1031de5295aa53de274d9d7a7e440f08dc817c7fd35"
     },
     {
       "path": "tests/RESULTS.json",
@@ -4004,6 +4009,16 @@
       "path": "tests/confirm_csp_browser.py",
       "bytes": 4584,
       "sha256": "433b08f8f9aa62ee4d0713937d0164ace1abd8c99bce350727581c9e4edd6e66"
+    },
+    {
+      "path": "tests/crm-core.test.js",
+      "bytes": 12503,
+      "sha256": "b05d93c48949070cd1f9e403a609864d8ebb3b80e10081627ea12787e256c5cf"
+    },
+    {
+      "path": "tests/crm_browser.js",
+      "bytes": 23912,
+      "sha256": "2167d25665beafe36f1679a5bd4d2276d9f12a79bab969025c5bd6b215dbe881"
     },
     {
       "path": "tests/csp_console_browser.py",
