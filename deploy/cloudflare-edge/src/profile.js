@@ -66,9 +66,31 @@ function profileRows(lib) {
 }
 // The one subject and tenant match. Export, erasure, read and write all use it. A blank tenant is not a match
 // for a verified tenant. Rows are newest parsed updated_at, then greatest rowid.
-export function profileSelection(lib, subject, tenant) {
+// A scan that selects for many subjects reads both tables once with profileIndex and passes it as `index`.
+// The rows, the folds and the order are the ones the unindexed call uses, so the answer is the same.
+export function profileIndex(lib) {
+  const bySubject = new Map(), collapsedBySubject = new Map();
+  const put = (map, row) => {
+    const key = profileFold(row.subject);
+    const list = map.get(key);
+    if (list) list.push(row); else map.set(key, [row]);
+  };
+  for (const row of profileRows(lib)) put(bySubject, row);
+  if (tableExists(lib, 'profile_collapsed')) for (const row of lib.rows('SELECT id, subject, tenant, reason FROM profile_collapsed')) put(collapsedBySubject, row);
+  return { bySubject, collapsedBySubject, hasCollapsed: tableExists(lib, 'profile_collapsed') };
+}
+export function profileSelection(lib, subject, tenant, index = null) {
   const wantSubject = profileFold(subject);
   const wantTenant = profileFold(tenant);
+  if (index) {
+    const rows = wantSubject ? index.bySubject.get(wantSubject) || [] : [];
+    const matched = rows.filter(row => profileFold(row.tenant) === wantTenant).sort(byNewestProfile);
+    const unscoped = wantTenant ? rows.filter(row => profileFold(row.tenant) === '') : [];
+    const collapsed = wantSubject && index.hasCollapsed
+      ? (index.collapsedBySubject.get(wantSubject) || []).filter(row => profileFold(row.tenant) === wantTenant || (wantTenant && profileFold(row.tenant) === ''))
+      : [];
+    return { matched, unscoped, collapsed };
+  }
   const rows = wantSubject ? profileRows(lib) : [];
   const sameSubject = row => profileFold(row.subject) === wantSubject;
   const matched = rows.filter(row => sameSubject(row) && profileFold(row.tenant) === wantTenant).sort(byNewestProfile);

@@ -5,13 +5,14 @@
 // BLOCKED_EXTERNAL; no other Worker response depends on any TEAMS_* var.
 // The bot never sends on its own: events are verified (teams.js), forwarded to the LibraryStore system word
 // `teams-event` (which dedupes and applies them), and a card action is answered in the HTTP 200 invoke response.
-import { verifyBotActivity, teamsClient, messageCard, teamsStatus, botAppId } from './teams.js';
+import { verifyBotActivity, teamsClient, messageCard, teamsStatus, botAppId, teamsTenantMismatch, TEAMS_TENANT_MISMATCH } from './teams.js';
 import { str } from './util.js';
 import { TENANT_ID, tenantEnforced } from './authz.js';
 import { TEAMS_JS } from '../teams/vendor/teams-js.mjs';
 import { baseSecurityHeaders } from './security-headers.js';
 import { htmlCsp, inlineScriptHashes } from './csp.js';
 import { auditKey } from './audit-chain.js';
+import { libraryStub } from './library-stub.js';
 
 const MAX_BODY = 262144;
 const BASE = baseSecurityHeaders();
@@ -28,6 +29,8 @@ export async function teamsRoutes(request, env = {}, { waitUntil = p => p } = {}
   void waitUntil; // nothing runs after the response: the invoke answer is part of it
   if (!configured(env)) return json({ error: 'Teams is not connected.', status: 'BLOCKED_EXTERNAL',
     reason: 'Teams is not connected: tenant app, bot credentials and TEAMS_* settings are missing.', needs: NEEDS }, 503);
+  // F7 enforced: in tenant routing the whole Teams surface stops on a tenant mismatch, before any body is read or object opened.
+  if (String(env.LIBRARY_ROUTING ?? '').trim().toLowerCase() === 'tenant' && teamsTenantMismatch(env)) return json({ error: TEAMS_TENANT_MISMATCH, code: 'TEAMS_TENANT_MISMATCH' }, 503);
   const url = new URL(request.url);
   if (url.pathname === '/teams/tab' && request.method === 'GET') return await tab(env, teamsJs);
   if (url.pathname === '/api/teams/messages' && request.method === 'POST') return messages(request, env, fetcher);
@@ -96,7 +99,9 @@ async function messages(request, env, fetcher) {
   // outreach and invitation ATLAS tenants to equal this forwarded value, and the actor's
   // directory tenant to equal the stored conversation tenant_id.
   if (enforced && !TENANT_ID.test(systemTenant)) return json({ error: 'ATLAS_SYSTEM_TENANT is missing or not a verified tenant id. This ingress will not run, and no tenant was taken from the request.' }, 503);
-  const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request(new URL('/api/library/teams-event', request.url), { method: 'POST',
+  let store;
+  try { store = libraryStub(env, enforced ? systemTenant : ''); } catch (e) { if (e?.name === 'LibraryRoutingError') return json({ error: e.message, code: e.code }, e.status); throw e; } // ATL-107
+  const res = await store.fetch(new Request(new URL('/api/library/teams-event', request.url), { method: 'POST',
     body: JSON.stringify(event), headers: { 'Content-Type': 'application/json', 'x-atlas-user': 'teams-bot', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': enforced ? systemTenant : '', 'x-atlas-tenant-enforced': enforced ? '1' : '0' } }));
   const out = await res.json().catch(() => ({}));
   if (!res.ok) return json({ error: 'The Teams event could not be recorded.' }, 502);

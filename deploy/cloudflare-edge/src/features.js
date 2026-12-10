@@ -4,6 +4,7 @@
 import * as bids from './bids.js';      import * as ask from './ask.js';        import * as winloop from './winloop.js';
 import * as gaps from './gaps.js';      import * as claims from './claims.js';  import * as outreach from './outreach.js';
 import { teamsStatus } from './teams.js';
+import { scoringConfigured } from './scoring-backend.js';
 import * as profile from './profile.js';
 
 // profile, people and directory (WOW_ZERO_CONFIG §6) work in both identity modes (keyed by x-atlas-user); externals get 403.
@@ -40,7 +41,7 @@ export async function featureRoutes(ctx, ready = readyOf) {
 export function flags(env = {}, ready = readyOf, { spokenAskApproved = SPOKEN_ASK_APPROVED } = {}) {
   const on = w => ready(w, env);
   return { bids: on('bids'), ask: on('ask'), spokenAsk: on('ask') && spokenAskApproved === true, wins: on('wins'),
-    customerJev: on('bids') && !!env.TYPESAFE_API_KEY, pdfBriefs: on('bids'),
+    customerJev: on('bids') && scoringConfigured(env), pdfBriefs: on('bids'),
     gaps: on('gaps'), gapInterview: on('gaps'), claims: on('claims'),
     clientConfirm: on('claims') && env.CLIENT_CONFIRM === '1' && !!env.EXTERNAL_EMAILS,
     outreach: on('outreach'), staffing: on('outreach'), teams: teamsStatus(env), phone: 'BLOCKED_EXTERNAL', profile: on('profile') };

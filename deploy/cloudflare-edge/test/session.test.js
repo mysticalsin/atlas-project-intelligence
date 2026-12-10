@@ -35,7 +35,8 @@ function harness(said = ['We cut triage time by about 40% after the rollout acro
 }
 const open = new Set();
 test.afterEach(async () => { for (const s of open) if (!s.finished) await s.end(false); open.clear(); clearPcmCache(); });
-const until = async (cond, n = 2000) => { for (let i = 0; i < n && !cond(); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
+// The turn budget alone raced the 25 ms provider timers on fast CI runners: wait at least 1 s of wall time as well.
+const until = async (cond, n = 2000) => { for (let i = 0, end = Date.now() + 1000; !cond() && (i < n || Date.now() < end); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
 
 test('full interview: opening, turn, transcript, evidence, guidance, notes', async () => {
   const h = harness();
@@ -1486,7 +1487,8 @@ test('gap: a still-thinking reply that asks the next item counts as asking it; a
 });
 
 // ---- Speaking well: phrasing, pipelined synthesis and diagnostics (numbers only) ----
-const named = (metrics, name) => metrics.filter(([n]) => n === name).map(([, v]) => v);
+// sid and cv ride on every metric line (ATL-61, voice-observability.test.js); these tests are about each metric's own fields.
+const named = (metrics, name) => metrics.filter(([n]) => n === name).map(([, { sid: _sid, cv: _cv, ...v }]) => v);
 
 test('phrasing: markup is never voiced but stays on screen; short sentences join the next piece; text travels with its audio', async () => {
   const h = harness([], calls => ({ async *chatStream(m) { calls.talker.push(m); yield* ['**Great.** ', 'That is clear. ', 'So it worked. ', 'Who measured the change before and after?', ' Ok.']; } }));

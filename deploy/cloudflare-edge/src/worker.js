@@ -4,8 +4,10 @@ import page from './atlas.html';
 import { handle, scheduled, workersAI } from './app.js';
 import { jevRanker } from './jev.js';
 import { Session } from './session.js';
+import { SessionSlot } from './session-slot.js';
 import { storyRater } from './rating.js';
 import { libraryRoutes } from './library-routes.js';
+import { alarm as maintenanceAlarm } from './maintenance.js';
 import { hindsight, recallQuery, memoryNote, jevRelevant } from './memory.js';
 import { memoryRoutes } from './memory-routes.js';
 import { resolveForInterview } from './gaps.js';
@@ -15,6 +17,13 @@ import { openDurableLibrary } from './library-store.js';
 import { limitRoute } from './ratelimit.js';
 import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
+import { postRun } from './voice-runs.js';
+import { resolveInteraction } from './interaction-runtime.js';
+import { HEARTBEAT_MS } from './voice-gate-core.js';
+import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
+import { routeTemplate } from './security-log.js';
+import { maybeRegister } from './tenant-registry.js';
+export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
 
 export default {
   fetch: (request, env, ctx) => handle(request, env, page, { waitUntil: p => ctx.waitUntil(p), log: line => console.log(line) }),
@@ -23,14 +32,14 @@ export default {
 };
 
 export class Interview extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.env = env; this.session = null; this.hs = hindsight(env); }
+  constructor(ctx, env) { super(ctx, env); this.env = env; this.slot = new SessionSlot(); this.hs = hindsight(env); }
 
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === '/api/limit') return limitRoute(request, this.ctx.storage);
     if (url.pathname === '/api/consent' && request.method === 'POST') {
       let wanted; try { wanted = await request.json(); } catch { return new Response(JSON.stringify({ error: 'Invalid JSON.' }), { status: 400, headers: { 'Content-Type': 'application/json' } }); }
-      const who = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', subj: request.headers.get('x-atlas-subj') || '' };
+      const who = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', subj: request.headers.get('x-atlas-subj') || '', tenant: request.headers.get('x-atlas-tenant') || '' };
       try {
         const state = await recordConsent(this.ctx.storage, this.env, who, wanted);
         return new Response(JSON.stringify(state), { headers: { 'Content-Type': 'application/json' } });
@@ -48,32 +57,46 @@ export class Interview extends DurableObject {
       metric('memory_recall', { ms: Date.now() - t0, found: n, kept: found.length, jev_checked: checked });
       return memoryNote(found);
     } : null;
+    // The verified identity the Worker forwarded (always overwritten there), for gap requests, the win hint and the interaction config.
+    const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
+    // ATL-66: the interaction config is resolved once, here, before the socket is accepted (so no client message can arrive before the listener
+    // exists), within 1,500 ms and never failing: published, else this object's last-known-good copy, else compiled v0. The Session pins it.
+    const interaction = await resolveInteraction({ env: this.env, identity, storage: this.ctx.storage });
     const pair = new WebSocketPair(), [client, server] = Object.values(pair);
     server.accept();
-    if (this.session && !this.session.finished) {
-      // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a
-      // stale session must never block the person from starting again.
-      await this.session.fail('This interview continued in another window. Nothing was approved.', 'voice-contract');
-    }
-    // The verified identity the Worker forwarded (always overwritten there), for gap requests and the win hint.
-    const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
-    const session = new Session({
+    // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a stale session must never block
+    // the person from starting again. Replacement is serialised (session-slot.js): two connects can never both install a session.
+    const REPLACED = 'This interview continued in another window. Nothing was approved.';
+    // ATL-109: the lease the Worker took from the voice gate. Heartbeat every HEARTBEAT_MS while the session lives; give it back once
+    // when the session ends or the socket closes. A replaced window holds a stale token, so its release and heartbeats change nothing.
+    const lease = request.headers.get('x-atlas-lease') || '', leaseId = request.headers.get('x-atlas-lease-id') || '';
+    const gateCall = op => this.env.VOICE_GATE.get(this.env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/' + op, { method: 'POST', body: JSON.stringify({ id: leaseId, token: lease }), headers: { 'content-type': 'application/json' } }));
+    let beat = null, given = false;
+    const giveBack = () => { clearInterval(beat); if (given || !lease || !this.env.VOICE_GATE) return; given = true; this.ctx.waitUntil(gateCall('release').catch(() => {})); };
+    const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
-      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory,
+      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory, interaction,
       metric: (name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })),
       gaps: this.env.LIBRARY ? id => resolveForInterview(this.env, identity, id) : null,
       winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
-    });
-    this.session = session;
+      // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
+      sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
+    }), REPLACED);
+    if (!session) { // a newer window connected while this one waited: this one is refused, never a second live interview
+      giveBack();
+      try { server.send(JSON.stringify({ type: 'error', message: REPLACED, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }
+      return new Response(null, { status: 101, webSocket: client });
+    }
     server.addEventListener('message', e => {
       try {
         if (typeof e.data === 'string') session.onText(e.data);
         else session.onBinary(new Uint8Array(e.data));
-      } catch { session.fail('The session stopped safely. No story was approved.', 'voice-failed'); }
+      } catch { session.fail('The session stopped safely. No story was approved.', 'voice-failed', 'exception'); }
     });
-    server.addEventListener('close', () => { if (!session.finished) session.end(false); });
-    server.addEventListener('error', () => { if (!session.finished) session.end(false); });
+    if (lease && this.env.VOICE_GATE) beat = setInterval(() => { if (session.finished) giveBack(); else this.ctx.waitUntil(gateCall('heartbeat').catch(() => {})); }, HEARTBEAT_MS);
+    server.addEventListener('close', () => { giveBack(); if (!session.finished) session.end(false, 'socket_close'); });
+    server.addEventListener('error', () => { giveBack(); if (!session.finished) session.end(false, 'socket_error'); });
     return new Response(null, { status: 101, webSocket: client });
   }
 }
@@ -84,8 +107,26 @@ export class LibraryStore extends DurableObject {
     super(ctx, env);
     this.env = env;
     const ai = workersAI(env);
+    this.meter = newMeter(); // ATL-113: statements and rows read by the current request
+    this.regMemo = { day: '' }; // ATL-107: the UTC day this object last told the registry about itself
     this.lib = openDurableLibrary(ctx, env, { complete: messages => ai.complete(messages), embed: text => ai.embed(text),
-      readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env) }); // JEV only with TYPESAFE_API_KEY
+      readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env),
+      vectors: env.VECTORS || null, vectorDimensions: Number(env.EMBED_DIMENSIONS) || 1024, vectorWake: p => ctx.waitUntil(p) }); // JEV only with TYPESAFE_API_KEY; ATL-104 Vectorize binding (absent: scan path)
+    this.lib.observe(this.meter);
   }
-  fetch(request) { return libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage }); }
+  // ATL-113: every request lands in the in-memory ring (duration, rows read); a sampled one (TELEMETRY_SAMPLE, default 1%) also writes one metric line.
+  async fetch(request) {
+    const t0 = Date.now(); this.meter.statements = 0; this.meter.rows = 0;
+    maybeRegister(this.env, request, this.regMemo, p => this.ctx.waitUntil(p)); // ATL-107: tenant routing only; once a day per object; best effort
+    try { return await libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage, abort: () => this.ctx.abort('ATL-112 point-in-time restore') }); }
+    finally {
+      try {
+        const path = new URL(request.url).pathname, ms = Date.now() - t0;
+        REQUEST_RING.record(routeTemplate(path), ms, this.meter.rows);
+        if (sampled(this.env)) console.log(JSON.stringify(metricLine({ method: request.method, path, ms, rows: this.meter.rows, statements: this.meter.statements })));
+      } catch { /* telemetry never breaks a request */ }
+    }
+  }
+  // ATL-105: the periodic jobs run here in small resumable slices (maintenance.js). The daily cron only makes sure the alarm is set.
+  async alarm() { await maintenanceAlarm({ lib: this.lib, storage: this.ctx.storage, env: this.env }); }
 }

@@ -1,0 +1,78 @@
+// Runtime resolution of the interaction config for one interview (ATL-60 decision section 2, ATL-66). Called by the Interview Durable Object
+// at the WebSocket upgrade, before the Session exists, and never throws. The chain is:
+//   published   GET studio/runtime from the LibraryStore as the system role, for the tenant the Worker verified (libraryStub, ATL-107),
+//               with a 1,500 ms timeout. The answer is re-validated here (a library row is not trusted): a config that fails validation
+//               for publishing, whose hash does not match its data, or that is malformed counts as a failure.
+//   last-known-good  the copy this Durable Object kept from its last successful resolve (own storage, tagged with the tenant it came from).
+//   v0          the compiled default, which is what production did before the Studio existed.
+// The caller pins the result for the whole session: a publish or rollback only reaches the next interview.
+import { DEFAULT_V0, validate, hashConfig } from './interaction.js';
+import { libraryStub } from './library-stub.js';
+
+export const RESOLVE_TIMEOUT_MS = 1500;
+export const LKG_KEY = 'interaction:lkg';
+const HASH = /^[0-9a-f]{64}$/;
+let v0Hash = null;
+const defaultHash = () => (v0Hash ||= hashConfig(DEFAULT_V0));
+const clone = x => JSON.parse(JSON.stringify(x));
+const tenantOf = identity => String(identity?.tenant || '').trim().toLowerCase();
+
+// A runtime answer is usable only if it is a whole, valid, publishable config whose hash is the hash of its data (version 0: the compiled default).
+async function accept(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const { version, hash, data } = body;
+  if (!Number.isInteger(version) || version < 0 || typeof hash !== 'string' || !HASH.test(hash) || !data || typeof data !== 'object' || Array.isArray(data)) return null;
+  try {
+    if (validate(data, { forPublish: true }).errors.length) return null; // sandbox-only voices and talkers, reserved markers, bounds: all refused for a consultant
+    if (await hashConfig(data) !== hash) return null;
+    if (version === 0 && hash !== await defaultHash()) return null;
+  } catch { return null; }
+  return { version, hash, data };
+}
+
+async function fromLibrary(env, identity, timeoutMs) {
+  if (!env?.LIBRARY) return null;
+  let timer; const ctl = new AbortController();
+  try {
+    const request = new Request('https://atlas.internal/api/library/studio/runtime', { method: 'GET', signal: ctl.signal, headers: {
+      'x-atlas-user': String(identity?.user || ''), 'x-atlas-role': 'system', 'x-atlas-email': '',
+      'x-atlas-tenant': String(identity?.tenant || ''), 'x-atlas-tenant-enforced': identity?.tenantEnforced ? '1' : '0' } });
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new Error('timeout')); }, timeoutMs); });
+    const res = await Promise.race([libraryStub(env, identity?.tenant).fetch(request), timeout]);
+    if (!res?.ok) return null;
+    const body = await Promise.race([res.json(), timeout]);
+    const found = await accept(body);
+    return found ? { ...found, fallback: body.source === 'fallback' } : null; // a pointer at a missing row answers v0 with source "fallback"
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
+async function fromKeptCopy(storage, tenant) {
+  try {
+    const kept = await storage?.get(LKG_KEY);
+    if (!kept || typeof kept !== 'object' || kept.tenant !== tenant) return null; // never serve another tenant's copy
+    return await accept(kept);
+  } catch { return null; }
+}
+
+async function keep(storage, tenant, found) {
+  try {
+    const kept = await storage?.get(LKG_KEY);
+    if (kept && kept.tenant === tenant && kept.version === found.version && kept.hash === found.hash) return;
+    await storage?.put(LKG_KEY, { version: found.version, hash: found.hash, data: found.data, tenant });
+  } catch { /* a failed write never fails an interview */ }
+}
+
+// -> { version, hash, data, source: 'published' | 'last-known-good' | 'v0', ms }. Never throws.
+export async function resolveInteraction({ env, identity, storage, timeoutMs = RESOLVE_TIMEOUT_MS, now = () => Date.now() } = {}) {
+  const t0 = now(), tenant = tenantOf(identity), done = (found, source) => ({ version: found.version, hash: found.hash, data: found.data, source, ms: Math.max(0, Math.round(now() - t0)) });
+  try {
+    const live = await fromLibrary(env, identity, timeoutMs);
+    if (live && !live.fallback) { await keep(storage, tenant, live); return done(live, 'published'); }
+    const kept = await fromKeptCopy(storage, tenant); // no usable answer (or a dangling pointer, which is the library's v0 fallback)
+    if (kept) return done(kept, 'last-known-good');
+  } catch { /* fall through to version 0 */ }
+  return done({ version: 0, hash: await defaultHash(), data: clone(DEFAULT_V0) }, 'v0');
+}
+
+// The one metric line of a resolve: numbers and enum labels only. No tenant, no person, no text.
+export const interactionMetric = r => ({ version: r.version, hash8: String(r.hash).slice(0, 8), source: r.source, ms: r.ms });

@@ -25,6 +25,7 @@ export function ensureTelemetry(lib) {
     id TEXT PRIMARY KEY, at TEXT, tenant TEXT, persona TEXT, kind TEXT, feature TEXT, outcome TEXT,
     latency_ms INTEGER, tokens_in INTEGER, tokens_out INTEGER, token_status TEXT, model TEXT, error_class TEXT)`);
   lib.exec('CREATE INDEX IF NOT EXISTS telemetry_at ON telemetry(at)');
+  lib.exec('CREATE INDEX IF NOT EXISTS telemetry_persona ON telemetry(persona)'); // ATL-106: erasure of one person
   });
 }
 

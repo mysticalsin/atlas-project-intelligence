@@ -11,6 +11,7 @@ import http from 'node:http';
 import { readCanonicalPage } from './page-guard.mjs';
 import { handle } from '../src/app.js';
 import { Library } from '../src/library.js';
+import { FakeVectorize } from '../test/fake-vectorize.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from '../test/sqlite.js';
 import { fakeModel } from './fake-model.mjs';
@@ -22,6 +23,7 @@ import { storyRater } from '../src/rating.js';
 import { recordUsage } from '../src/telemetry.js';
 import { saveJourney } from '../src/journey.js';
 import { TENANT_ID, devIdentityEnabled } from '../src/authz.js';
+import { maybeRegister } from '../src/tenant-registry.js';
 
 const PORT = Number(process.argv[2] || 8787), ORIGIN = `http://127.0.0.1:${PORT}`, TEAM = 'local.invalid', AUD = 'local-aud';
 const builtPage = new URL('../../../ATLAS_Voice.html', import.meta.url);
@@ -58,7 +60,7 @@ const waitUntil = p => { const q = Promise.resolve(p); pending.add(q); q.finally
 // DATA_MODE stays unset (test mode) unless the shell sets it. Do not set DATA_MODE=production here:
 // this process also sets local-synthetic and ATLAS_DEV_IDENTITY, and the Worker refuses that combination.
 const passthrough = Object.fromEntries(['EXTERNAL_EMAILS', 'CLIENT_CONFIRM', 'IDENTITY_SOURCE', 'DATA_MODE', 'DNA_PROFILE_URL', 'DNA_AUTH_HEADER', 'DNA_FIELD_MAP', 'DNA_API_KEY',
-  'DIRECTORY_PUSH_SECRET'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
+  'DIRECTORY_PUSH_SECRET', 'LIBRARY_ROUTING'].filter(k => process.env[k]).map(k => [k, process.env[k]]));
 // Durable Object storage shape used by limitRoute and by memoryRoutes: get(key) or get(keys) -> Map,
 // put(key, value) or put({ key: value }), delete, and list. This is the Interview object's storage, not a skip.
 function interviewStorage() {
@@ -91,10 +93,14 @@ const env = { ORIGIN, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD, CSRF_SECRET: 'l
   ATLAS_TOKEN_RATE_OUT: process.env.ATLAS_TOKEN_RATE_OUT || '0.000008',
   ATLAS_COST_CURRENCY: process.env.ATLAS_COST_CURRENCY || 'USD',
   INTERVIEW: { idFromName: n => n, get: id => ({ fetch: r => memoryRoutes(r, { storage: storeFor(id), hs, env }) }) },
-  LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => libraryRoutes(r, lib, { waitUntil, env }) }) }, ...passthrough,
+  // ATL-107: one Library per object name, like the Durable Object namespace. LIBRARY_ROUTING (shell variable) picks the names: global (default) or tenant:<id>.
+  LIBRARY: { idFromName: n => n, get: name => ({ fetch: r => { maybeRegister(env, r, regMemo(name), waitUntil); return libraryRoutes(r, libFor(name), { waitUntil, env }); } }) }, ...passthrough,
   ...(FAKE_TYPESAFE ? { TYPESAFE_API_KEY: 'local-fake-key' } : {}) }; // bootstrap then reports jev: true
 // The Library as worker.js builds it: with a story rater, which is only available when the environment has a key.
-const lib = new Library(memorySql(), { complete: model.complete, embed: model.embed, model: 'local stand-in', services: { teams: null }, rater: storyRater(env, (u, i) => globalThis.fetch(u, i)), auditKey: DEV_AUDIT_SALT });
+const libs = new Map(), regMemos = new Map(), regMemo = name => { if (!regMemos.has(name)) regMemos.set(name, { day: '' }); return regMemos.get(name); };
+const makeLibrary = () => new Library(memorySql(), { complete: model.complete, embed: model.embed, vectors: new FakeVectorize({ dimensions: 64 }), vectorDimensions: 64, model: 'local stand-in', services: { teams: null }, rater: storyRater(env, (u, i) => globalThis.fetch(u, i)), auditKey: DEV_AUDIT_SALT });
+function libFor(name) { if (!libs.has(name)) libs.set(name, makeLibrary()); return libs.get(name); }
+const lib = libFor(env.LIBRARY_ROUTING === 'tenant' && TENANT_ID.test(LOCAL_TENANT) ? 'tenant:' + LOCAL_TENANT : 'global'); // the seeded object
 const consultant = { email: 'consultant@example.test', role: 'user', tenant: '' };
 const synthetic = { title: 'Northwind queue pilot', stage: 'Pilot', sector: 'Insurance', consultant: { name: 'Ada Example', role: 'Consultant' },
   client: { name: 'Northwind Mutual', location: 'Example City', contact: 'Operations' },

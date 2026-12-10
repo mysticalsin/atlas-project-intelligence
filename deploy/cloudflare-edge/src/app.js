@@ -4,6 +4,7 @@
 import { CHAT_TOOLS, SPEAKING_LIMIT_S } from './policy.generated.js';
 import { Session, MAX_SECONDS } from './session.js';
 import { wav, to16k } from './speech.js';
+import { scoringConfigured } from './scoring-backend.js';
 import { classify, projectState } from './classify.js';
 import { bankId, memoryConfigured } from './memory.js';
 import { sheetRoutes } from './sheet.js';
@@ -14,18 +15,23 @@ import { teamsRoutes } from './teams-routes.js';
 import { CONFIRM_HTML } from './confirm-page.js';
 import { nameClaims, pushConfig } from './profile.js';
 import { elevatedRole, privilegeReadiness, productionDemoConflict, TENANT_ID, tenantEnforced, tenantOf, tokenRoles } from './authz.js';
-import { acceptedSubjectDelete } from './library-routes.js';
+import { acceptedSubjectDelete, libraryParts } from './library-routes.js';
 import { cspMode, htmlCspHeaders, inlineScriptHashes, runtimeBlock, withoutMetaCsp, PAGE_SCRIPT_HASHES } from './csp.js';
 import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
-import { announceFlags, ipHash, requestLog, secEvent } from './security-log.js';
+import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
+import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
 import { renderNoticeHtml } from './privacy.js';
 import { timingSafe } from './timing-safe.js';
 import { auditKey } from './audit-chain.js';
+import { assertTalkerCanCarry, gateCap } from './talker-capacity.js';
+import { scaleReport } from './scale-telemetry.js';
+import { queuedFrame } from './voice-gate-core.js';
+import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -105,6 +111,17 @@ function headers(env, extra = {}) {
   return { ...baseSecurityHeaders(), 'Content-Security-Policy': DATA_CSP, ...extra };
 }
 const json = (env, body, status = 200, extra = {}) => new Response(JSON.stringify(body), { status, headers: headers(env, { 'Content-Type': 'application/json', ...extra }) });
+// ATL-109: the person-derived lease id (never an email or a subject) and the queued reply. Over a WebSocket the browser gets one typed
+// frame and a 1013 close reason 'queued'; where no socket can be made, a JSON 429 with the same fields.
+const gateId = async name => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('voice-gate:' + name))), b => b.toString(16).padStart(2, '0')).join('').slice(0, 32);
+function queuedResponse(env, { position, etaMinutes }) {
+  if (typeof WebSocketPair === 'function') {
+    const f = queuedFrame({ position, etaMinutes }), [client, server] = Object.values(new WebSocketPair());
+    server.accept(); server.send(JSON.stringify(f.message)); server.close(f.code, f.reason);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  return json(env, { error: 'All interview lines are busy.', code: 'queued', queued: true, position, etaMinutes }, 429, { 'Retry-After': '30' });
+}
 const VOICE_PAGE = { scriptBlob: true, workerBlob: true, mediaBlob: true, fontSelf: true, trustedTypes: 'atlas-html', connectSelf: true };
 const QUIET_PAGE = { connectSelf: false, scriptBlob: false, imgSrc: false, fontSelf: false, workerBlob: false, mediaBlob: false, trustedTypes: 'none', formAction: "'none'" };
 async function htmlResponse(env, body, opts = {}) {
@@ -185,13 +202,50 @@ function systemForwardHeaders(user, scope) {
 }
 
 const noopLog = { log() {}, identify() {}, async flush() {} };
+// ATL-107: every LibraryStore call goes through libraryStub (src/library-stub.js). A routing refusal (unknown LIBRARY_ROUTING, no verified
+// tenant in tenant mode) is answered here as a JSON 503 or 403 and logged as a config line; the library is never opened.
+async function libraryFetch(env, tenant, request, slog = noopLog) {
+  let stub;
+  try { stub = libraryStub(env, tenant); }
+  catch (e) {
+    if (!(e instanceof LibraryRoutingError)) throw e;
+    slog.log('internal_error', 'CONFIG:' + e.code, e.status);
+    return json(env, { error: e.message, code: e.code }, e.status);
+  }
+  return stub.fetch(request);
+}
+// ATL-108 review (F4, F5, F6): while a tenant copy and the sealed global object both exist, a person's rows can sit in BOTH. `otherStore` names the object
+// that the routing does NOT serve, when it may hold this person: tenant routing -> the sealed global object ('sealedStore'); global routing -> the tenant
+// object, but only when the global object has a migration run for the tenant, i.e. the copy started ('tenantStore'). null: no other object to reach.
+// { unknown: true }: the global object could not say whether a copy exists, so the answer says the other object was not reached (never silently skipped).
+async function otherStore(env, tenant) {
+  let routing; try { routing = libraryRouting(env); } catch { return null; }
+  if (routing === 'tenant') return { key: 'sealedStore', stub: globalStub(env) };
+  try {
+    const r = await globalStub(env).fetch(new Request('https://atlas.internal/api/library/rights/targets', { method: 'POST', body: JSON.stringify({ tenant }),
+      headers: systemForwardHeaders('atlas-rights', { tenant, flag: tenantEnforced(env) ? '1' : '0' }) }));
+    if (!r.ok) return { key: 'tenantStore', unknown: true, reason: 'TENANT_STORE_UNKNOWN' };
+    return (await r.json()).tenantCopy === true ? { key: 'tenantStore', stub: tenantObjectStub(env, tenant) } : null;
+  } catch { return { key: 'tenantStore', unknown: true, reason: 'TENANT_STORE_UNKNOWN' }; }
+}
+// One call to the other object. Never throws; a failure becomes a reason code. { ok, status, body, reason }.
+async function viaStore(stub, request) {
+  try {
+    const g = await stub.fetch(request);
+    let body = {}; try { body = await g.json(); } catch { body = {}; }
+    if (g.ok) return { ok: true, status: g.status, body };
+    return { ok: false, status: g.status, body, reason: g.status === 429 ? 'OTHER_STORE_RATE_LIMITED' : 'OTHER_STORE_ERROR' };
+  } catch { return { ok: false, status: 502, body: {}, reason: 'OTHER_STORE_UNREACHABLE' }; }
+}
 // flagsOf: the bootstrap feature flags (tests pass flags with D1 approved to exercise /api/transcribe before it flips).
 export async function handle(request, env, page, opts = {}) {
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
   if (opts.log) await announceFlags(env, securityFlags(env), opts.log);
   try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog })); }
   catch (e) {
-    if (e?.status === 503 && e?.code === 'LOG_SALT') return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
+    let salt = false; try { salt = e?.status === 503 && e?.code === 'LOG_SALT'; } catch { /* a hostile thrown object */ }
+    if (salt) return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
+    slog.log('internal_error', errorReason(e), 500, { fp: errorFingerprint(e) }); // class and fingerprint only, never the message
     return secure(new Response('Something went wrong.', { status: 500, headers: { 'content-type': 'text/plain; charset=utf-8' } }));
   }
   finally { await slog.flush(); }
@@ -227,7 +281,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
       const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope) });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
     // DNA push (WOW_ZERO_CONFIG §5.4): the same pattern as /api/triggers, with its own bearer secret (Access bypass on
@@ -245,7 +299,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
       const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope) });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
@@ -325,7 +379,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       return json(env, { provider: 'workers', providerLabel: 'ATLAS voice', protocol: 'atlas-personaplex-pcm-v1', csrf,
         identity, model: 'ATLAS conversational voice', admin,
         voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: MAX_SECONDS, speakingSeconds: SPEAKING_LIMIT_S,
-        memory: memoryConfigured(env), wiki: false, jev: !!env.TYPESAFE_API_KEY, jevClassify: !!env.TYPESAFE_API_KEY, library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
+        memory: memoryConfigured(env), wiki: false, jev: scoringConfigured(env), jevClassify: scoringConfigured(env), library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
         ...(readOnly(env) ? { readOnly: true } : {}), ...(aiOff(env) ? { aiOff: true } : {}),
         readiness: env.DATA_MODE === 'production' ? 'production' : 'edge-deployment-test-data-only', privilege: privilegeReadiness(env), email: mail, features: flagsOf(env) });
     }
@@ -343,6 +397,14 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const refused = sessionGuard(); if (refused) return refused;
       if (!env.LIBRARY) return json(env, { error: 'The reference library is not configured on this deployment.' }, 404);
       const action = url.pathname.endsWith('/erase') ? 'erase' : 'export';
+      // F10: a bad LIBRARY_ROUTING is the same JSON refusal libraryFetch gives, decided before any rate allowance is spent or any object is opened.
+      let routing;
+      try { routing = libraryRouting(env); }
+      catch (e) {
+        if (!(e instanceof LibraryRoutingError)) throw e;
+        slog.log('internal_error', 'CONFIG:' + e.code, e.status);
+        return json(env, { error: e.message, code: e.code }, e.status);
+      }
       let eraseBody;
       if (action === 'erase') {
         eraseBody = await request.text();
@@ -350,14 +412,69 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
         try { confirmed = JSON.parse(eraseBody).confirmed === true; } catch { confirmed = false; }
         if (!confirmed) return json(env, { error: 'Erasure needs the confirmation the Worker checks.' }, 400);
       }
-      const limited = await spend(action === 'erase' ? 'me-erase' : 'me-export', action === 'erase' ? 3 : 5);
+      const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
+      const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      const fwd = new Request('https://atlas.internal/api/privacy/' + action, { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(fwd);
+      // ATL-108: in tenant routing the export pages through the tenant object first, then the sealed global object. The cursor is 't:<store cursor>' or
+      // 'g:<store cursor>' (opaque, at most 4000 characters); the store validates its own part, and the identity headers are always the verified ones.
+      const sealedSplit = action === 'export' && routing === 'tenant';
+      let source = 'tenant', inner = cursor;
+      if (sealedSplit && cursor) {
+        const m = /^([tg]):([A-Za-z0-9_-]{0,3990})$/.exec(cursor);
+        if (!m) return json(env, { error: 'That export cursor is not valid.' }, 400);
+        source = m[1] === 'g' ? 'sealedStore' : 'tenant'; inner = m[2];
+      }
+      const forwardOnce = (c = inner) => new Request('https://atlas.internal/api/privacy/' + action + (c ? '?cursor=' + encodeURIComponent(c.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
+      const fwd = forwardOnce();
+      // ATL-108: one read of the sealed global object for this same person. Never throws; a failure becomes an explicit flag with a reason code.
+      const readSealed = async c => {
+        try {
+          const g = await globalStub(env).fetch(forwardOnce(c));
+          let body = {}; try { body = await g.json(); } catch { body = {}; }
+          if (g.ok) return { ok: true, body };
+          return { ok: false, status: g.status, reason: g.status === 429 ? 'SEALED_STORE_RATE_LIMITED' : 'SEALED_STORE_ERROR', body };
+        } catch { return { ok: false, status: 502, reason: 'SEALED_STORE_UNREACHABLE', body: {} }; }
+      };
+      const sealedPart = r => {
+        if (!r.ok) return { sealedStoreIncluded: false, sealedStoreReason: r.reason };
+        const { nextCursor, ...rest } = r.body;
+        return { sealedStoreIncluded: true, sealedStore: { ...rest, source: 'sealedStore' }, ...(nextCursor ? { nextCursor: 'g:' + nextCursor } : {}) };
+      };
+      if (sealedSplit && source === 'sealedStore') {
+        const r = await readSealed(inner);
+        if (!r.ok && r.status === 400) return json(env, r.body, 400); // a cursor the store refuses is refused to the caller
+        const head = r.ok ? { schema: r.body.schema, exportedAt: r.body.exportedAt, subject: r.body.subject } : { schema: 'atlas.subject-export.v1' };
+        return json(env, { ...head, continued: true, source: 'sealedStore', ...sealedPart(r), complete: false, notCovered: NOT_COVERED });
+      }
+      const res = await libraryFetch(env, tenant, fwd, slog);
       let payload = {};
       try { payload = await res.json(); } catch { payload = {}; }
       if (!res.ok) return json(env, payload, res.status);
-      if (action === 'erase') return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, notCovered: NOT_COVERED });
+      if (sealedSplit) {
+        const { nextCursor, ...tenantPart } = payload;
+        // Tenant pages first; when the tenant object is done the sealed object's first page rides in the same answer, in its own section.
+        const tail = nextCursor ? { nextCursor: 't:' + nextCursor } : sealedPart(await readSealed(''));
+        return json(env, { ...tenantPart, source: 'tenant', ...tail, complete: false, notCovered: NOT_COVERED });
+      }
+      if (action === 'erase') {
+        // ATL-108: the person's rows can sit in a second object (tenant routing: the sealed global object, a migrated copy it keeps or a fresh start's pilot
+        // data; global routing: the tenant object once the copy started). The same erasure, with the same verified identity, is sent to it. The answer is
+        // reported separately and faithfully (F5): `<key>Erased` is true only when that object erased everything with nothing held for the DPO and no audit
+        // part pending or refused; the object's own pendingReview, auditPending and auditRefused are passed through. A failure is reported, never hidden.
+        const other = await otherStore(env, tenant);
+        let extra = {};
+        if (other?.unknown) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: other.reason };
+        else if (other) {
+          const r = await viaStore(other.stub, forwardOnce());
+          if (!r.ok) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: r.reason };
+          else {
+            const b = r.body, pendingReview = Array.isArray(b.pendingReview) ? b.pendingReview : [], auditPending = b.auditPending === true, auditRefused = b.auditRefused || null;
+            extra = { [other.key + 'Erased']: b.erased === true && !pendingReview.length && !auditPending && !auditRefused,
+              [other.key]: { erased: b.erased === true, at: b.at, counts: b.counts || {}, pendingReview, auditPending, auditRefused, ...(b.note ? { note: b.note } : {}) } };
+          }
+        }
+        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...extra, notCovered: NOT_COVERED });
+      }
       return json(env, { ...payload, complete: false, notCovered: NOT_COVERED });
     }
     if (url.pathname === '/api/voice') {
@@ -369,8 +486,23 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before this interview can open. The subject-only object was not read.' }, 403);
+      // ATL-110: with the voice gate bound, a default talker whose account limit cannot carry the gate cap is refused before any object is touched.
+      if (env.VOICE_GATE) { try { assertTalkerCanCarry(env.TALKER_MODEL, env); } catch (e) { return json(env, { error: 'Interviews cannot start: the configured talker model cannot carry the configured number of interviews. Nothing you wrote has been lost.', code: 'TALKER_CAPACITY', model: e.model }, 503); } }
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); // server-derived; the browser never picks a bank
       forward.headers.set('x-atlas-csrf', csrf); // set by the Worker only; the DO is not reachable otherwise
+      // ATL-109: the gate is asked BEFORE the socket is upgraded. Above the cap the person waits (honest position and estimate); no
+      // interview is started that the account limits cannot serve. Sandbox sessions count too: they use the same account limits.
+      if (env.VOICE_GATE) {
+        const gate = body => env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/' + body.op, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }));
+        const leaseId = await gateId(scope.objectName);
+        let lease; try { const r = await gate({ op: 'acquire', id: leaseId, tenant: tenant || '', sandbox: !!admin, cap: gateCap(env) }); if (!r.ok) throw new Error('gate'); lease = await r.json(); }
+        catch { return json(env, { error: 'Interview lines cannot be checked right now, so no interview was started. Nothing you wrote has been lost. Please try again in a minute.', code: 'GATE_UNAVAILABLE' }, 503); }
+        if (!lease.admitted) return queuedResponse(env, lease);
+        forward.headers.set('x-atlas-lease', lease.token); forward.headers.set('x-atlas-lease-id', leaseId);
+        const giveBack = () => gate({ op: 'release', id: leaseId, token: lease.token }).catch(() => {});
+        try { const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward); if (res.status !== 101) await giveBack(); return res; }
+        catch (e) { await giveBack(); throw e; }
+      }
       return env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
     }
     if (url.pathname.startsWith('/api/sheet/') && request.method === 'POST') {
@@ -405,9 +537,36 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
+    // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
+    // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
+    if (url.pathname === '/api/admin/scale') {
+      if (request.method !== 'GET') return json(env, { error: 'Not found.' }, 404);
+      if (role !== 'admin' || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'The scale panel is only for a verified admin.' }, 403); }
+      let gate = null, library = null;
+      if (env.VOICE_GATE) { try { const r = await env.VOICE_GATE.get(env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/status?cap=' + gateCap(env))); if (r.ok) gate = await r.json(); } catch { gate = null; } }
+      if (env.LIBRARY) {
+        try {
+          const fwdScale = new Request(new URL('/api/library/admin/scale', request.url), { method: 'GET', headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-idp': toB64url(JSON.stringify(signinClaims(request))) } });
+          const r = await libraryFetch(env, tenant, fwdScale, slog);
+          if (r.ok) library = await r.json();
+        } catch { library = null; }
+      }
+      return json(env, scaleReport({ gate, library, env }), 200, { 'Cache-Control': 'no-store' });
+    }
     if (url.pathname === '/api/library' || url.pathname.startsWith('/api/library/')) {
       if (!env.LIBRARY) return json(env, { error: 'The reference library is not configured on this deployment.' }, 404);
       if (request.method !== 'GET') { const refused = sessionGuard(); if (refused) return refused; }
+      // Interaction Studio (ATL-67): simulate and eval call the talker model. Off with AI; otherwise a per-admin hourly budget, spent before the forward.
+      if (role === 'admin' && request.method === 'POST' && /^\/api\/library\/admin\/studio\/drafts\/[^/]+\/(simulate|eval)\/?$/.test(url.pathname)) {
+        if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+        const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
+      }
+      // ATL-112: restore routes. A per-admin hourly budget is spent before the forward; the real restore (not the dry run or the reconcile) also leaves
+      // a pseudonymous "who" line here, because the object's own audit rows are what a restore rewinds.
+      if (role === 'admin' && request.method === 'POST' && /^\/api\/library\/admin\/restore(\/|$)/.test(url.pathname)) {
+        const limited = await spend('restore', limitOf(env, 'RESTORE_HOUR')); if (limited) return limited;
+        if (/^\/api\/library\/admin\/restore\/?$/.test(url.pathname)) slog.log('audit_restore', 'RESTORE_FORWARDED', undefined);
+      }
       if (Number(request.headers.get('Content-Length') || 0) > 262144) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
       // The declared length can be absent or wrong: read at most 256 KiB of the body actually sent, then forward it.
       const bodyless = request.method === 'GET' || request.method === 'HEAD', bytes = bodyless ? null : await boundedBytes(request, 262144);
@@ -420,7 +579,27 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       // Entra: the stable tid:oid is the library identity (emails can change); Access: the verified email.
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       forward.headers.set('x-atlas-idp', toB64url(JSON.stringify(signinClaims(request)))); // always overwritten ('e30' = {}): never from the browser
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(forward);
+      const res = await libraryFetch(env, tenant, forward, slog);
+      // ATL-108 review F5 and F6: the subject's delete routes and the DPO's erasure holds reach the other object (see otherStore) with the same verified
+      // headers and the same access checks, and the other object's answer is labelled, never merged.
+      const parts = libraryParts(url.pathname);
+      const deleting = acceptedSubjectDelete(request.method, url.pathname), holdList = request.method === 'GET' && parts.length === 1 && parts[0] === 'erasure-holds',
+        holdResolve = request.method === 'POST' && parts.length === 3 && parts[0] === 'erasure-holds' && parts[2] === 'resolve';
+      if ((deleting && res.ok) || (holdList && res.ok) || (holdResolve && res.status === 404)) {
+        const other = await otherStore(env, tenant);
+        if (other) {
+          const again = () => { const h = new Headers(forward.headers); return new Request(request.url, { method: request.method, headers: h, body: bodyless ? undefined : bytes }); };
+          if (holdResolve) { // the id was not in this object: it may be one the other object holds
+            if (!other.unknown) { const o = await viaStore(other.stub, again()); if (o.ok || o.status !== 404) return json(env, o.body, o.status); }
+          } else {
+            let mine = {}; try { mine = await res.clone().json(); } catch { mine = {}; }
+            const r = other.unknown ? { ok: false, reason: other.reason } : await viaStore(other.stub, again());
+            const part = holdList ? (r.ok ? { source: other.key, items: r.body.items || [] } : { included: false, reason: r.reason })
+              : (r.ok ? { ok: true, ...r.body } : { ok: false, status: r.status, reason: r.reason });
+            return json(env, { ...mine, [other.key]: part }, res.status);
+          }
+        }
+      }
       if (res.status === 403) slog.log('access_denied', 'FORBIDDEN', 403);
       if (res.status === 429) slog.log('rate_limited', 'RATE_LIMITED', 429);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
@@ -459,6 +638,31 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       try { return json(env, await classify(env, project)); }
       catch (e) { return e.status ? json(env, { error: e.message }, e.status) : json(env, { error: 'Scoring is unavailable right now. Try again shortly.' }, 502); }
     }
+    if (url.pathname === '/api/studio/audition' && request.method === 'POST') {
+      // Interaction Studio (ATL-70): one synthetic sentence in an allowlisted voice, so an admin hears it before choosing it. A POST with a JSON body,
+      // so the text never reaches a URL (observability logs URLs) and a cross-site GET cannot spend the budget. Check order: admin 403, origin and CSRF 403,
+      // AI off 503, input 400, studio hourly budget 429. The call is aborted after 10 s. A Spanish voice goes through TTS_VOICE_ES, which is what the adapter reads.
+      if (role !== 'admin') return json(env, { error: 'Only a verified admin can audition a voice.' }, 403);
+      const refused = sessionGuard(); if (refused) return refused;
+      if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+      const raw = await boundedText(request, 4096);
+      let body;
+      try { body = raw == null ? null : JSON.parse(raw); } catch { body = null; }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return json(env, { error: 'Invalid JSON.' }, 400);
+      const voice = typeof body.voice === 'string' ? body.voice : '', text = typeof body.text === 'string' ? body.text.trim() : '';
+      const lang = VOICE_ALLOWLIST.en.includes(voice) ? 'en' : VOICE_ALLOWLIST.es.includes(voice) ? 'es' : null;
+      if (!lang) return json(env, { error: 'That voice is not on the allowlist.' }, 400);
+      if (!text || Array.from(text).length > 200) return json(env, { error: 'text is 1 to 200 characters.' }, 400);
+      const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), Number(env.STUDIO_AUDITION_TIMEOUT_MS) || 10000);
+      try {
+        const pcm = await workersAI(lang === 'es' ? { ...env, TTS_VOICE_ES: voice } : env).synthesize(text, voice, lang, { signal: ctl.signal });
+        return new Response(pcm, { headers: headers(env, { 'Content-Type': 'audio/L16;rate=24000' }) });
+      } catch (e) {
+        if (e?.code === 'AI_OFF') return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+        return json(env, { error: 'The sample could not be made. Try again shortly.' }, 502);
+      } finally { clearTimeout(timer); }
+    }
     if (url.pathname === '/api/test-voice' && env.TEST_VOICE === '1' && request.method === 'GET') {
       // Test-only (off unless TEST_VOICE=1, and still behind Access): synthesizes a scripted consultant line
       // with a different voice so an automated browser can speak into a virtual microphone.
@@ -479,7 +683,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
 async function storedSpokenAsk(env, { libraryUser, role, mail, tenant, tenantFlag }) {
   if (!env.LIBRARY) return false;
   try {
-    const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request('https://atlas.internal/api/library/profile/consents',
+    const res = await libraryFetch(env, tenant, new Request('https://atlas.internal/api/library/profile/consents',
       { headers: { 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant || '', 'x-atlas-tenant-enforced': tenantFlag || '0', 'x-atlas-idp': 'e30' } }));
     return res.ok && (await res.json())?.spokenAsk?.version === 1;
   } catch { return false; }
@@ -489,11 +693,23 @@ async function storedSpokenAsk(env, { libraryUser, role, mail, tenant, tenantFla
 // update invitation for their owner, plus the feature modules' daily housekeeping. Nothing is ever sent.
 export async function scheduled(controller, env, ctx) {
   if (!env.LIBRARY || productionDemoConflict(env) || rejectUnkeyedAudit(env)) return;
+  let routing;
+  try { routing = libraryRouting(env); } catch (e) { await secEvent(env, 'internal_error', { reason: 'CONFIG:LIBRARY_ROUTING', status: 503 }); return; } // ATL-107: a bad routing value runs nothing
   const enforced = tenantEnforced(env);
   const tenant = String(env.ATLAS_SYSTEM_TENANT || '').trim().toLowerCase();
   if (enforced && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(tenant)) return;
   const headers = { 'Content-Type': 'application/json', 'x-atlas-user': 'atlas-cron', 'x-atlas-role': 'system', 'x-atlas-tenant': enforced ? tenant : '', 'x-atlas-tenant-enforced': enforced ? '1' : '0' };
-  const post = path => env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(new Request('https://atlas.internal' + path, { method: 'POST', body: '{}', headers }));
+  const post = path => libraryStub(env, tenant).fetch(new Request('https://atlas.internal' + path, { method: 'POST', body: '{}', headers }));
+  if (routing === 'tenant') {
+    // ATL-107: the cron does not touch a store itself. It asks the registry object to walk its tenant list; the registry's alarm posts the
+    // maintenance `ensure` to each tenant object in small slices (src/tenant-registry.js). Read-only mode and the vector slice are decided there.
+    if (readOnly(env)) await secEvent(env, 'kill_switch', { reason: 'READ_ONLY', route: '/api/library/registry/walk', method: 'POST', status: 200 });
+    ctx.waitUntil(registryStub(env).fetch(new Request('https://atlas.internal/api/library/registry/walk', { method: 'POST', body: '{}', headers })));
+    // ATL-108 review F6: the sealed global object keeps old rows of every tenant it once served and no longer gets the daily scan. It is asked for its
+    // delete-only retention job (never the scan, never an invitation); the frozen object stays read-only for everything else.
+    if (enforced && !readOnly(env)) ctx.waitUntil(globalStub(env).fetch(new Request('https://atlas.internal/api/library/rights/retention', { method: 'POST', body: '{}', headers })).catch(() => {}));
+    if (enforced) return;                           // the no-Entra sandbox also keeps its one blank-tenant object, below
+  }
   if (readOnly(env)) {
     ctx.waitUntil((async () => {
       await secEvent(env, 'kill_switch', { reason: 'READ_ONLY', route: '/api/library/verify-chain', method: 'POST', status: 200 });
@@ -502,6 +718,7 @@ export async function scheduled(controller, env, ctx) {
     return;
   }
   ctx.waitUntil(post('/api/library/scan-stale'));
+  if (env.VECTORS) ctx.waitUntil(post('/api/library/vector-slice')); // ATL-104: backfill and drain slices (no-op without the binding)
 }
 
 // Workers AI adapters. Tolerant of both OpenAI-shaped and native response shapes.
@@ -525,15 +742,65 @@ async function runReasoning(env, input) {
   catch { return env.AI.run(env.ANALYST_MODEL, input); }
 }
 
+// Reject with an AbortError as soon as `signal` aborts, whether or not the provider call (`work`) ever settles. A value that
+// arrives after the abort goes to `late` (to cancel a stream that nobody will read).
+function abortable(work, signal, late) {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const stop = () => { work.then(late, () => {}); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); };
+    if (signal.aborted) return stop();
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(v => { signal.removeEventListener('abort', stop); resolve(v); }, e => { signal.removeEventListener('abort', stop); reject(e); });
+  });
+}
+// One signal that aborts when any of them does (AbortSignal.any where the runtime has it).
+function anySignal(signals) {
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
+  const ctl = new AbortController();
+  for (const s of signals) { if (s.aborted) { ctl.abort(); break; } s.addEventListener('abort', () => ctl.abort(), { once: true }); }
+  return ctl.signal;
+}
+
 // ElevenLabs Flash v2.5 (32 languages) as raw 24 kHz PCM, the same format as Aura. Optional: ELEVENLABS_API_KEY.
-async function elevenLabs(env, text, lang, fetcher = fetch) {
+async function elevenLabs(env, text, lang, signal, fetcher = fetch) {
   const voice = encodeURIComponent(env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM');
-  const r = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=pcm_24000`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
+  const r = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=pcm_24000`, { method: 'POST', redirect: 'manual', signal: anySignal(signal ? [signal, AbortSignal.timeout(15000)] : [AbortSignal.timeout(15000)]),
     headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ text, model_id: env.ELEVENLABS_MODEL || 'eleven_flash_v2_5', language_code: lang }) });
   if (!r.ok) throw new Error('ElevenLabs HTTP ' + r.status);
   const pcm = new Uint8Array(await r.arrayBuffer());
   return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
 }
+
+// ATL-72: the talker is DeepSeek V4.1 Flash by default. A reasoning model is asked for no reasoning (reasoning_effort 'none'; the field
+// is UNVERIFIED against the live schema, see handoff/BUILD_STATUS.md) and whatever reasoning still arrives is never spoken.
+export const REASONING_TALKERS = Object.freeze(['@cf/deepseek-ai/deepseek-v4.1-flash-1017']);
+const isReasoningTalker = model => REASONING_TALKERS.includes(model) || /deepseek/i.test(String(model));
+export const talkerOptions = model => (isReasoningTalker(model) ? { reasoning_effort: 'none' } : {});
+// Drops <think>...</think> spans from a text stream, also when a tag is split across chunks. Text outside a span passes through
+// byte-exact; only a possible tag prefix at the end of a chunk is held back until the next chunk (or end()) decides it.
+export class ThinkFilter {
+  constructor() { this.buf = ''; this.inside = false; }
+  static hold(buf, tag) { for (let n = Math.min(buf.length, tag.length - 1); n > 0; n--) if (tag.startsWith(buf.slice(buf.length - n))) return n; return 0; }
+  push(text) {
+    this.buf += text; let out = '';
+    for (;;) {
+      if (!this.inside) {
+        const i = this.buf.indexOf('<think>');
+        if (i >= 0) { out += this.buf.slice(0, i); this.buf = this.buf.slice(i + 7); this.inside = true; continue; }
+        const keep = ThinkFilter.hold(this.buf, '<think>');
+        out += this.buf.slice(0, this.buf.length - keep); this.buf = this.buf.slice(this.buf.length - keep); return out;
+      }
+      const i = this.buf.indexOf('</think>');
+      if (i >= 0) { this.buf = this.buf.slice(i + 8); this.inside = false; continue; }
+      this.buf = this.buf.slice(this.buf.length - ThinkFilter.hold(this.buf, '</think>')); return out;
+    }
+  }
+  end() { const rest = this.inside ? '' : this.buf; this.buf = ''; this.inside = false; return rest; }
+}
+// A 429 or a rate-limit message from the provider (Cloudflare lists about 20 requests a minute per account for some paid models).
+const isRateLimit = e => [e?.status, e?.code, e?.cause?.status].includes(429) || /\b429\b|rate.?limit|too many requests/i.test(String(e?.message || ''));
+const rateLimited = () => Object.assign(new Error('The talker is rate limited.'), { name: 'rate_limited', code: 429 });
+const cooldowns = new WeakMap(); // env.AI binding -> time before which the talker is not called again (the limit is per account)
 
 export function workersAI(env) {
   const bytesOf = async r => r instanceof Uint8Array ? r : r instanceof ArrayBuffer ? new Uint8Array(r)
@@ -557,31 +824,73 @@ export function workersAI(env) {
       return typeof r?.is_complete === 'boolean' ? { complete: r.is_complete, probability: Number(r.probability) || 0 } : null;
     },
     speaks(lang) { return NATIVE_VOICES.includes(lang) || (!!env.ELEVENLABS_API_KEY && !!normalize(lang)); },
-    async synthesize(text, speaker = 'atlas', lang = 'en') { // 'atlas' = the configured voice; the browser never sees its real name
+    // signal: aborting it rejects the call (a hung provider); the Session aborts it after its timeout.
+    async synthesize(text, speaker = 'atlas', lang = 'en', { signal } = {}) { // 'atlas' = the configured voice; the browser never sees its real name
       assertAiOn(env);
-      if (lang !== 'en' && lang !== 'es' && env.ELEVENLABS_API_KEY) return elevenLabs(env, text, lang);
-      const es = lang === 'es';
-      const pcm = await bytesOf(await env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }));
-      return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
+      const work = (async () => {
+        if (lang !== 'en' && lang !== 'es' && env.ELEVENLABS_API_KEY) return elevenLabs(env, text, lang, signal);
+        const es = lang === 'es';
+        const pcm = await bytesOf(await env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (VOICE_ALLOWLIST.es.includes(speaker) ? speaker : env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }));
+        return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
+      })();
+      return abortable(work, signal);
     },
     // Session affinity keeps one interview on the same model instance, so the cached prompt prefix is reused.
-    async *chatStream(messages, { affinity } = {}) {
+    // signal: aborting it cancels a read that is hung. onFinish(reason): the talker's finish_reason, when the stream has one.
+    async *chatStream(messages, { affinity, signal, onFinish, talker } = {}) {
       assertAiOn(env);
-      const stream = await env.AI.run(env.TALKER_MODEL, { messages, stream: true, max_tokens: 300, temperature: 0.7 }, affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : undefined);
+      // ATL-64: a stored interaction version may name the model and its options, but only allowlisted, non-sandbox values count (productionTalker);
+      // anything else keeps the environment model and the defaults below.
+      const pick = productionTalker(talker), model = pick?.model || env.TALKER_MODEL;
+      // The call itself can hang before it returns the stream: race it against the signal, and cancel a stream that arrives late.
+      const options = { ...(affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : {}), ...(signal ? { signal } : {}) };
+      // After a rate limit the Session's one retry must not hammer the provider: wait out what is left of a short backoff first.
+      const wait = (cooldowns.get(env.AI) || 0) - Date.now();
+      if (wait > 0) {
+        let timer; await abortable(new Promise(r => { timer = setTimeout(r, wait); }), signal).finally(() => clearTimeout(timer));
+      }
+      let stream;
+      try {
+        stream = await abortable(Promise.resolve(env.AI.run(model, { messages, stream: true, max_tokens: pick?.maxTokens ?? 300, temperature: pick?.temperature ?? 0.7, ...talkerOptions(model) }, Object.keys(options).length ? options : undefined)), signal, s => { s?.cancel?.().catch?.(() => {}); });
+      } catch (e) {
+        if (e?.name !== 'AbortError' && isRateLimit(e)) { if (env.AI && typeof env.AI === 'object') cooldowns.set(env.AI, Date.now() + (Number(env.TALKER_RATE_BACKOFF_MS) || 1500)); throw rateLimited(); } // typed; the provider's text stays out
+        throw e;
+      }
+      const think = isReasoningTalker(model) ? new ThinkFilter() : null;
       const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = '';
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buffer += value;
-        let cut;
-        while ((cut = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (payload === '[DONE]') return;
-          try { const j = JSON.parse(payload), d = j.response ?? j.choices?.[0]?.delta?.content; if (d) yield d; } catch { /* keep-alive or partial */ }
+      const stop = () => { reader.cancel().catch(() => {}); };
+      if (signal?.aborted) stop(); else signal?.addEventListener('abort', stop, { once: true });
+      let buffer = '', finished = false;
+      // One SSE line: the text delta, if any. Returns false at [DONE].
+      const parse = function* (line) {
+        if (!line.startsWith('data:')) return;
+        const payload = line.slice(5).trim();
+        if (payload === '[DONE]') { finished = true; return; }
+        try {
+          const j = JSON.parse(payload), reason = j.choices?.[0]?.finish_reason ?? j.finish_reason, d = j.response ?? j.choices?.[0]?.delta?.content;
+          if (typeof reason === 'string' && reason) onFinish?.(reason);
+          if (typeof d === 'string' && d) { const t = think ? think.push(d) : d; if (t) yield t; } // reasoning/reasoning_content/thinking fields are never read
+        } catch { /* keep-alive or partial */ }
+      };
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) { // a last line with no trailing newline still counts
+            for (const d of parse(buffer.trim())) yield d;
+            if (think) { const rest = think.end(); if (rest) yield rest; }
+            return;
+          }
+          buffer += value;
+          let cut;
+          while ((cut = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
+            for (const d of parse(line)) yield d;
+            if (finished) { if (think) { const rest = think.end(); if (rest) yield rest; } return; }
+          }
         }
+      } finally {
+        signal?.removeEventListener('abort', stop);
+        stop(); // abandoned (or finished): never leave the inference stream open
       }
     },
     async complete(messages, maxTokens = 2500) {

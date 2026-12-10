@@ -10,6 +10,8 @@ export const HOUR = 36e5, DAY = 864e5;
 export const LIMITS = Object.freeze({
   INTERVIEW_HOUR: 6, INTERVIEW_DAY: 20, // fresh interview starts (a reconnect/resume of a saved interview is not a start)
   SHEET_HOUR: 20, CLASSIFY_HOUR: 30, TRANSCRIBE_HOUR: 60, TRANSLATE_HOUR: 120,
+  RESTORE_HOUR: 6, // ATL-112: dry runs and restores of a LibraryStore object (per admin)
+  STUDIO_HOUR: 30, // Interaction Studio simulate and replay run (one replay run is 8 talker calls)
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({
@@ -17,7 +19,7 @@ export const LIBRARY_LIMITS = Object.freeze({
   slides: { max: 30, windowMs: HOUR }, export: { max: 5, windowMs: HOUR }, import: { max: 5, windowMs: HOUR },
   inbound: { max: 60, windowMs: 6e4 }, // triggers, directory push, Teams: per minute, one shared counter
   // G2: data subject rights and consent changes (per person)
-  'me-export': { max: 5, windowMs: HOUR }, 'me-erase': { max: 3, windowMs: HOUR }, flags: { max: 30, windowMs: HOUR }, consent: { max: 60, windowMs: HOUR },
+  'me-export': { max: 5, windowMs: HOUR }, 'me-export-page': { max: 200, windowMs: HOUR }, 'me-erase': { max: 3, windowMs: HOUR }, flags: { max: 30, windowMs: HOUR }, consent: { max: 60, windowMs: HOUR },
   submit: { max: 60, windowMs: HOUR },
   // X1 (red L1): the model-calling and lookup routes of the feature modules (library-routes.js persistentLimit)
   onepager: { max: 30, windowMs: HOUR }, ask: { max: 60, windowMs: HOUR }, 'bid-create': { max: 30, windowMs: DAY }, 'bid-edit': { max: 60, windowMs: HOUR }, 'bid-match': { max: 60, windowMs: HOUR },

@@ -9,6 +9,7 @@ import { ensure } from './bids.js';
 import { claimSummary } from './claims.js';
 import { NUMERIC_SRC } from './policy.generated.js';
 import { TENANT_ID } from './authz.js';
+import { libraryStub } from './library-stub.js';
 
 export const READY = true;
 export const MIN_N = 5;
@@ -148,7 +149,7 @@ export async function fetchWinHint(env, identity, { timeoutMs = 1500 } = {}) {
       'x-atlas-user': String(identity?.user || ''), 'x-atlas-role': String(identity?.role || 'user'), 'x-atlas-email': String(identity?.mail || ''),
       'x-atlas-tenant': String(identity?.tenant || ''), 'x-atlas-tenant-enforced': identity?.tenantEnforced ? '1' : '0' } });
     const work = (async () => {
-      const res = await env.LIBRARY.get(env.LIBRARY.idFromName('global')).fetch(request);
+      const res = await libraryStub(env, identity?.tenant).fetch(request);
       if (!res?.ok) return null;
       const b = await res.json();
       return { hint: HINTS.includes(b?.hint) ? b.hint : null, decided: Number.isInteger(b?.decided) ? b.decided : 0, basis: typeof b?.basis === 'string' ? b.basis.slice(0, 300) : '' };

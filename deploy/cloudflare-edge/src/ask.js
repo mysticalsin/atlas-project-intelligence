@@ -35,14 +35,20 @@ async function ask(lib, user, b) {
   if (question.length < 8 || question.length > 600) throw fail(400, 'Ask a question of 8 to 600 characters.');
   const limit = Math.max(1, Math.min(8, Math.round(Number(b.limit)) || 6));
   if (!rateLimit(lib, 'ask:' + user.email, 60, 36e5)) throw fail(429, 'Too many questions this hour. Try again later.');
-  let pool = lib.visibleRows(user).filter(([r, level]) => r.status === 'published' || level === 'full'), note = '';
+  let note = '';
   const named = new Set();
   clientMatcher(lib)(question, (match, stored) => { named.add(norm(stored)); return match; });
+  const q = pseudonymise(lib, question), mine = forAuthor(lib, q.map, { authorText: q.text });
+  // ATL-104: with a finished Vectorize backfill the pool is the 100 nearest stories plus the ones written in the last two minutes,
+  // each re-read from SQLite and passed through access(). A question that names a library client is a filter over the reader's own
+  // stories of that client, which the nearest 100 may not contain: that question reads the scan, as before.
+  let qv = lib.vectors && lib.embed && !named.size ? await lib.embed(q.text).catch(() => null) : null;
+  const near = qv ? await lib.vectorPool(user, qv) : null;
+  let pool = (near ? near.rows : lib.visibleRows(user)).filter(([r, level]) => r.status === 'published' || level === 'full');
   if (named.size) {
     const theirs = pool.filter(([r, level]) => level === 'full' && named.has(norm(r.data.client?.name)));
     if (theirs.length) { pool = theirs; note = NOTE.filtered; }
   }
-  const q = pseudonymise(lib, question), mine = forAuthor(lib, q.map, { authorText: q.text });
   const answer = (verdict, method, results, extraNote) => {
     const people = [], byKey = new Map(), countries = new Map();
     for (const r of results) {
@@ -59,7 +65,8 @@ async function ask(lib, user, b) {
       totals: { visible: results.length }, note: [note, extraNote].filter(Boolean).join(' '), label: LABEL };
   };
   if (!pool.length) return answer('empty_library', 'none', [], NOTE.empty_library);
-  const qv = lib.embed ? await lib.embed(q.text).catch(() => null) : null, wins = winSignals(lib, user);
+  if (!near) qv = qv ?? (lib.embed ? await lib.embed(q.text).catch(() => null) : null);
+  const wins = winSignals(lib, user);
   const kept = rankPool(pool, q.text, qv, { floor: note ? UNFLOORED : SIM_FLOOR, boost: r => wins.get(r.id)?.boost || 0 }).slice(0, 12);
   const retrieval = retrievalOf(kept) || (qv ? 'semantic' : 'lexical');
   if (!kept.length) return answer('none', retrieval, [], NOTE.none);

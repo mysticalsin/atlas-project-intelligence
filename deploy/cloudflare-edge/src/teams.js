@@ -18,6 +18,15 @@ export function teamsStatus(env = {}) {
   return !!env.TEAMS_APP_ID && !!env.TEAMS_TENANT_ID && !!env.TEAMS_BOT_SECRET ? 'connected' : 'BLOCKED_EXTERNAL'; // the bot id defaults to the app id
 }
 
+// F7 residual, decided by Tony on 2026-12-10: in tenant routing the ingress writes to tenant:<ATLAS_SYSTEM_TENANT>, while the
+// migration moves teams_conversations rows to tenant:<TEAMS_TENANT_ID>. They are one object only when the ids are equal, so a
+// configured Teams tenant that differs from the operator tenant is refused (ids compared trimmed and lower-case).
+export function teamsTenantMismatch(env = {}) {
+  const teams = String(env.TEAMS_TENANT_ID ?? '').trim().toLowerCase();
+  return !!teams && teams !== String(env.ATLAS_SYSTEM_TENANT ?? '').trim().toLowerCase();
+}
+export const TEAMS_TENANT_MISMATCH = 'TEAMS_TENANT_ID must equal ATLAS_SYSTEM_TENANT before tenant routing: Teams conversations would otherwise land in two library objects.';
+
 const hostsOf = env => [...SERVICE_HOSTS, ...String(env?.TEAMS_SERVICE_HOSTS || '').toLowerCase().split(',').map(h => h.trim()).filter(h => /^[a-z0-9.-]+$/.test(h))];
 // The serviceUrl as a base ending in '/', when it is https on an allow-listed host; else ''.
 function serviceBase(value, env) {

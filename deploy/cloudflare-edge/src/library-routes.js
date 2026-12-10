@@ -5,28 +5,30 @@
 import { featureRoutes } from './features.js';
 import * as outreach from './outreach.js';
 import * as profile from './profile.js';
-import { adminRoutes, journeyRoutes, privacyRoutes } from './operate.js';
+import { adminRoutes, journeyRoutes, privacyRoutes, deny } from './operate.js';
+import { studioRoutes } from './studio.js';
+import { insertRun } from './voice-runs.js';
+import { libraryScale } from './scale-telemetry.js';
 import { internalRoutes as privacyInternal } from './privacy-routes.js';
 import { sweep as retentionSweep } from './retention.js';
 import { holdRoutes } from './subject-rights.js';
-import { secEvent } from './security-log.js';
+import { secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { productionDemoConflict, resolveTenantEnforcement } from './authz.js';
+import { sha256Hex } from './audit-chain.js';
+import { obj } from './util.js';
+import * as maintenance from './maintenance.js';
+import { reportChain } from './maintenance.js';
+import { registryRoutes } from './registry-routes.js';
+import { migrationAdminRoutes, migrationSystemRoutes } from './migration-routes.js';
+import { restoreRoutes } from './restore.js';
+import { frozen } from './migration-plan.js';
+import { rightsSystemRoutes } from './sealed-rights.js';
 export const SYSTEM = { email: 'atlas', role: 'admin' }; // automatic review after a save
 function scopedReviewer(user = {}) {
   return { email: 'atlas', role: 'admin', tenant: String(user.tenant || '').toLowerCase(), tenantEnforced: user.tenantEnforced === true };
 }
 // A rating engine exists: the review agent, or JEV with a key (docs/JEV_RATING.md §6.5).
 const canRate = lib => !!(lib.complete || lib.rater?.available());
-async function reportChain(lib, env) {
-  try {
-    const r = lib.dailyChain();
-    const head = String(r.head || '').slice(0, 16);
-    if (r.ok) await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_VERIFIED', n: r.checked, head, legacy: r.legacyUnverified || 0 });
-    else await secEvent(env, 'audit_chain_break', { reason: r.reason || 'VERIFY_FAILED', n: r.brokenSeq ?? r.checked, head });
-    return r;
-  } catch { await secEvent(env, 'audit_chain_break', { reason: 'VERIFY_FAILED' }); return { ok: false, reason: 'VERIFY_FAILED' }; }
-}
-
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
 // Segments the library routes on. The platform URL parser has already resolved "." and "..", including "%2e".
@@ -44,10 +46,31 @@ export function acceptedSubjectDelete(method, pathname) {
   return parts[0] === 'profile' && parts[1] === 'delete' && parts.length === 2;
 }
 
-export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}, storage = null } = {}) {
+// Errors with a status are the caller's refusals (answered as is). Anything else is logged as internal_error: its class and a stack
+// fingerprint only, never the message (it can hold client data). `e` may be null or undefined (`throw null`).
+async function failed(e, request, url, env, log) {
+  if (e?.status) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
+  await secEvent(env, 'internal_error', { route: url.pathname, method: request.method, status: 500, reason: errorReason(e), fp: errorFingerprint(e), ray: request.headers.get('cf-ray') || '' }, log);
+  return json({ error: 'The library could not complete that request.' }, 500);
+}
+export async function libraryRoutes(request, lib, options = {}) {
+  const response = await routeLibrary(request, lib, options);
+  // ATL-104: a write that succeeded may have queued a vector; push it after the response (one drain at a time, handed to waitUntil).
+  if (request.method !== 'GET' && response.status < 400) lib.wakeVectors?.();
+  return response;
+}
+async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null, abort = null } = {}) {
   const demoConflict = productionDemoConflict(env);
   if (demoConflict) return json(demoConflict, 503);
   const url = new URL(request.url);
+  // ATL-108: a source object frozen by the migration refuses every write (reads still work). Exempt: the migration's own routes, the lift of the flag,
+  // and an erasure (the subject's right reaches the sealed copy too).
+  // Review F5/F6: the delete-only rights routes are exempt too. Privacy delete and profile delete remove rows, a DPO's resolve of an erasure hold removes
+  // content or records a decision, and rights/* are the system calls of the same fan-out and of the retention (none of them adds a story or a profile).
+  const rightsRoute = acceptedSubjectDelete(request.method, url.pathname) || /^\/api\/library\/(erasure-holds\/[^/]+\/resolve|rights\/(targets|retention))\/?$/.test(url.pathname);
+  if (request.method !== 'GET' && request.method !== 'HEAD' && frozen(lib) && !rightsRoute && !/^\/api\/(library\/(admin\/)?migration(\/|$)|privacy\/erase$)/.test(url.pathname)) {
+    return json({ error: 'The library is read-only while it moves to its tenant store. Nothing was saved.', code: 'LIBRARY_READ_ONLY' }, 503);
+  }
   if (url.pathname.startsWith('/api/privacy/')) {
     const user = { email: request.headers.get('x-atlas-user') || '', mail: (request.headers.get('x-atlas-email') || '').toLowerCase(), role: request.headers.get('x-atlas-role') || 'user',
       tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: resolveTenantEnforcement(env, request.headers.get('x-atlas-tenant-enforced')), subj: request.headers.get('x-atlas-subj') || '' };
@@ -59,7 +82,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
       if (r?.response) return r.response;
       return json(r.body, r.status || 200);
     } catch (e) {
-      return e.status ? json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status) : json({ error: 'The library could not complete that request.' }, 500);
+      return failed(e, request, url, env, log);
     }
   }
   // idp: the sign-in name claims (x-atlas-idp, always written by the Worker from the verified token; WOW_ZERO_CONFIG §5.5).
@@ -79,7 +102,7 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (!String(raw || '').trim()) body = {};
     else { try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
   } else if (method === 'POST') { try { body = await request.json(); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
-  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil };
+  const ctx = { request, url, method, parts, body, user, lib, env, waitUntil, chat };
   try {
     // External confirmers reach feature words only (the registry limits them to `confirmations`); nothing else.
     if (user.role === 'external') { const r = await featureRoutes(ctx); return r ? json(r.body, r.status || 200) : json({ error: 'Not found.' }, 404); }
@@ -96,33 +119,62 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
         return json({ error: 'ATLAS_SYSTEM_TENANT is not a verified tenant id. Maintenance was not run.' }, 403);
       }
       if (method === 'POST' && id === 'trigger') return json(outreach.onTrigger(lib, user, body), 201);
+      // ATL-105: with a Durable Object alarm the system routes only enqueue the jobs and make sure the alarm is set; the work runs
+      // in small slices from alarm(). Without one (Node tests, dev/local-edge.mjs) the same jobs are drained in this call.
+      const alarmed = maintenance.alarmCapable(storage);
       if (method === 'POST' && id === 'verify-chain') {
-        const r = await reportChain(lib, env);
-        return json({ verified: r.ok === true, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16) });
+        if (alarmed) {
+          maintenance.kick(lib, 'chain-verify', user);
+          await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+          return json({ queued: true, jobs: maintenance.status(lib), chain: lib.chainStatus() });
+        }
+        const r = await reportChain(lib, env, user.tenant);
+        // brokenSeq: where the nightly pass found the damage (the row, or the checkpoint's seq). done: false means more slices remain.
+        return json({ verified: r.ok === true && r.done !== false && r.ackRequired !== true, done: r.done !== false, reason: r.reason || (r.ok ? 'CHAIN_VERIFIED' : 'VERIFY_FAILED'), n: r.checked, head: String(r.head || '').slice(0, 16),
+          ...(r.ackRequired ? { ackRequired: true } : {}), ...(r.ok ? {} : { brokenSeq: r.brokenSeq ?? null }) });
       }
+      // ATL-104: one bounded unit of Vectorize work (queue a backfill slice, push a batch, flip finished tenants to ready). Counts only.
+      if (method === 'POST' && id === 'vector-slice') return json(await lib.vectorRun({}));
       if (method === 'POST' && id === 'scan-stale') {
+        if (alarmed) {
+          maintenance.ensureAll(lib, user);
+          await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+          return json({ queued: true, jobs: maintenance.status(lib) });
+        }
         // The response is the same object main returns: scanStale, then the two dailies. Retention runs after that
         // count is taken, so an old draft is still counted as invited, and its keys are not added to the body.
-        const invited = lib.scanStale(user);
-        const outreachDaily = outreach.daily(lib, user);
-        let profileDaily = {};
-        let profileError = null;
-        try {
-          if (profile.READY) profileDaily = profile.daily(lib, lib.now(), user);
-        } catch (error) { profileError = error; }
-        const payload = { invited, ...outreachDaily, ...profileDaily };
-        retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '' });
-        await reportChain(lib, env);
-        if (profileError) throw profileError;
+        const { outs, errors } = await maintenance.drain(lib, user, { env });
+        const payload = { invited: outs['scan-stale']?.invited ?? 0, ...outs['outreach-daily'], ...outs['profile-daily'] };
+        const failed = errors.find(e => e.name === 'profile-daily');
+        if (failed) throw failed.thrown ?? new Error('profile daily failed');
         return json(payload);
       }
+      if (id === 'migration') { const r = await migrationSystemRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: the tenant object's side of the copy
+      if (id === 'rights') { const r = await rightsSystemRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108 review: which objects hold a subject, retention of the sealed object
+      if (id === 'registry') { const r = await registryRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-107: tenant list, self registration, the daily walk
+      if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
+      if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
       const sys = await featureRoutes(ctx);
       if (sys) return json(sys.body, sys.status || 200);
       return json({ error: 'Not found.' }, 404);
     }
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);
+    if (id === 'voice-runs') return json({ error: 'Voice runs are written by the interview service only.' }, 403);
+    if (id === 'admin' && action === 'scale' && method === 'GET' && parts.length === 2) { deny(user); return json(libraryScale(lib, { storage, env })); } // ATL-113: bounded scale signals (voice_runs window, store probes, request ring)
+    if (id === 'admin' && action === 'chain' && method === 'POST' && arg === 'acknowledge' && parts.length === 3) {
+      // ATL-105: the only way to clear a sticky damaged chain. Admin role (the Worker checked the CSRF token); the reason is audited, the security line has numbers and hashes only.
+      deny(user);
+      const r = lib.acknowledgeChain(user, obj(body).reason);
+      await secEvent(env, 'audit_chain_ok', { reason: 'CHAIN_ACKNOWLEDGED', n: r.was?.seq ?? r.seq, head: String(r.head || '').slice(0, 16) });
+      return json({ acknowledged: true, was: r.was, seq: r.seq });
+    }
+    if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
+    if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
+    if (id === 'admin' && action === 'restore') { const r = await restoreRoutes(ctx, { storage, abort, log }); return json(r.body, r.status || 200); } // ATL-112: point-in-time restore of this one object, dry run first
+    if (id === 'admin' && action === 'migration') { const r = await migrationAdminRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: start, inspect, restart, lift read-only
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
+    if (id === 'studio') { deny(user); const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); }
     if (id === 'journey') { const r = await journeyRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'erasure-holds') { const r = holdRoutes(ctx); return json(r.body, r.status || 200); }
     if (id === 'privacy') { const r = await privacyRoutes(ctx); return json(r.body, r.status || 200); }
@@ -147,6 +199,6 @@ export async function libraryRoutes(request, lib, { waitUntil = p => p, env = {}
     if (method === 'POST' && action === 'reinstate') return json(lib.reinstate(user, id));
     return json({ error: 'Not found.' }, 404);
   } catch (e) {
-    return e.status ? json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status) : json({ error: 'The library could not complete that request.' }, 500);
+    return failed(e, request, url, env, log);
   }
 }

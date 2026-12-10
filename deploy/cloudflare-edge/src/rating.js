@@ -12,6 +12,7 @@ import { recordView, nameMatcher, STOPLIST } from './scrub.js';
 import { NUMERIC_SRC } from './policy.generated.js';
 import { storedNames } from './profile.js';
 import { blocked as breakerBlocked, initialBreaker, transition as breakerTransition } from './breaker.js';
+import { scoringConfigured, scoringKey, scoringTarget } from './scoring-backend.js';
 
 export const MODEL = 'jev-1.13.0'; // pinned (https://docs.typesafe.ai/models.md); JEV_MODEL is deliberately not read
 export const RUBRIC_VERSION = 'story-quality-v2';
@@ -435,7 +436,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
   const budgets = { interactive: { ...BUDGETS.interactive, ...(opts.budgets?.interactive || {}) }, background: { ...BUDGETS.background, ...(opts.budgets?.background || {}) } };
   const now = opts.now || (() => Date.now()), random = opts.random || Math.random, sleep = opts.sleep || (ms => delay(ms)), wait = opts.delay || delay;
   let breaker = initialBreaker();
-  const available = () => !!env.TYPESAFE_API_KEY;
+  const available = () => scoringConfigured(env);
   const emit = opts.log || (line => { try { console.warn(JSON.stringify(line)); } catch { /* logging never changes the decision */ } });
   const apply = event => {
     const result = breakerTransition(breaker, event);
@@ -444,7 +445,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
     if (result.ok) breaker = result.state;
     return result;
   };
-  const blocked = () => breakerBlocked(breaker, env.TYPESAFE_API_KEY, now());
+  const blocked = () => breakerBlocked(breaker, scoringKey(env), now());
   const note = (o, key, trial) => {
     const type = o.ok ? 'succeed' : o.code === 'auth' ? 'auth_fail' : (o.code === 'timeout' || o.code === 'network' || (o.http >= 500 && o.http <= 599)) ? 'fail' : 'ignore';
     apply({ type, key, trial: !!trial, now: now() });
@@ -457,13 +458,16 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
     if (b0) throw new RatingError(b0);
     if (!available()) throw new RatingError('no_key');
     // The open window has elapsed: this call is the one trial. begin moves closed -> closed, or open -> probing.
-    const begun = apply({ type: 'begin', key: env.TYPESAFE_API_KEY, now: now() });
+    const begun = apply({ type: 'begin', key: scoringKey(env), now: now() });
     if (!begun.ok) throw new RatingError(begun.reason || 'circuit_open');
     const trial = begun.trial;
+    // Where it goes (ATL-83): typesafe keeps its pin and URL, byte for byte; kev takes KEV_MODEL, so the body's model is swapped.
+    const target = scoringTarget(env, { model: MODEL, pinned: true });
+    if (target.model !== MODEL) bodyText = JSON.stringify({ ...JSON.parse(bodyText), model: target.model });
     // One request. Never rejects: every ending is an outcome.
-    const one = async (signal, key) => {
+    const one = async (signal) => {
       let res;
-      try { res = await fetcher(ENDPOINT, { method: 'POST', redirect: 'manual', signal, headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: bodyText }); }
+      try { res = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal, headers: target.headers, body: bodyText }); }
       catch { return { code: signal.aborted ? 'timeout' : 'network', retryable: true, http: 0 }; }
       const http = res.status;
       if (http === 200) {
@@ -501,7 +505,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
       const launch = () => {
         if (settled || attempts >= max || deadlineAt - now() < b.minAttemptMs) return false;
         attempts++; pending++; if (attempts > 1) hedged = 1;
-        const ac = new AbortController(), key = env.TYPESAFE_API_KEY;
+        const ac = new AbortController(), key = scoringKey(env);
         ctrls.push(ac);
         one(ac.signal, key).then(o => {
           pending--;
@@ -531,7 +535,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
       const remaining = deadlineAt - now();
       if (remaining < b.minAttemptMs) break;
       attempts++;
-      const key = env.TYPESAFE_API_KEY, ac = new AbortController(), stop = new AbortController();
+      const key = scoringKey(env), ac = new AbortController(), stop = new AbortController();
       const timer = delay(Math.min(b.attemptMs, remaining), stop.signal).then(fired => { if (fired) ac.abort(); return { code: 'timeout', retryable: true, http: 0 }; });
       const o = await Promise.race([one(ac.signal, key), timer]);
       stop.abort();

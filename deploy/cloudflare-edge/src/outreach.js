@@ -84,6 +84,10 @@ export function ensure(lib) {
   if (withConversation.length && !withConversation.includes('conversation_id')) Library.migrate(lib, 'outreach-conversation');
   const withKey = lib.rows("SELECT name FROM pragma_table_info('outreach')").map(r => r.name);
   if (withKey.length && !withKey.includes('idempotency_key')) Library.migrate(lib, 'outreach-idempotency');
+  // After the tenant column exists on every shape of both tables.
+  lib.exec("CREATE INDEX IF NOT EXISTS outreach_tenant_created ON outreach(lower(COALESCE(tenant, '')), created_at DESC, id)");
+  lib.exec("CREATE INDEX IF NOT EXISTS staffing_tenant_updated ON staffing(lower(COALESCE(tenant, '')), updated_at DESC, project_id, consultant_email)");
+  lib.exec("CREATE INDEX IF NOT EXISTS staffing_consultant_lc ON staffing(lower(consultant_email), lower(COALESCE(tenant, '')))");
   });
   ensured.add(lib);
 }
@@ -544,7 +548,7 @@ export function daily(lib, user = {}) {
   const scoped = String(user.tenant || '').toLowerCase();
   if (user.tenantEnforced === true && !TENANT_ID.test(scoped)) return { maintenanceRefused: 'A verified tenant is required.' };
   const due = (user.tenantEnforced === true
-    ? lib.rows("SELECT * FROM staffing WHERE lower(tenant) = ? AND end_date != '' AND end_date <= ? AND end_date >= ?", scoped, addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS))
+    ? lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = ? AND end_date != '' AND end_date <= ? AND end_date >= ?", scoped, addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS))
     : lib.rows("SELECT * FROM staffing WHERE lower(COALESCE(tenant, '')) = '' AND end_date != '' AND end_date <= ? AND end_date >= ?", addDays(today, DUE_AHEAD_DAYS), addDays(today, -DUE_BACK_DAYS)))
     .map(s => ({ projectId: s.project_id, consultantEmail: s.consultant_email, projectTitle: s.project_title || '', endDate: s.end_date, source: s.source || 'staffing', tenant: user.tenantEnforced === true ? scoped : '' }));
   const { invited, queued } = inviteDue(lib, due, today);

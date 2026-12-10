@@ -3,6 +3,8 @@
 // without re-scoring. Confidential client fields are never accepted here, so they can never reach a model.
 // Categories are a starting taxonomy from Tony's examples; replace with Mantu's official practice list when available.
 
+import { scoringTarget } from './scoring-backend.js';
+
 export const CATEGORIES = {
   data_ai: { label: 'Data & AI', what: 'data platforms, analytics and BI, data engineering, machine learning, generative AI, data governance' },
   web_app: { label: 'Web & App Development', what: 'web and mobile applications, front-end and back-end development, APIs, UX and product engineering' },
@@ -89,11 +91,11 @@ export function impact(scores, weights = Object.fromEntries(Object.entries(DIMEN
 
 export async function classify(env, rawProject, fetcher = fetch) {
   const state = projectState(rawProject); // invalid input is a 400 even when JEV is not configured
-  if (!env.TYPESAFE_API_KEY) { const e = new Error('JEV is not configured on this deployment.'); e.status = 503; throw e; }
-  const body = requestBody(env.JEV_MODEL || 'jev-latest', state);
+  const target = scoringTarget(env, { model: 'jev-latest' }); // typed 503 when the selected backend is not configured or not approved
+  const body = requestBody(target.model, state);
   for (let attempt = 0; ; attempt++) {
-    const r = await fetcher('https://api.typesafe.ai/v1/systemone', { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
-      headers: { Authorization: 'Bearer ' + env.TYPESAFE_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
+      headers: target.headers, body: JSON.stringify(body) });
     if ((r.status === 429 || r.status === 529) && attempt < 2) { await new Promise(res => setTimeout(res, 800 * 2 ** attempt)); continue; }
     if (!r.ok) { const e = new Error('JEV request failed (HTTP ' + r.status + ')'); e.status = 502; throw e; }
     return parse(await r.json());

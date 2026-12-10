@@ -89,7 +89,9 @@ test('a failed checkpoint leaves no row', async () => {
   sql.exec = (query, ...params) => {
     const result = inner(query, ...params);
     if (String(query).includes('INSERT INTO audit') && params[3] === 'rating generation') {
-      inner("UPDATE audit SET hash = 'broken' WHERE action = 'chain-start'");
+      // ATL-101 (amended): the edit now hits the checkpoint row, the tail the write started from. The chain-start row is an
+      // old row; an edit there is found by the nightly verification, not by the write (policy approved 2026-12-09).
+      inner("UPDATE audit SET hash = 'broken' WHERE seq = (SELECT MAX(seq) - 1 FROM audit)");
     }
     return result;
   };

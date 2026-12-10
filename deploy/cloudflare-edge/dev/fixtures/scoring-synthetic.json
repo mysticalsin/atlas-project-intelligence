@@ -1,0 +1,2985 @@
+{
+ "_synthetic": "SYNTHETIC. Every brief, story, label and project below is invented for testing the comparison harness. No real customer, consultant or ATLAS record. The labels are rule-generated stand-ins for human labels and must be replaced by real human labels before any calibration claim.",
+ "version": 1,
+ "today": "2026-12-09",
+ "stories": {
+  "syn-claims-0": {
+   "id": "syn-claims-0",
+   "title": "insurance claims (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-claims-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Claims bounced between teams and payouts were slow. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led triage routing rules and a queue dashboard.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a insurance buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic claims report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "claims",
+    "insurance"
+   ]
+  },
+  "syn-claims-1": {
+   "id": "syn-claims-1",
+   "title": "insurance claims (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-claims-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Claims bounced between teams and payouts were slow. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led triage routing rules and a queue dashboard.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a insurance buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic claims report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "claims",
+    "insurance"
+   ]
+  },
+  "syn-claims-2": {
+   "id": "syn-claims-2",
+   "title": "insurance claims (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-claims-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Claims bounced between teams and payouts were slow. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led triage routing rules and a queue dashboard.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a insurance buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic claims report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "claims",
+    "insurance"
+   ]
+  },
+  "syn-fraud-0": {
+   "id": "syn-fraud-0",
+   "title": "retail banking fraud (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-fraud-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Card fraud alerts overwhelmed the review desk. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a ranked alert queue with analyst feedback.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a retail banking buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic fraud report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "fraud",
+    "retail"
+   ]
+  },
+  "syn-fraud-1": {
+   "id": "syn-fraud-1",
+   "title": "retail banking fraud (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-fraud-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Card fraud alerts overwhelmed the review desk. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a ranked alert queue with analyst feedback.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a retail banking buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic fraud report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "fraud",
+    "retail"
+   ]
+  },
+  "syn-fraud-2": {
+   "id": "syn-fraud-2",
+   "title": "retail banking fraud (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-fraud-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Card fraud alerts overwhelmed the review desk. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a ranked alert queue with analyst feedback.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a retail banking buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic fraud report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "fraud",
+    "retail"
+   ]
+  },
+  "syn-grid-0": {
+   "id": "syn-grid-0",
+   "title": "energy utility grid (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-grid-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Substation maintenance was scheduled by calendar, not condition. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led condition-based maintenance scheduling.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a energy utility buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic grid report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "grid",
+    "energy"
+   ]
+  },
+  "syn-grid-1": {
+   "id": "syn-grid-1",
+   "title": "energy utility grid (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-grid-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Substation maintenance was scheduled by calendar, not condition. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led condition-based maintenance scheduling.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a energy utility buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic grid report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "grid",
+    "energy"
+   ]
+  },
+  "syn-grid-2": {
+   "id": "syn-grid-2",
+   "title": "energy utility grid (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-grid-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Substation maintenance was scheduled by calendar, not condition. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led condition-based maintenance scheduling.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a energy utility buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic grid report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "grid",
+    "energy"
+   ]
+  },
+  "syn-scheduling-0": {
+   "id": "syn-scheduling-0",
+   "title": "hospital group scheduling (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-scheduling-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Outpatient appointments were double booked and missed. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a shared scheduling service with reminders.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a hospital group buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic scheduling report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "scheduling",
+    "hospital"
+   ]
+  },
+  "syn-scheduling-1": {
+   "id": "syn-scheduling-1",
+   "title": "hospital group scheduling (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-scheduling-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Outpatient appointments were double booked and missed. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a shared scheduling service with reminders.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a hospital group buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic scheduling report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "scheduling",
+    "hospital"
+   ]
+  },
+  "syn-scheduling-2": {
+   "id": "syn-scheduling-2",
+   "title": "hospital group scheduling (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-scheduling-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Outpatient appointments were double booked and missed. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a shared scheduling service with reminders.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a hospital group buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic scheduling report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "scheduling",
+    "hospital"
+   ]
+  },
+  "syn-supplier-0": {
+   "id": "syn-supplier-0",
+   "title": "retail supplier (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-supplier-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Supplier onboarding took months across five systems. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a single onboarding workflow with document checks.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a retail buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic supplier report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "supplier",
+    "retail"
+   ]
+  },
+  "syn-supplier-1": {
+   "id": "syn-supplier-1",
+   "title": "retail supplier (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-supplier-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Supplier onboarding took months across five systems. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a single onboarding workflow with document checks.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a retail buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic supplier report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "supplier",
+    "retail"
+   ]
+  },
+  "syn-supplier-2": {
+   "id": "syn-supplier-2",
+   "title": "retail supplier (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-supplier-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Supplier onboarding took months across five systems. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a single onboarding workflow with document checks.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a retail buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic supplier report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "supplier",
+    "retail"
+   ]
+  },
+  "syn-outage-0": {
+   "id": "syn-outage-0",
+   "title": "telecom operator outage (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-outage-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Network outages were found by customers first. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led alarm correlation and early outage warnings.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a telecom operator buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic outage report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "outage",
+    "telecom"
+   ]
+  },
+  "syn-outage-1": {
+   "id": "syn-outage-1",
+   "title": "telecom operator outage (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-outage-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Network outages were found by customers first. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led alarm correlation and early outage warnings.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a telecom operator buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic outage report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "outage",
+    "telecom"
+   ]
+  },
+  "syn-outage-2": {
+   "id": "syn-outage-2",
+   "title": "telecom operator outage (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-outage-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Network outages were found by customers first. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led alarm correlation and early outage warnings.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a telecom operator buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic outage report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "outage",
+    "telecom"
+   ]
+  },
+  "syn-tender-0": {
+   "id": "syn-tender-0",
+   "title": "public sector agency tender (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-tender-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Tender documents were assembled by hand at the deadline. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a reviewed clause library and assembly checks.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a public sector agency buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic tender report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "tender",
+    "public"
+   ]
+  },
+  "syn-tender-1": {
+   "id": "syn-tender-1",
+   "title": "public sector agency tender (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-tender-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Tender documents were assembled by hand at the deadline. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a reviewed clause library and assembly checks.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a public sector agency buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic tender report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "tender",
+    "public"
+   ]
+  },
+  "syn-tender-2": {
+   "id": "syn-tender-2",
+   "title": "public sector agency tender (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-tender-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "Tender documents were assembled by hand at the deadline. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a reviewed clause library and assembly checks.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a public sector agency buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic tender report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "tender",
+    "public"
+   ]
+  },
+  "syn-erp-0": {
+   "id": "syn-erp-0",
+   "title": "manufacturer erp (synthetic full)",
+   "revision": 1,
+   "content_hash": "h-syn-erp-0",
+   "stage": "Production",
+   "kind": "reference",
+   "sections": {
+    "challenge": "An ERP migration risked a production stop. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a phased cutover with parallel run and rollback gates.",
+    "outcome": "Cycle time fell from 40 to 12 minutes over two quarters (dashboard export, 2026-03), compared with the prior year.",
+    "customer_fit": "Suits a manufacturer buyer with a similar queue.",
+    "limitations": "One region only.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic erp report",
+     "version": "2026-03-01"
+    }
+   ],
+   "tags": [
+    "erp",
+    "manufacturer"
+   ]
+  },
+  "syn-erp-1": {
+   "id": "syn-erp-1",
+   "title": "manufacturer erp (synthetic partial)",
+   "revision": 1,
+   "content_hash": "h-syn-erp-1",
+   "stage": "Pilot",
+   "kind": "reference",
+   "sections": {
+    "challenge": "An ERP migration risked a production stop. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a phased cutover with parallel run and rollback gates.",
+    "outcome": "Teams reported fewer hand-offs; the before and after figures were collected by survey in a pilot.",
+    "customer_fit": "Suits a manufacturer buyer with a similar queue.",
+    "limitations": "Pilot scale; survey self-reported.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic erp report",
+     "version": "2025-11-15"
+    }
+   ],
+   "tags": [
+    "erp",
+    "manufacturer"
+   ]
+  },
+  "syn-erp-2": {
+   "id": "syn-erp-2",
+   "title": "manufacturer erp (synthetic thin)",
+   "revision": 1,
+   "content_hash": "h-syn-erp-2",
+   "stage": "Assessment",
+   "kind": "reference",
+   "sections": {
+    "challenge": "An ERP migration risked a production stop. SYNTHETIC EXAMPLE.",
+    "contribution": "The consultant led a phased cutover with parallel run and rollback gates.",
+    "outcome": "Stakeholders said it felt faster. No measurement was kept.",
+    "customer_fit": "Suits a manufacturer buyer with a similar queue.",
+    "limitations": "No baseline recorded.",
+    "poor_fit": "Not for very small teams."
+   },
+   "sources": [
+    {
+     "name": "synthetic erp report",
+     "version": "2023-02-01"
+    }
+   ],
+   "tags": [
+    "erp",
+    "manufacturer"
+   ]
+  }
+ },
+ "briefs": [
+  {
+   "id": "b-claims-0",
+   "customer": {
+    "problem": "Claims bounced between teams and payouts are slow",
+    "buyer": "Head of operations at a insurance organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from triage routing rules and a queue dashboard"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 4
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-claims-1",
+   "customer": {
+    "problem": "Claims bounced between teams and payouts are slow",
+    "buyer": "Chief digital officer at a insurance organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from triage routing rules and a queue dashboard"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 4
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 4
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-claims-2",
+   "customer": {
+    "problem": "Claims bounced between teams and payouts are slow",
+    "buyer": "Programme director at a insurance organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from triage routing rules and a queue dashboard"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-claims-3",
+   "customer": {
+    "problem": "Claims bounced between teams and payouts are slow",
+    "buyer": "Procurement lead at a insurance organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from triage routing rules and a queue dashboard"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 2,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 2
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-claims-4",
+   "customer": {
+    "problem": "Redesign the staff cafeteria loyalty app",
+    "buyer": "Head of risk",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 0,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-fraud-0",
+   "customer": {
+    "problem": "Card fraud alerts overwhelmed the review desk",
+    "buyer": "Chief digital officer at a retail banking organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from a ranked alert queue with analyst feedback"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 4
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-fraud-1",
+   "customer": {
+    "problem": "Card fraud alerts overwhelmed the review desk",
+    "buyer": "Programme director at a retail banking organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from a ranked alert queue with analyst feedback"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 2,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-fraud-2",
+   "customer": {
+    "problem": "Card fraud alerts overwhelmed the review desk",
+    "buyer": "Procurement lead at a retail banking organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from a ranked alert queue with analyst feedback"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 2,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-fraud-3",
+   "customer": {
+    "problem": "Card fraud alerts overwhelmed the review desk",
+    "buyer": "Head of risk at a retail banking organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from a ranked alert queue with analyst feedback"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-fraud-4",
+   "customer": {
+    "problem": "Choose a colour palette for a conference stand",
+    "buyer": "Head of operations",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-grid-0",
+   "customer": {
+    "problem": "Substation maintenance is scheduled by calendar, not condition",
+    "buyer": "Programme director at a energy utility organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from condition-based maintenance scheduling"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 2,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 2,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-grid-1",
+   "customer": {
+    "problem": "Substation maintenance is scheduled by calendar, not condition",
+    "buyer": "Procurement lead at a energy utility organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from condition-based maintenance scheduling"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 2,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 2,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-grid-2",
+   "customer": {
+    "problem": "Substation maintenance is scheduled by calendar, not condition",
+    "buyer": "Head of risk at a energy utility organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from condition-based maintenance scheduling"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-grid-3",
+   "customer": {
+    "problem": "Substation maintenance is scheduled by calendar, not condition",
+    "buyer": "Head of operations at a energy utility organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from condition-based maintenance scheduling"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 2,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-grid-4",
+   "customer": {
+    "problem": "Plan an office relocation across two cities",
+    "buyer": "Chief digital officer",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 2,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-scheduling-0",
+   "customer": {
+    "problem": "Outpatient appointments are double booked and missed",
+    "buyer": "Procurement lead at a hospital group organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from a shared scheduling service with reminders"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-scheduling-1",
+   "customer": {
+    "problem": "Outpatient appointments are double booked and missed",
+    "buyer": "Head of risk at a hospital group organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from a shared scheduling service with reminders"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 2,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-scheduling-2",
+   "customer": {
+    "problem": "Outpatient appointments are double booked and missed",
+    "buyer": "Head of operations at a hospital group organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from a shared scheduling service with reminders"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-scheduling-0",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-scheduling-3",
+   "customer": {
+    "problem": "Outpatient appointments are double booked and missed",
+    "buyer": "Chief digital officer at a hospital group organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from a shared scheduling service with reminders"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-scheduling-4",
+   "customer": {
+    "problem": "Translate a brand guide into six languages",
+    "buyer": "Programme director",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-supplier-0",
+   "customer": {
+    "problem": "Supplier onboarding takes months across five systems",
+    "buyer": "Head of risk at a retail organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from a single onboarding workflow with document checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-supplier-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 4
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 2,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-supplier-1",
+   "customer": {
+    "problem": "Supplier onboarding takes months across five systems",
+    "buyer": "Head of operations at a retail organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from a single onboarding workflow with document checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-1",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 2,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 4
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-supplier-2",
+   "customer": {
+    "problem": "Supplier onboarding takes months across five systems",
+    "buyer": "Chief digital officer at a retail organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from a single onboarding workflow with document checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-supplier-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-supplier-3",
+   "customer": {
+    "problem": "Supplier onboarding takes months across five systems",
+    "buyer": "Programme director at a retail organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from a single onboarding workflow with document checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 2,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-supplier-4",
+   "customer": {
+    "problem": "Negotiate a catering framework",
+    "buyer": "Procurement lead",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-outage-0",
+   "customer": {
+    "problem": "Network outages are found by customers first",
+    "buyer": "Head of operations at a telecom operator organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from alarm correlation and early outage warnings"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 2,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-claims-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 0,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-outage-1",
+   "customer": {
+    "problem": "Network outages are found by customers first",
+    "buyer": "Chief digital officer at a telecom operator organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from alarm correlation and early outage warnings"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 4
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-outage-2",
+   "customer": {
+    "problem": "Network outages are found by customers first",
+    "buyer": "Programme director at a telecom operator organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from alarm correlation and early outage warnings"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-scheduling-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 2,
+      "transferability": 2,
+      "evidence": 0,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-outage-3",
+   "customer": {
+    "problem": "Network outages are found by customers first",
+    "buyer": "Procurement lead at a telecom operator organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from alarm correlation and early outage warnings"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 3,
+      "evidence": 2,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-outage-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 1,
+      "evidence": 2,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-outage-4",
+   "customer": {
+    "problem": "Organise a company hackathon",
+    "buyer": "Head of risk",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-tender-0",
+   "customer": {
+    "problem": "Tender documents are assembled by hand at the deadline",
+    "buyer": "Chief digital officer at a public sector agency organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from a reviewed clause library and assembly checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 2
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-tender-1",
+   "customer": {
+    "problem": "Tender documents are assembled by hand at the deadline",
+    "buyer": "Programme director at a public sector agency organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from a reviewed clause library and assembly checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-grid-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-tender-2",
+   "customer": {
+    "problem": "Tender documents are assembled by hand at the deadline",
+    "buyer": "Procurement lead at a public sector agency organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from a reviewed clause library and assembly checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 2
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-tender-3",
+   "customer": {
+    "problem": "Tender documents are assembled by hand at the deadline",
+    "buyer": "Head of risk at a public sector agency organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from a reviewed clause library and assembly checks"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-tender-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 1,
+      "evidence": 0,
+      "decision_value": 2
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-tender-4",
+   "customer": {
+    "problem": "Pick a new coffee machine supplier",
+    "buyer": "Head of operations",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-grid-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-erp-0",
+   "customer": {
+    "problem": "An ERP migration risked a production stop",
+    "buyer": "Programme director at a manufacturer organisation",
+    "constraints": "Regulated data, twelve month budget cycle",
+    "desired_outcome": "Measurably better results from a phased cutover with parallel run and rollback gates"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-grid-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-erp-1",
+   "customer": {
+    "problem": "An ERP migration risked a production stop",
+    "buyer": "Procurement lead at a manufacturer organisation",
+    "constraints": "Legacy systems, small team",
+    "desired_outcome": "Measurably better results from a phased cutover with parallel run and rollback gates"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-erp-2",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 2,
+      "evidence": 0,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 2,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 2,
+      "decision_value": 3
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 2,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    }
+   ]
+  },
+  {
+   "id": "b-erp-2",
+   "customer": {
+    "problem": "An ERP migration risked a production stop",
+    "buyer": "Head of risk at a manufacturer organisation",
+    "constraints": "Union consultation required",
+    "desired_outcome": "Measurably better results from a phased cutover with parallel run and rollback gates"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-outage-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-claims-1",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 3,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-1",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 4,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    },
+    {
+     "storyId": "syn-erp-0",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 4,
+      "evidence": 4,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-erp-3",
+   "customer": {
+    "problem": "An ERP migration risked a production stop",
+    "buyer": "Head of operations at a manufacturer organisation",
+    "constraints": "Strict audit trail, no cloud move yet",
+    "desired_outcome": "Measurably better results from a phased cutover with parallel run and rollback gates"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-tender-0",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 4,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-supplier-2",
+     "labels": {
+      "problem_fit": 1,
+      "transferability": 1,
+      "evidence": 1,
+      "decision_value": 1
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-2",
+     "labels": {
+      "problem_fit": 3,
+      "transferability": 2,
+      "evidence": 1,
+      "decision_value": 2
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-erp-1",
+     "labels": {
+      "problem_fit": 4,
+      "transferability": 3,
+      "evidence": 3,
+      "decision_value": 3
+     },
+     "strong": true
+    }
+   ]
+  },
+  {
+   "id": "b-erp-4",
+   "customer": {
+    "problem": "Refresh the intranet photo gallery",
+    "buyer": "Chief digital officer",
+    "constraints": "Tight deadline, board review in one quarter",
+    "desired_outcome": "A decision within the month"
+   },
+   "pairs": [
+    {
+     "storyId": "syn-tender-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-0",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 4,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-fraud-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    },
+    {
+     "storyId": "syn-scheduling-2",
+     "labels": {
+      "problem_fit": 0,
+      "transferability": 0,
+      "evidence": 1,
+      "decision_value": 0
+     },
+     "strong": false
+    }
+   ]
+  }
+ ],
+ "ranker": [
+  {
+   "id": "r0",
+   "quotes": [
+    [
+     "problem",
+     "Tickets bounced between three teams"
+    ],
+    [
+     "contribution",
+     "I personally rebuilt the routing rules"
+    ]
+   ],
+   "expectedField": "stakes"
+  },
+  {
+   "id": "r1",
+   "quotes": [
+    [
+     "problem",
+     "Alerts piled up on the review desk"
+    ],
+    [
+     "contribution",
+     "I designed the ranking and the analyst feedback loop"
+    ]
+   ],
+   "expectedField": "adoption"
+  },
+  {
+   "id": "r2",
+   "quotes": [
+    [
+     "problem",
+     "Maintenance followed the calendar"
+    ],
+    [
+     "contribution",
+     "I wrote the condition scoring and tested it on two sites"
+    ]
+   ],
+   "expectedField": "stakes"
+  },
+  {
+   "id": "r3",
+   "quotes": [
+    [
+     "problem",
+     "Appointments were double booked"
+    ],
+    [
+     "contribution",
+     "I owned the scheduling service design"
+    ]
+   ],
+   "expectedField": "adoption"
+  },
+  {
+   "id": "r4",
+   "quotes": [
+    [
+     "problem",
+     "Onboarding took months"
+    ],
+    [
+     "contribution",
+     "I built the document check workflow"
+    ]
+   ],
+   "expectedField": "stakes"
+  },
+  {
+   "id": "r5",
+   "quotes": [
+    [
+     "problem",
+     "Customers reported outages before we saw them"
+    ],
+    [
+     "contribution",
+     "I correlated alarms and tuned the thresholds"
+    ]
+   ],
+   "expectedField": "adoption"
+  }
+ ],
+ "classify": [
+  {
+   "id": "c-data_ai",
+   "expectedCategory": "data_ai",
+   "project": {
+    "title": "Insurance programme (synthetic)",
+    "role": "Data engineer",
+    "sector": "Insurance",
+    "stage": "Delivery",
+    "answers": [
+     "We built an ML triage classifier on the claims data platform. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-web_app",
+   "expectedCategory": "web_app",
+   "project": {
+    "title": "Retail programme (synthetic)",
+    "role": "Front-end lead",
+    "sector": "Retail",
+    "stage": "Delivery",
+    "answers": [
+     "We delivered a mobile ordering app and its API. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-telecom",
+   "expectedCategory": "telecom",
+   "project": {
+    "title": "Telecom programme (synthetic)",
+    "role": "Network architect",
+    "sector": "Telecom",
+    "stage": "Delivery",
+    "answers": [
+     "We rolled out a 5G core and outage correlation. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-sap_erp",
+   "expectedCategory": "sap_erp",
+   "project": {
+    "title": "Manufacturing programme (synthetic)",
+    "role": "SAP consultant",
+    "sector": "Manufacturing",
+    "stage": "Delivery",
+    "answers": [
+     "We migrated the ERP to S/4HANA with a phased cutover. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-cloud_infra",
+   "expectedCategory": "cloud_infra",
+   "project": {
+    "title": "Banking programme (synthetic)",
+    "role": "Cloud engineer",
+    "sector": "Banking",
+    "stage": "Delivery",
+    "answers": [
+     "We moved the batch estate to a landing zone with infrastructure as code. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-cybersecurity",
+   "expectedCategory": "cybersecurity",
+   "project": {
+    "title": "Energy programme (synthetic)",
+    "role": "Security analyst",
+    "sector": "Energy",
+    "stage": "Delivery",
+    "answers": [
+     "We set up threat detection and an incident runbook. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-transformation",
+   "expectedCategory": "transformation",
+   "project": {
+    "title": "Public sector programme (synthetic)",
+    "role": "Programme manager",
+    "sector": "Public sector",
+    "stage": "Delivery",
+    "answers": [
+     "We led an operating model change across three agencies. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  },
+  {
+   "id": "c-engineering",
+   "expectedCategory": "engineering",
+   "project": {
+    "title": "Industrial programme (synthetic)",
+    "role": "Systems engineer",
+    "sector": "Industrial",
+    "stage": "Delivery",
+    "answers": [
+     "We designed the embedded control unit and test rig. SYNTHETIC EXAMPLE.",
+     "I led the design and the build.",
+     "We tested on a pilot first.",
+     "Time to complete fell by about a third.",
+     "Internal report, 2026.",
+     "Useful for similar organisations."
+    ]
+   }
+  }
+ ]
+}

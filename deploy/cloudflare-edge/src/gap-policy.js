@@ -56,7 +56,7 @@ export function gapGuidance(asks, statuses) {
 }
 
 // When the interview moves to depth and to closing, in seconds from the start (ready.timePlan, F5 phases).
-export function timePlan(limitS, mode) {
+export function timePlan(limitS, mode, plan = TIME_PLAN) {
   if (mode === 'gap') return { depthAt: null, closingAt: limitS - TIME_PLAN.gap_closing_left_s };
-  return { depthAt: pyRound(TIME_PLAN.depth_fraction * limitS), closingAt: limitS - TIME_PLAN.closing_left_s };
+  return { depthAt: pyRound(plan.depth_fraction * limitS), closingAt: limitS - plan.closing_left_s };
 }

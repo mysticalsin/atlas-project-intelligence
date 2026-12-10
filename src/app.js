@@ -226,7 +226,7 @@ function libraryErrorText(error){
 }
 async function libraryApi(path,{method='GET',body}={}){const b=await bootInfo();if(!b.library)throw Error(b.ok===false&&typeof b.error==='string'&&b.error?clip(b.error):'The shared library is not available here.');
  const r=await window.AtlasAuth.fetch('/api/library'+path,{method,headers:method==='GET'?{}:{'Content-Type':'application/json','X-Atlas-CSRF':b.csrf},body:body===undefined?undefined:JSON.stringify(body)});
- const data=await r.json().catch(()=>({}));if(r.status===503){const err=Error(libraryErrorText(data?data.error:undefined));err.status=r.status;if(data.code)err.code=data.code;throw err;}if(!r.ok){const err=Error(data.error||'The library did not answer.');err.status=r.status;if(data.code)err.code=data.code;throw err;}return data;}
+ const data=await r.json().catch(()=>({}));if(r.status===503){const err=Error(libraryErrorText(data?data.error:undefined));err.status=r.status;if(data.code)err.code=data.code;throw err;}if(!r.ok){const err=Error(data.error||'The library did not answer.');err.status=r.status;err.data=data;if(data.code)err.code=data.code;throw err;}return data;}
 function libraryPayload(p){const sh=p.sheet;return {sheet:sh&&(sh.oppId||sh.title||Object.values(sh.sections).some(Boolean))?{oppId:sh.oppId,oppIdPending:sh.oppIdPending,title:sh.title,exec:sh.exec,sections:sh.sections,file:sh.file,fileName:sh.fileName,confirmedAt:sh.confirmedAt}:null,title:p.title,stage:p.stage,sector:p.sector,consultant:{name:p.consultant,role:p.role},client:p.client,details:p.details,answers:p.answers,report:p.report,jev:p.jev,
  validation:{manager:p.validation.manager,managerStaff:p.validation.managerStaff},sources:p.sources.map(s=>({name:s.name,version:s.version,url:s.url,excerpt:String(s.text||'').slice(0,1000)}))};}
 async function syncToLibrary(id,{quiet=false}={}){const A=window.AtlasAuth,p=state.profiles.flatMap(u=>u.projects).find(x=>x.id===id);if(!p){A?.pending.delete(id);return null;}if(p.sample)return null;
@@ -238,14 +238,23 @@ async function syncToLibrary(id,{quiet=false}={}){const A=window.AtlasAuth,p=sta
  finally{syncing.delete(p.id);lastStrip=null;renderStorage();}}
 function libraryPill(p){if(!p.library)return '';return html`<button class="quiet library-pill status-${p.library.status}" data-open-record="${p.library.id}">Library · ${STATUS_LABEL[p.library.status]||p.library.status} <span>r${p.library.revision}</span></button>`;}
 let libraryTimer=null;
-async function renderLibrary(){renderInvitations();window.AtlasWowUI?.renderAsk?.();window.AtlasWowUI?.renderProofRequests?.();const line=$('libraryStatusLine'),grid=$('libraryList');const q=new URLSearchParams();
+// The library is read one page at a time (ATL-103): the server returns up to 50 references and a nextCursor; "Load more" asks for the next page.
+let libraryCursor=null,libraryShown=0,libraryGen=0,libraryBusy=false;
+const libraryCard=r=>html`<article class="project-card"><div class="project-id"><span class="status-badge status-${r.status}">${STATUS_LABEL[r.status]||r.status}</span>${(r.qualityScore!==null)?(html`<b title="Quality score">${r.qualityScore}</b>`):('')}</div><h3>${r.title}</h3><p class="muted">${r.headline}</p>${(r.client)?(html`<p class="client-line">🔒 ${r.client}</p>`):('')}<div class="tags">${frag([r.practice,r.industry,r.country,...r.serviceLines].filter(Boolean).map(t=>html`<span class="tag">${t}</span>`))}</div><p class="tiny muted">${r.mine?'Yours':'By '+r.owner} · updated ${fmt(r.updatedAt)}</p><button class="quiet" data-open-record="${r.id}">Open reference <span>→</span></button></article>`;
+async function renderLibrary(more){renderInvitations();window.AtlasWowUI?.renderAsk?.();window.AtlasWowUI?.renderProofRequests?.();const line=$('libraryStatusLine'),grid=$('libraryList'),next=$('libraryMore'),append=more===true&&!!libraryCursor;const q=new URLSearchParams();
+ if(append&&libraryBusy)return;const gen=append?libraryGen:++libraryGen;libraryBusy=true;
  for(const [id,key] of [['libraryText','q'],['libraryStatus','status'],['libraryCountry','country'],['libraryIndustry','industry']])if($(id).value)q.set(key,$(id).value);if($('libraryMine').checked)q.set('mine','1');
- line.textContent='Loading the library…';
- try{const d=await libraryApi('?'+q.toString());
-  for(const [id,facet,all] of [['libraryCountry','country','All countries'],['libraryIndustry','industry','All industries']]){const cur=$(id).value,opts=Object.keys(d.facets[facet]||{}).sort();setHTML($(id),(html`${html`<option value="">${all}</option>`}${frag(opts.map(o=>html`<option ${o===cur?'selected':''}>${o}</option>`))}`||html``));}
-  line.textContent=d.total+(d.total===1?' reference':' references')+' you can see.';
-  setHTML(grid,((frag(d.items.map(r=>html`<article class="project-card"><div class="project-id"><span class="status-badge status-${r.status}">${STATUS_LABEL[r.status]||r.status}</span>${(r.qualityScore!==null)?(html`<b title="Quality score">${r.qualityScore}</b>`):('')}</div><h3>${r.title}</h3><p class="muted">${r.headline}</p>${(r.client)?(html`<p class="client-line">🔒 ${r.client}</p>`):('')}<div class="tags">${frag([r.practice,r.industry,r.country,...r.serviceLines].filter(Boolean).map(t=>html`<span class="tag">${t}</span>`))}</div><p class="tiny muted">${r.mine?'Yours':'By '+r.owner} · updated ${fmt(r.updatedAt)}</p><button class="quiet" data-open-record="${r.id}">Open reference <span>→</span></button></article>`)))||(html`<div class="empty-state"><h3>No references match.</h3><p>Finish an interview and it appears here automatically.</p></div>`)||html``));}
- catch(e){line.textContent=e.message;grid.replaceChildren();}}
+ if(append)q.set('cursor',libraryCursor);
+ line.textContent=append?'Loading more…':'Loading the library…';next.hidden=true;
+ try{const d=await libraryApi('?'+q.toString());if(gen!==libraryGen)return;
+  if(!append){libraryShown=0;if(d.facets)for(const [id,facet,all] of [['libraryCountry','country','All countries'],['libraryIndustry','industry','All industries']]){const cur=$(id).value,opts=Object.keys(d.facets[facet]||{}).sort();setHTML($(id),(html`${html`<option value="">${all}</option>`}${frag(opts.map(o=>html`<option ${o===cur?'selected':''}>${o}</option>`))}`||html``));}}
+  libraryShown+=d.items.length;libraryCursor=d.nextCursor||null;
+  line.textContent=libraryShown+(libraryCursor?'+':'')+(libraryShown===1&&!libraryCursor?' reference':' references')+' you can see.';
+  if(append)insertHTML(grid,'beforeend',frag(d.items.map(libraryCard)));
+  else setHTML(grid,(frag(d.items.map(libraryCard))||(html`<div class="empty-state"><h3>No references match.</h3><p>Finish an interview and it appears here automatically.</p></div>`)||html``));
+  next.hidden=!libraryCursor;}
+ catch(e){if(gen!==libraryGen)return;line.textContent=e.message;if(!append){grid.replaceChildren();libraryCursor=null;}}
+ finally{if(gen===libraryGen)libraryBusy=false;}}
 function recordTable(rows){return html`<table class="record-table">${frag(rows.map(([k,v])=>html`<tr><th>${k}</th><td>${(v)?(v):(html`<span class="muted">Missing - to confirm</span>`)}</td></tr>`))}</table>`;}
 // ---- Story rating by JEV (docs/JEV_RATING.md §8.2, §9.4). Only where bootstrap jev is true (the server holds the TypeSafe key):
 // without it the record dialog, the storage strip and the save toast are today's. Consent is the story owner's, asked once:
@@ -289,7 +298,7 @@ function showRecord(r){const d=r.data,q=r.state.quality,v=r.state.validation,P=r
  const people=[d.consultant?.name+(d.consultant?.role?' ('+d.consultant.role+')':''),...(dt.consultants||[]).map(c=>c.name+(c.role?' ('+c.role+')':''))].filter(Boolean).join('; ');
  const fields=recordTable([...(r.access==='full'?[['Client (confidential)',d.client?.name],['Client location',d.client?.location],['Client contact (role)',d.client?.contact]]:[]),['Project ID',dt.projectId],['Industry',d.sector],['Country',dt.country],['Service lines',list(dt.serviceLines)],['Practice area',d.jev?.primary?.label],['Timeline',dt.start||dt.end?(dt.start||'?')+' → '+(dt.end||'ongoing'):dt.duration],['Team',[dt.teamSize?dt.teamSize+' people':'',list(dt.teamRoles)].filter(Boolean).join(' · ')],['Technologies and methods',list(dt.technologies)],['Key deliverables',list(dt.deliverables)],['Consultants',people],['Links',(dt.links||[]).map(l=>(l.label?l.label+': ':'')+l.url).join(' · ')]]);
  const story=frag(E.TOPICS.map((t,i)=>html`<h4>${t.label}</h4><p>${(d.answers[i])?(d.answers[i]):(html`<span class="muted">Not covered yet</span>`)}</p>`));
- const auditMark=x=>x.legacy?(html` <button type="button" class="audit-note">Legacy</button>`):x.unverified?(html` <button type="button" class="audit-note">Unverified</button>`):('');
+ const auditMark=x=>x.legacy?(html` <button type="button" class="audit-note">Legacy</button>`):x.unverified?(html` <button type="button" class="audit-note">Unverified</button>`):x.pending?(html` <button type="button" class="audit-note" title="Signed when written. The nightly check has not covered this line yet.">Pending verification</button>`):('');
  const hist=(r.revisions.length)?(html`<details><summary>Versions and audit trail</summary><h4>Revisions</h4><ul>${frag(r.revisions.map(x=>html`<li>r${x.revision} · ${x.author} · ${fmt(x.at)}</li>`))}</ul><h4>Who did what</h4><ul>${frag(r.audit.map(x=>html`<li>${fmt(x.at)} · ${x.actor} · ${x.action}${x.detail?' · '+x.detail:''}${auditMark(x)}</li>`))}</ul></details>`):('');
  setHTML($('recordBody'),(html`${(q&&window.AtlasCharts)?(trusted(AtlasCharts.qualityGauge(q,{jev:J,admin:!!bootCache?.admin}))):('')}${quality}${duplicatesBlock(r)}${val}<div class="validation-actions">${actions}</div>${(r.status==='published'||r.access==='full')?(slidesForm(r.id,r.access==='full')):('')}<h3>Reference details</h3>${fields}<h3>The story</h3>${story}${(d.report)?(html`<h3>ATLAS summary (model draft)</h3><p><b>${d.report.headline}</b></p><p>${d.report.summary}</p>`):('')}${hist}`||html``));window.AtlasCharts?.bind($('recordBody'));
  const claims=$('claimsBlock');claims.hidden=true;claims.replaceChildren();window.AtlasWowUI?.renderClaims?.(r); // never a previous record's claims
@@ -303,7 +312,8 @@ document.addEventListener('click',e=>{if(e.target.closest('[data-rec-word]')&&wi
  else if(d.recChanges){const note=prompt('What should change before you validate it?');if(note&&note.trim())recordAction(d.recChanges,'/validate',{decision:'request_changes',note:note.trim(),lane:b.dataset.lane});}
  else if(d.recWithdraw)recordAction(d.recWithdraw,'/withdraw',{note:'Withdrawn from the record view'});else if(d.recReinstate)recordAction(d.recReinstate,'/reinstate');else if(d.sync)syncToLibrary(d.sync);});
 for(const id of ['libraryStatus','libraryCountry','libraryIndustry','libraryMine'])$(id).addEventListener('change',()=>renderLibrary());
-$('libraryText').addEventListener('input',()=>{clearTimeout(libraryTimer);libraryTimer=setTimeout(renderLibrary,300);});
+$('libraryText').addEventListener('input',()=>{clearTimeout(libraryTimer);libraryTimer=setTimeout(()=>renderLibrary(),300);});
+$('libraryMore').addEventListener('click',()=>renderLibrary(true));
 // ---- Reuse: meeting recommendations, slides, duplicates ----
 const REASON={project_end:'End of project',milestone:'Project milestone',six_month_update:'Six-month update',periodic_review:'Periodic review',manual:'Scheduled by a reviewer'};
 async function recommend(){const q=$('recommendQuery').value.trim(),out=$('recommendResults');if(q.length<8){toast('Describe the client or the meeting in a sentence.');return;}
@@ -362,7 +372,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-slides-for
 // Deep links: #library/<id> (N+1 email), #invitation/<id> (interview card), #bid/<id> and #gap/<id> (bid proof, AtlasWowUI).
 function openFromHash(){const h=location.hash;let m=/^#library\/([a-f0-9]{32})$/.exec(h);if(m){switchView('library');openRecord(m[1]);return;}
  m=/^#invitation\/([a-f0-9]{32})$/.exec(h);if(m){openInvitation(m[1]);return;}
- if(h==='#admin'){switchView('admin');return;}
+ if(/^#admin(\/(studio|health))?$/.test(h)){switchView('admin');return;}
  if(/^#(bid|gap)\/[a-f0-9]{32}$/.test(h))window.AtlasWowUI?.openHash?.(h);}
 async function openInvitation(id){try{const {items}=await libraryApi('/invitations'),inv=items.find(i=>i.id===id);
   if(!inv){switchView('library');toast('This interview invitation is no longer open for you.');return;}

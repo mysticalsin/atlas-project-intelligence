@@ -1,0 +1,17 @@
+{
+  "name": "users100k-readers",
+  "target": "http://127.0.0.1:8801",
+  "users": 100000,
+  "mix": { "reader": 1 },
+  "op_mix": { "list": 40, "search": 30, "get": 30 },
+  "actions_min": 1,
+  "actions_max": 2,
+  "think_min": "50ms",
+  "think_max": "300ms",
+  "phases": [
+    { "name": "ramp", "duration": "30s", "rate_from": 0, "rate_to": 300 },
+    { "name": "steady", "duration": "330s", "rate": 300 }
+  ],
+  "max_inflight": 20000,
+  "drain": "30s"
+}

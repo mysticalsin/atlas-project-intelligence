@@ -29,8 +29,12 @@ function lead(text) {
 }
 // Cloudflare Durable Object SQL rejects a statement with more than 100 bound parameters.
 const BOUND_MAX = 100;
-export function memorySql() {
-  const db = new DatabaseSync(':memory:');
+// file: optional path for a file-backed database (the load-test dev server passes one so size grows realistically);
+// otherwise SQLITE_PATH (file-backed runs of dev/scale-bench.mjs); tests pass nothing and leave SQLITE_PATH unset.
+// A file database runs WAL with synchronous=NORMAL, the closest local match to Durable Object write coalescing.
+export function memorySql(file = process.env.SQLITE_PATH || ':memory:') {
+  const db = new DatabaseSync(file);
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;');
   // Durable Object sql.exec runs every statement in the string. prepare().all() does not.
   // Cloudflare sql.exec prepares one statement with sqlite3_prepare_v2 and runs the tail.
   // The product splitter is not used here: a tail it fails to see still runs.

@@ -9,6 +9,10 @@ def read_text(path):
     return path.read_text(encoding='utf-8')
 def write_text(path, text):
     path.write_bytes(text.encode('utf-8'))
+# The Interaction Studio machine is wrapped so its names stay out of the page's global scope; studio-ui.js reads window.AtlasStudioMachine.
+def studio_machine():
+    names='STUDIO_STATES,STUDIO_EVENTS,initialStudio,studioTransition,canPublish,gateChecklist,audioPathChanged,diffSummary'
+    return '(function(){'+read_text(ROOT/'src/studio-machine.js').replace('export ','')+'\nwindow.AtlasStudioMachine={'+names+'};})();'
 logo_bytes=(ROOT/'assets/Mantu.svg').read_bytes()
 # The live ATLAS address baked into every copy (WOW_ZERO_CONFIG §3.10): an offline copy opens it with one link. It is public and
 # grants nothing (the target is behind Access). ATLAS_HOME_URL overrides the wrangler.jsonc ORIGIN; anything invalid gives ''.
@@ -57,7 +61,7 @@ slots={'__CSS__':read_text(ROOT/'src/styles.css')+'\n'+read_text(ROOT/'src/voice
  '__PROFILE_CORE__':read_text(ROOT/'src/profile-core.js'),
  '__PROFILE_UI__':read_text(ROOT/'src/profile-ui.js'),
  # The admin view machine is plain functions. Export keywords are for the node tests; the page is a classic script.
- '__JOURNEY__':read_text(ROOT/'src/admin-metrics-machine.js').replace('export ','')+'\n'+read_text(ROOT/'src/erasure-machine.js').replace('export ','')+'\n'+read_text(ROOT/'src/journey-ui.js'),
+ '__JOURNEY__':read_text(ROOT/'src/admin-metrics-machine.js').replace('export ','')+'\n'+read_text(ROOT/'src/erasure-machine.js').replace('export ','')+'\n'+studio_machine()+'\n'+read_text(ROOT/'src/studio-ui.js')+'\n'+read_text(ROOT/'src/journey-ui.js'),
  # Loaded before every other script: the one HTML policy, then the JSON runtime block, then the reader that copies it onto window.ATLAS_RUNTIME.
  '__SAFE_HTML__':read_text(ROOT/'src/safe-html.js'),
  '__RUNTIME__':read_text(ROOT/'src/runtime.js'),

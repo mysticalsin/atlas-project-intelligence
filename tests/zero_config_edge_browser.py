@@ -95,6 +95,18 @@ class Voice:
         ws.on_message(on)
 
 
+class QueuedVoice(Voice):
+    """ATL-109: the voice gate says the lines are busy: one typed frame, then the 1013 close. Nothing was started."""
+    def __call__(s, ws):
+        s.sock = ws
+        def on(m):
+            if isinstance(m, bytes): return
+            d = json.loads(m); s.frames.append(d)
+            if d.get('type') == 'start':
+                ws.send(json.dumps({'type': 'queued', 'position': 3, 'etaMinutes': 8})); ws.close(code=1013, reason='queued')
+        ws.on_message(on)
+
+
 if not PAGE.exists() or 'AtlasAuth' not in PAGE.read_text():
     print('NOT RUNNABLE: deploy/cloudflare-edge/src/atlas.html is missing or older than the zero-config page. Run: python3 build.py && python3 deploy/cloudflare-edge/build_edge.py')
     sys.exit(2)
@@ -359,6 +371,21 @@ try:
               and kai.locator('#voiceConsentTitle').inner_text() == 'Ready when you are, Kai.'
               and kai.evaluate("fetch('/api/library/profile',{headers:{'X-Requested-With':'XMLHttpRequest','x-atlas-idp':'eyJuYW1lIjoiRXZlIn0'}}).then(r=>r.json())")['fields']['name']['value'] == 'Kai Test')
         kai.context.close()
+
+        # ---- ATL-109: the voice gate is full: the honest wait state, never a started-then-failed interview
+        q = open_page('quinn@example.com', voice=QueuedVoice())
+        q.locator('#voiceStart').click(); q.locator('#voiceConsentDialog').wait_for(state='visible', timeout=8000)
+        q.locator('#modelConsent').check(); q.locator('#voiceConsentStart').click()
+        q.locator('#voiceQueued').wait_for(state='visible', timeout=8000)
+        WAIT = 'All interview lines are busy. You are number 3, expected wait about 8 minutes. Nothing is lost.'
+        check('gate full: the wait text names position and estimate, says nothing is lost, offers Retry; no failure message; microphone off',
+              q.locator('#voiceHeading').inner_text() == WAIT and q.locator('#voiceQueuedText').inner_text() == WAIT
+              and q.locator('#voiceQueuedRetry').is_visible() and 'closed before the interview finished' not in q.locator('#voiceMessage').inner_text()
+              and q.evaluate('AtlasVoice.status().phase') == 'idle' and not q.evaluate('AtlasVoice.status().hasMicrophone')
+              and q.evaluate('window.AtlasQueuedText(1,1)') == 'All interview lines are busy. You are number 1, expected wait about 1 minute. Nothing is lost.')
+        q.locator('#voiceQueuedRetry').click(); q.wait_for_timeout(800)
+        check('Retry starts a new attempt: the consent step opens again or a second start frame is sent', q.locator('#voiceConsentDialog').is_visible() or len([f for f in q.voice.frames if f.get('type') == 'start']) > 1)
+        q.context.close()
 
         # ---- /go/start through the Worker: the consent step opens on load, the microphone waits for the click
         gs = open_page('jane@example.com', '/go/start')

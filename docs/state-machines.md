@@ -1,5 +1,5 @@
 # State machines in ATLAS
-Last reviewed: 2026-11-12 on `cursor/state-machines-atlas-v2`. This inventory is not pinned to a commit. Rows 9 and 18 record Tony's Q-9a ruling in the same commit as the `revised` change.
+Last reviewed: 2026-12-09 on `day1/atl-00-03-05-foundations` (ATL-76 added rows 22 to 24); earlier rows 2026-11-12 on `cursor/state-machines-atlas-v2`. This inventory is not pinned to a commit. Rows 9 and 18 record Tony's Q-9a ruling in the same commit as the `revised` change.
 
 The rules are `docs/STATE-MACHINE-STANDARD.md`. This file keeps the ATLAS inventory and does not restate them. Row 9, story publication, is fixed in this branch. Rows 1, 7, 8, 12 and 15 cite code that is not on this branch. The other high-risk rows are still pending review.
 
@@ -9,7 +9,7 @@ Row shape: section 4 of `docs/STATE-MACHINE-STANDARD.md`. Status in the summary 
 
 | # | Machine | Location | Lifecycle | Flags / fields | Known bugs | Risk | Decision |
 |---|---|---|---|---|---|---|---|
-| 1 | Edge interview session | Not on this branch. `session.js` has no `hold` or `loudRun`. | One live interview: turn-taking, continuation hold, barge-in, playback, end | `hold`, `listening`, `continuing`, `echoable`, `acked`, `playbackDone`, `loudRun`, `gen`, queue | The earlier `session.js:126` hold and `loudRun` citation is not this branch. `session.js` is in the tree. Those flags are not. | H | LATER. Not reviewed here. |
+| 1 | Edge interview session (turn-taking, barge-in, reply generation) | `deploy/cloudflare-edge/src/session.js` (`onBinary`, `withdraw`, `interrupt`, `speak`) | Turn-taking: continuation, barge-in, withdrawal, reply generation. There is no `hold` or `loudRun` in this tree. | `continuing`, `pause`, `blip`, `gen`, `queue`, `replyItem`, `replyTurn`, `discarded` | The lifecycle (rows 22) and the echo gate (row 23) were split out of this row in ATL-76. What remains is the turn-taking logic. | H | LATER. The lifecycle and echo gate are FIXED (rows 22 and 23). Turn-taking is not reviewed here. |
 | 2 | Edge interview ledger | `deploy/cloudflare-edge/src/ledger.js:15` | Which story field is open, recorded, or deferred during the interview | detail `status` strings, `next_field`, probe budget | None newly reproduced. | H | LATER. Pending review. It decides the next question. |
 | 3 | Python interview run | `atlas_voice/cascade.py:154` `run` | Connect, speak, cancel, discard, end for the Kyutai/Workers cascade | task cancellation, `Discarded`, pacing notes | The cascade has no continuation window (`docs/LIVE_TEST_BOUND.md`). | H | LATER. Pending review. |
 | 4 | Python interview ledger | `atlas_voice/quality.py:52` | Same field lifecycle as the edge ledger, on the hosted path | status strings on recorded details | None newly reproduced. | H | LATER. Pending review. |
@@ -23,6 +23,7 @@ Row shape: section 4 of `docs/STATE-MACHINE-STANDARD.md`. Status in the summary 
 | 12 | Early speculation | Not on this branch. `speculation.js` is not in the tree. | Off, admitted, cancelled, claimed by the final turn | `EARLY_STT`, `EARLY_DRAFT`, reservation ids, `scope` | The earlier `speculation.js:24` and `MemoryLedger` at :46 citation is not a file on this branch. | H | LATER. Not reviewed here. |
 | 13 | Story-rating circuit breaker | `deploy/cloudflare-edge/src/breaker.js` (writer: `rating.js` `storyRater`) | closed, open for 60 s, one trial, auth block until the key changes | was `fails`, `openUntil`, `authKey`; now one object written only by `transition` | **Fixed.** The old `rating.js` admit cleared `openUntil` before the trial returned, so a second `rate()` was sent. `test/rating.test.js` R16b. A probing `ignore`, including a 429, goes back to open for a fresh 60 s. `storyRater` logs that move as phase and event only. Only `succeed` closes a probe. `auth_fail` while probing still closes it and records the key. `open` plus `succeed` is a rejection: `storyRater` logs it and the breaker stays open. `open` plus `fail` still settles. | M | FIXED |
 | 14 | Admin metrics view | `src/admin-metrics-machine.js` (writer: `src/journey-ui.js` `renderAdmin`) | boot loading, boot error, denied, metrics loading, ready, empty, error; export | `{status}` written only by `adminMetricsTransition`. `bootFailed` is a separate guard from the role. The view is not stored, so it has no version field. | A failed boot used to show the verified-admin sentence. `renderAdmin` now sends `failed: true` and paints `boot_error`. | L | FIXED. A failed boot is `boot_error` and does not show the verified-admin sentence. |
+| 16 | Tenant migration run (ATL-108) | `deploy/cloudflare-edge/src/tenant-migration.js` (`migrationStep`, `startRun`, `restartRun`, `freeze`, `unfreeze`) | `subjects` (collect the tenant's people), `copy` (27 tables, paged, cursor stored), `finish` (target: reindex, vector backfill row, chain-provenance), `verify` (counts and content hashes per table), then `verified` or `mismatch`. Source read-only from `start` until `unfreeze`. | `migration_runs.phase`, `migration_runs.cursor`, `migration_state` keys `read_only`, `seal`; written only through the `migration` housekeeping door | New. `test/tenant-migration.test.js` covers an interrupted copy resuming to an equal report, a mismatch naming its table, and the rollback lift. | H | NOW. Tested on fakes only; no Cloudflare resource. |
 | 15 | `LEDGER_MODE` | Not on this branch. `meter.js` is not in the tree. | none: the Worker boots in one mode | `env.LEDGER_MODE` (`off`, `observe`, `enforce`, anything else invalid) | The earlier `meter.js:31` `ledgerMode` citation is not a file on this branch. | L | LATER. Not reviewed here. |
 | 16 | Rating quality status | `deploy/cloudflare-edge/src/rating.js:410` `noStoryQuality` | none | `ready` / `needs_work` / `insufficient` derived from the score | None. | L | NOT A MACHINE. Pure mapping from a score and blockers. Two or three labels, no transitions. |
 | 17 | Per-call provider retry | `deploy/cloudflare-edge/src/classify.js:95`, `customer-jev.js:129`, `teams.js:98` | one call, up to three tries | local `attempt` counter | None. | L | NOT A MACHINE. The counter dies with the call. Nothing is persisted and nothing else reads it. |
@@ -30,6 +31,13 @@ Row shape: section 4 of `docs/STATE-MACHINE-STANDARD.md`. Status in the summary 
 | 19 | Interview invitation status | `deploy/cloudflare-edge/src/invitation.js` (writers: `library.js` `updateInvitation` at :785, guard :792, UPDATEs :813, :818, :819, :820; `outreach.js` guard :540–:542, `teams_seen` and the status update in one `transactionSync` at :554–:565 (`changes()` at :557); unique index `library.js:186`) | open, scheduled, dismissed, done | `invitations.status` written only after `invitationTransition`; `slot` is the schedule effect | A done or dismissed invitation could be scheduled again. When another open row already held that scope, the `invitations_open_scope` index threw and the route returned 500. | M | FIXED. One transition, a status compare-and-swap, and a 409 refusal. |
 | 20 | JEV rating consent | `deploy/cloudflare-edge/src/profile.js:594` `storedConsent`; grant and revoke at :669; `library.js:371` `consentTenant`, `jevAllowed` at :376, `engineFor` at :377 | absent, or `{version:1}` for `jevRating`, one row per subject and tenant | `consents.jevRating` | A missing tenant argument is absent. It does not read the blank-tenant row. `jevAllowed` passes the story tenant only when it matches `TENANT_ID`. | L | NOT A MACHINE. Two stored values, written in one route. No intermediate state and no retry. The tenant is the row key, not a state. |
 | 21 | Rating in flight per revision | `deploy/cloudflare-edge/src/library.js:444`–:464 `review` (`inflight` at :182; join :450–:456; `nextGen` :471; `storeRating` guard :479) | no entry, or one `{gen, engine}` for `id:revision`. The same engine joins. A different engine starts a new generation. | `this.inflight` | None newly reproduced. The map is the re-entrancy guard. | M | LATER. One rating at a time is an ordering rule. It is not the publication status. Not started in this run. |
+| 22 | Edge interview session lifecycle | `deploy/cloudflare-edge/src/session-phase.js` (writer: `session.js` `go()`); the Durable Object slot is `session-slot.js` (used by `worker.js`) | new, resolving, open, closing, closed | was `starting`, `started`, `ending`, `finished`; now one `phase`. `wrapped` and `timeUp` stay as labels. | `ready` went out before the 3.5 s memory recall while `onBinary` already took audio and no opening was requested, so a consultant hello could start a reply the opening then discarded. During the clean-end window a new window called `fail` on a closing session. In `worker.js` two connects during `await session.fail(...)` both passed and the first new session was orphaned: two live interviews for one person. | H | FIXED. See `Edge interview session lifecycle` below. |
+| 23 | Echo gate (playback) | `deploy/cloudflare-edge/src/playback-machine.js` (writer: `session.js` `play()`) | idle, playing with reports, playing without reports, tail | was `acked`, `playbackDone`, `doneAt`, `resumedAt`, `ackStalled`, `echoable`; now one `playback` state plus the pacing flag `ackStalled` | A reply played with reports (`acked`), the reports stopped (a throttled tab), the reply ended by wall-clock pacing so `playbackDone` stayed false, and every later onset was echoable with no tail limit. `transcribe()` then dropped an answer that reused 70 percent of her words, for example the migration project I owned. | H | FIXED. See `Echo gate` below. |
+| 24 | Interaction Studio draft publish | `deploy/cloudflare-edge/src/studio.js` (`publishDraft`, `recordEval`) | draft status open, published, discarded, with an evaluation stored against a hash | `interaction_drafts.status`, `eval`, `eval_hash`, `base_version`; `interaction_active.version` | The publish read the evaluation before its awaits and copied that stale row. A draft made from an older version published over a newer one. An evaluation could be recorded against a published or discarded draft. | M | FIXED as guards, not a new machine: three checks read again inside the publish transaction and one status check in `recordEval`. The draft status stays three values written in one module. |
+| 25 | Maintenance job lifecycle | `deploy/cloudflare-edge/src/maintenance.js` (`runJob`, `runDue`, `alarm`); table `maintenance_jobs` | due, running (cursor set), waiting (next_at in the future), backing off after an error | `name`, `cursor` (empty = not running), `next_at`, `last_ok`, `last_error` (a code), `runs`, `scope` | None known. A slice and its cursor write are two commits, so a crash repeats the slice: every step is idempotent. | M | NEW (ATL-105) |
+| 26 | Audit chain damage and acknowledgement | `deploy/cloudflare-edge/src/audit-chain.js` (`verifyNightly`, `acknowledgeDamage`, `verifyTail`); route `POST /api/library/admin/chain/acknowledge` | ok, damaged, clean_pending_ack | `audit_checkpoint.state` (`''`, `damaged`, `clean_pending_ack`), `reason`, `damaged_seq`, all in the checkpoint MAC | Before ATL-105 a clean full pass cleared `damaged` by itself. It is now sticky. | H | NEW (ATL-105) |
+| 27 | Audit part of an erasure | `deploy/cloudflare-edge/src/audit-scrub.js` (`ERASE_AUDIT_JOB`), `src/subject-rights.js` (`pseudonymiseAudit`); job `erase-audit:<token>` | inline (first window), pending (job row holds the cursor), done (row deleted) | job `cursor` (`after` seq, addresses, tombstone) | The addresses sit in the cursor until the job finishes. | M | NEW (ATL-106) |
+| 28 | Retention sweep slices | `deploy/cloudflare-edge/src/retention.js` (`sweep` with `budget`), job `retention` | phase 0..7 (drafts, withdrawn, confirmations, gaps, outreach, invitations, staffing, audit), done | job `cursor` `{ p, after }`; watermark `audit_swept|<tenant>` in `ref_index_state` | None known. A slice and its cursor write are two commits, so a crash repeats the slice: deletes and tombstones are idempotent. | M | NEW (ATL-106) |
 
 ## Story publication
 - Purpose: decide the status column from the story's quality, validation and withdrawal, reopen both approval lanes when the story is revised, and leave a withdrawn story withdrawn until a reviewer reinstates it.
@@ -314,3 +322,160 @@ None.
 
 ### Copy
 The Teams card still says `This invitation is closed.` and `Nothing was changed.` The library refusal joins those two existing sentences: `This invitation is closed. Nothing was changed.` No other sentence was added.
+
+## Edge interview session lifecycle
+- Purpose: one phase for the life of an interview session, so audio is heard only after the opening was requested and a closing session is never treated as running.
+- Code: `deploy/cloudflare-edge/src/session-phase.js`, tests: `deploy/cloudflare-edge/test/session-phase.test.js`, `session-machines.test.js`, `session-slot.test.js`. Only `Session.go()` changes the phase. `finished`, `starting` and `alive` are views of it.
+- Persisted: no. A session lives in one Durable Object and dies with the socket.
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| new | none | Connected, no start message yet. |
+| resolving | none | The start was accepted. A gap request or private memory is being resolved. Microphone audio is ignored (not queued). End and Discard work. |
+| open | none | The opening was requested. Audio is accepted. |
+| closing | none | The end has begun: the last words and notes are being written. Audio is ignored. `fail` is a no-op. |
+| closed | none | Finished. |
+
+### Events
+| Event | Source |
+|---|---|
+| begin | `start()`, once the start message is valid |
+| open | `start()`, just before the opening reply is requested |
+| end | `end()`, which `fail()` and every close path call |
+| finish | the end of `end()`, after the notes and `ended` are sent |
+
+### Transitions
+| From | Event | To |
+|---|---|---|
+| new | begin | resolving |
+| new | end | closing |
+| resolving | open | open |
+| resolving | end | closing |
+| open | end | closing |
+| closing | finish | closed |
+
+Anything else is illegal and is rejected with `{id, phase, event}`. The cross product is 20 pairs and 6 are legal. `Session.go()` reports a rejection as the `machine_rejected` metric. A second `end` never reaches the machine: `end()` returns the one shared promise.
+
+Audio before the opening is requested is ignored, not queued. A consultant hello during the memory recall is lost on purpose: ATLAS speaks first, and a reply to a hello would be discarded by the opening anyway.
+
+### Durable Object slot
+`SessionSlot.install` serialises replacement. The newest connect wins. A connect that is superseded while it waits, or while the old session is being failed, is refused and its socket gets the `This interview continued in another window.` error. Only a session that is `alive` (new, resolving or open) is failed. A closing session has no audio and takes no input, so a new window does not wait for its report.
+
+```mermaid
+stateDiagram-v2
+  [*] --> new
+  new --> resolving: begin
+  new --> closing: end
+  resolving --> open: open
+  resolving --> closing: end
+  open --> closing: end
+  closing --> closed: finish
+```
+
+### Stage
+`Session.stage` (the ATL-61 stall metric) is derived: the reply's stage, else `transcribing` while a speech-to-text call is in flight, else `listening`. It is no longer stored, so a transcription that ends while her reply plays cannot read as `listening`.
+
+### Platform / flag differences
+Gap mode resolves a request before `ready`, and its resolving window allows only leave. Full mode sends `ready` first and recalls memory while resolving.
+
+## Echo gate
+- Purpose: decide whether microphone speech that starts now could be her own voice coming back, and drop it as echo only then.
+- Code: `deploy/cloudflare-edge/src/playback-machine.js`, tests: `deploy/cloudflare-edge/test/playback-machine.test.js` and `session-machines.test.js`. Only `Session.play()` changes the state. `ackStalled` stays on the session as the pacing flag the pacer and the tests use; it is also passed in as `stalled`.
+- Persisted: no.
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| idle | `everAcked`, `doneAt`, `tailS`, `resumedAt` | None of her audio is playing and no tail applies. |
+| playing_acked | the same | She is sending and the browser reports what it played. |
+| playing_unacked | the same | She is sending with no usable reports. The wall clock decides when it ends. |
+| tail | the same | It just ended. An onset within `tailS` of `doneAt` can still be echo. 0.2 s after a report or a cut, 0.5 s after wall-clock pacing. |
+
+### Events
+| Event | Source |
+|---|---|
+| send_audio | the pacer sends a chunk (carries the microphone position and the stall flag) |
+| ack | a valid playback report (carries the stall flag) |
+| ack_all_played | the report says everything sent was played |
+| ack_stalled | the pacer waited a second and the browser is still behind |
+| wallclock_done | wall-clock pacing finished and nothing is queued |
+| cut | her audio was cleared (barge-in, withdrawal) |
+| tail_elapsed | the next onset is past the tail |
+
+### Transitions
+| From | Event | To |
+|---|---|---|
+| idle, tail | send_audio | playing_acked if the browser ever reported and is not stalled, else playing_unacked |
+| playing_acked, playing_unacked | send_audio | unchanged |
+| any | ack | playing_unacked becomes playing_acked unless stalled; others unchanged |
+| playing_acked, playing_unacked | ack_stalled | playing_unacked |
+| playing_acked, playing_unacked | ack_all_played | tail (0.2 s) |
+| playing_unacked | wallclock_done | tail (0.5 s) |
+| any | cut | tail (0.2 s) when playing, else unchanged |
+| tail | tail_elapsed | idle |
+
+Anything else is illegal: 28 pairs of 4 x 7, 18 legal. `echoable(state, onset)` is pure. The regression is the audit sequence: acks stop, the reply ends by wall clock, a later answer that reuses her words is kept.
+
+```mermaid
+stateDiagram-v2
+  [*] --> idle
+  idle --> playing_acked: send_audio (reports flowing)
+  idle --> playing_unacked: send_audio (no reports, or stalled)
+  playing_acked --> playing_unacked: ack_stalled
+  playing_unacked --> playing_acked: ack (level again)
+  playing_acked --> tail: ack_all_played, cut
+  playing_unacked --> tail: ack_all_played, wallclock_done, cut
+  tail --> playing_acked: send_audio
+  tail --> playing_unacked: send_audio
+  tail --> idle: tail_elapsed
+```
+
+### Platform / flag differences
+A browser that never sends playback reports stays in `playing_unacked` and is paced by the wall clock, as before.
+
+## Interaction Studio publish guards
+Inside the publish transaction the draft row is read again: hash and status must be unchanged, `eval_hash` must equal the hash with `passed` true, and `base_version` must equal the active version. The stored version copies the evaluation read there. A stale base answers 409 `A newer version was published since this draft was made; start a new draft from it.` `recordEval` refuses a draft that is not open. Tests: `deploy/cloudflare-edge/test/studio-guards.test.js`.
+
+## Maintenance job lifecycle
+- Purpose: run the periodic jobs (chain verification, stale scan, dailies, retention) in small resumable slices from the LibraryStore alarm instead of one long request.
+- Code: `deploy/cloudflare-edge/src/maintenance.js`; tests: `deploy/cloudflare-edge/test/maintenance.test.js`. Persisted: `maintenance_jobs`.
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| waiting | `cursor = ''`, `next_at` in the future | Finished; due again after 24 hours. |
+| due | `next_at <= now` | The next alarm runs one slice. |
+| running | `cursor != ''` | A slice finished but the job did not; back after `ATLAS_MAINT_GAP_MS`. |
+| backing off | `last_error` set, cursor unchanged | The slice threw. Back after 5 minutes (1 hour on a 409). |
+
+### Transitions
+| From | Event | To | Effect |
+|---|---|---|---|
+| (none) | `ensureJob` (cron, route) | due | Row created once; later calls change nothing. |
+| waiting | `kick` | due | `next_at = now`. |
+| due, running | slice finishes the work | waiting | cursor cleared, `last_ok` set, `runs + 1`. |
+| due, running | slice stops at its budget | running | cursor stored. |
+| due, running | step throws | backing off | error code stored, cursor kept. |
+| backing off | `next_at` passes | due | The slice is repeated from the cursor. |
+
+## Audit chain damage and acknowledgement
+- Purpose: once tampering is detected, audited writes stay refused until an admin acknowledges after a clean full pass.
+- Code: `deploy/cloudflare-edge/src/audit-chain.js`, `src/library.js` `acknowledgeChain`, `src/library-routes.js`; tests: `test/maintenance-chain.test.js`, `test/audit-checkpoint.test.js` (10).
+
+### States
+| State | Data carried | Meaning |
+|---|---|---|
+| ok | `state = ''` | Writes allowed. |
+| damaged | `reason`, `damaged_seq` | A check failed. Every audited write is 409 `CHAIN_DAMAGED`. |
+| clean_pending_ack | `reason`, `damaged_seq` kept | A later full pass verified the whole chain. Writes still refused. |
+
+### Transitions
+| From | Event | To | Effect |
+|---|---|---|---|
+| ok | a nightly slice fails | damaged | reason and row stored; security event `audit_chain_break`. |
+| damaged | a complete pass verifies clean | clean_pending_ack | event `CHAIN_CLEAN_ACK_REQUIRED`. |
+| clean_pending_ack | a pass fails | damaged | as above. |
+| clean_pending_ack | admin acknowledges with a reason | ok | one audit line and one security line (`CHAIN_ACKNOWLEDGED`, numbers and hashes only). |
+| damaged | admin acknowledges | damaged | refused: 409 `ACK_NOT_VERIFIED`. |
+| ok | admin acknowledges | ok | refused: 409 `ACK_NOT_DAMAGED`. |

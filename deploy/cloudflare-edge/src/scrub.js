@@ -12,6 +12,7 @@
 // composed form. Compatibility forms (full-width letters, ligatures) are not folded: NFKC would rewrite the
 // author's own text ("m²" -> "m2").
 import { forModel, clientScrub, contactLead } from './review.js';
+import * as cn from './client-names.js';
 import { applySpans, nameMatcher, nfc, norm, pattern, spansOf } from './name-match.js';
 export { STOPLIST, nameMatcher } from './name-match.js';
 
@@ -33,10 +34,11 @@ function piiSpans(text) {
 // A contact typed as "Jane Doe (Head of Claims)" also registers its leading name "Jane Doe" (review.contactLead);
 // nameMatcher's contact rules then apply to it. Cached per Library instance, recompiled when the refs table changes.
 const cache = new WeakMap();
-function compiled(lib) {
-  const k = lib.rows('SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(revision) AS r FROM refs')[0] || {}, sig = `${k.n}|${k.u}|${k.r}`;
-  const hit = cache.get(lib);
-  if (hit && hit.sig === sig) return hit;
+const longest = s => [...s].sort((a, b) => b.length - a.length || a.localeCompare(b));
+const entryOf = (sig, names) => ({ sig, names, clients: nameMatcher(names.clients), contacts: nameMatcher(names.contacts, { contacts: true }) });
+// The scan of every story. Kept as the oracle for the table below (tests) and as the answer for a database whose table is not
+// yet complete (an older one, filled in chunks by Library.backfillNames). It reads and parses every story.
+export function scanNames(lib) {
   const clients = new Set(), contacts = new Set();
   for (const r of lib.rows('SELECT data FROM refs')) {
     let d; try { d = JSON.parse(r.data); } catch { continue; }
@@ -44,9 +46,23 @@ function compiled(lib) {
     if (name.length >= 2) clients.add(name);
     for (const c of [contact, contactLead(contact)]) if (c.length >= 2) contacts.add(c);
   }
-  const longest = s => [...s].sort((a, b) => b.length - a.length || a.localeCompare(b));
-  const names = { clients: longest(clients), contacts: longest(contacts) };
-  const entry = { sig, names, clients: nameMatcher(names.clients), contacts: nameMatcher(names.contacts, { contacts: true }) };
+  return { clients: longest(clients), contacts: longest(contacts) };
+}
+// ATL-114: the names come from the client_names table (src/client-names.js), which every story write keeps current; the matcher
+// is rebuilt only when the set of distinct names changed (one small read per call to learn that).
+function compiled(lib) {
+  let ver = cn.version(lib);
+  if (ver === null && lib.backfillNames().complete) ver = cn.version(lib); // not complete: catch up one chunk, read the old way meanwhile
+  const hit = cache.get(lib);
+  if (ver !== null) {
+    if (hit && hit.sig === 'n' + ver) return hit;
+    const { clients, contacts } = cn.load(lib), entry = entryOf('n' + ver, { clients: longest(clients), contacts: longest(contacts) });
+    cache.set(lib, entry);
+    return entry;
+  }
+  const k = lib.rows('SELECT COUNT(*) AS n, MAX(updated_at) AS u, SUM(revision) AS r FROM refs')[0] || {}, sig = `${k.n}|${k.u}|${k.r}`;
+  if (hit && hit.sig === sig) return hit;
+  const entry = entryOf(sig, scanNames(lib));
   cache.set(lib, entry);
   return entry;
 }

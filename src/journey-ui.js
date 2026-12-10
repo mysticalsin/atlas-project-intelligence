@@ -72,6 +72,41 @@ function bars(series){const max=Math.max(1,...series.map(p=>p.events||0));const 
  for(const p of series){const i=h('i');i.style.height=Math.round((p.events/max)*100)+'%';fig.append(h('div',{},[i,h('span',{text:String(p.bucket).slice(5)})]));}
  return fig;}
 function noteAdmin(result){if(result&&result.rejection){try{console.warn(JSON.stringify(result.rejection));}catch(e){}}return result;}
+// ATL-113: the Scale tab. Reads GET /api/admin/scale (admin only, read only). Every signal shows its value, limit and status; an absent one says so.
+function scaleValue(s){const v=s.value;if(v==null)return 'not measured yet';const u=s.unit;
+ if(u==='ms')return v>=6e4?(Math.round(v/6e3)/10)+' min':Math.round(v)+' ms';
+ if(u==='bytes')return (Math.round(v/1e7)/100)+' GB';
+ if(u==='fraction')return Math.round(v*100)+'%';
+ return String(Math.round(v*100)/100)+(u&&u!=='flag'?' '+u:'');}
+function scaleLimit(s){if(s.limit==null)return 'no limit';const u=s.unit,l=s.limit;
+ if(u==='ms')return l>=6e4?(Math.round(l/6e3)/10)+' min':Math.round(l)+' ms';
+ if(u==='bytes')return (Math.round(l/1e7)/100)+' GB';
+ if(u==='fraction')return Math.round(l*100)+'%';
+ return String(Math.round(l*100)/100);}
+function scalePanel(){
+ const out=h('div',{id:'scaleOut'});
+ const go=h('button',{class:'btn',type:'button',text:'Refresh'});
+ async function load(){
+  out.replaceChildren(h('p',{text:'Loading…'}));
+  try{
+   const r=await fetch('/api/admin/scale',{headers:{Accept:'application/json'},cache:'no-store',credentials:'same-origin'});
+   if(!r.ok){let m='Scale signals failed.';try{m=(await r.json()).error||m;}catch{}throw Error(m);}
+   const d=await r.json(),grid=h('div',{class:'metric-grid',id:'scaleGrid'});
+   for(const s of d.signals||[]){
+    const off=s.status==='unmeasured';
+    const card=h('div',{class:'metric scale-signal','data-signal':s.id,'data-status':s.status},[
+     h('span',{class:'tiny',text:s.label}),
+     h('b',{text:off?'not measured yet':scaleValue(s)}),
+     h('span',{class:'tiny',text:off?(s.note||'Not measured yet.'):'limit '+scaleLimit(s)}),
+     h('span',{class:'pill'+(s.status==='warn'||s.status==='page'?' warn':''),role:'status',text:off?'not measured':s.status}),
+     h('span',{class:'tiny muted',text:'Threshold: '+s.source})]);
+    grid.append(card);}
+   const c=d.counts||{};
+   out.replaceChildren(h('p',{id:'scaleSummary',role:'status',text:'Overall '+(d.status==='unmeasured'?'not measured yet':d.status)+'. '+(c.ok||0)+' ok, '+(c.warn||0)+' warn, '+(c.page||0)+' page, '+(c.unmeasured||0)+' not measured yet.'}),grid,
+    h('p',{class:'tiny muted',text:'Warn at 70% and page at 90% of each limit unless a row says otherwise. Alerts and runbook: '+(d.doc||'handoff/decisions/ATL-113-scale-telemetry.md')+'.'}));
+  }catch(e){out.replaceChildren(banner('warn',e.message||'Scale signals failed.'));}}
+ go.addEventListener('click',load);
+ return {el:h('div',{},[h('div',{class:'filters'},[go]),out]),show:load};}
 async function renderAdmin(){const root=$('admin');if(!root)return;
  let metricsView=initialAdminMetrics();
  root.replaceChildren(h('p',{text:'Loading admin metrics…'}));
@@ -107,7 +142,44 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   if(!step.ok)return;
   metricsView=step.state;
   try{const pack=await api('/admin/export');app().download(pack.filename||'atlas-admin-metrics.csv',pack.csv||'','text/csv');}catch(e){const failed=noteAdmin(adminMetricsTransition(metricsView,{type:'export_failed'}));if(failed.ok)metricsView=failed.state;out.append(banner('warn',e.message));}});
- root.replaceChildren(h('div',{class:'journey-head'},[h('div',{},[h('p',{class:'eyebrow',text:'ADMIN ONLY'}),h('h1',{id:'adminTitle',text:'Operations.'}),h('p',{text:'Pseudonymous counts. Tokens are actual only when a provider returned them.'})]),personaBar()]),h('div',{class:'filters'},[range,bucket,go,exp]),out);
+ // Tabs (ATL-69): Operations is the metrics above, unchanged. Interaction Studio and Voice health are built by studio-ui.js on first show.
+ const TABS=[{id:'ops',label:'Operations',title:'Operations.',intro:'Pseudonymous counts. Tokens are actual only when a provider returned them.',hash:'#admin'},
+  {id:'studio',label:'Interaction Studio',title:'Interaction Studio.',intro:'Change how Atlas interviews without a deploy. Every change is a draft, tested before anyone hears it.',hash:'#admin/studio'},
+  {id:'health',label:'Voice health',title:'Voice health.',intro:'How voice interviews ran, by version. Numbers only.',hash:'#admin/health'},
+  {id:'scale',label:'Scale',title:'Scale.',intro:'How near ATLAS is to each measured limit. Numbers only. Not measured yet means no data, never healthy.',hash:'#admin/scale'}];
+ const title=h('h1',{id:'adminTitle',text:TABS[0].title}),intro=h('p',{text:TABS[0].intro});
+ const tablist=h('div',{role:'tablist','aria-label':'Admin sections',id:'adminTabs',class:'admin-tabs'});
+ const panels={},tabEls={};
+ const ui=window.AtlasStudioUI;
+ const scale=scalePanel();
+ const body={ops:[h('div',{class:'filters'},[range,bucket,go,exp]),out],studio:[],health:[],scale:[scale.el]};
+ for(const t of TABS){
+  const tab=h('button',{type:'button',role:'tab',id:'adminTab-'+t.id,'aria-controls':'adminPanel-'+t.id,class:'btn',text:t.label});
+  tab.addEventListener('click',()=>select(t.id,true));tabEls[t.id]=tab;tablist.append(tab);
+  panels[t.id]=h('div',{role:'tabpanel',id:'adminPanel-'+t.id,'aria-labelledby':'adminTab-'+t.id,tabindex:'0'},body[t.id]);
+ }
+ const shown={};let current=null;
+ function select(id,focus){
+  const t=TABS.find(x=>x.id===id)||TABS[0];
+  const from=TABS.findIndex(x=>x.id===current),to=TABS.indexOf(t),dir=from>=0&&to!==from?(to>from?'tab-from-right':'tab-from-left'):'';
+  for(const x of TABS){const on=x.id===t.id;tabEls[x.id].setAttribute('aria-selected',on?'true':'false');tabEls[x.id].setAttribute('tabindex',on?'0':'-1');panels[x.id].hidden=!on;}
+  if(dir){const p=panels[t.id];p.classList.remove('tab-from-right','tab-from-left');void p.offsetWidth;p.classList.add(dir);const done=e=>{if(e.target!==p)return;p.classList.remove(dir);p.removeEventListener('animationend',done);};p.addEventListener('animationend',done);}current=t.id; // slide in from the side of the tab that was chosen
+  title.textContent=t.title;intro.textContent=t.intro;
+  if(location.hash!==t.hash&&(/^#admin/.test(location.hash)||t.id!=='ops'))try{history.replaceState(null,'',location.pathname+location.search+t.hash);}catch(e){}
+  if(focus)tabEls[t.id].focus();
+  if(t.id==='scale')scale.show();
+  if(t.id==='studio'||t.id==='health'){
+   if(!ui){panels[t.id].replaceChildren(banner('warn','This page build does not include the '+t.label+' panel.'));return;}
+   const inst=ui[t.id]();if(!shown[t.id]){panels[t.id].replaceChildren(inst.el);shown[t.id]=true;}inst.show(boot);
+  }
+ }
+ tablist.addEventListener('keydown',e=>{
+  const i=TABS.findIndex(x=>tabEls[x.id]===document.activeElement);if(i<0)return;
+  const to=e.key==='ArrowRight'?(i+1)%TABS.length:e.key==='ArrowLeft'?(i+TABS.length-1)%TABS.length:e.key==='Home'?0:e.key==='End'?TABS.length-1:-1;
+  if(to<0)return;e.preventDefault();select(TABS[to].id,true);
+ });
+ root.replaceChildren(h('div',{class:'journey-head'},[h('div',{},[h('p',{class:'eyebrow',text:'ADMIN ONLY'}),title,intro]),personaBar()]),tablist,...TABS.map(t=>panels[t.id]));
+ select(location.hash==='#admin/studio'?'studio':location.hash==='#admin/health'?'health':location.hash==='#admin/scale'?'scale':'ops',false);
  load();}
 function render(view){if(view==='admin')renderAdmin();else renderJourney();}
 async function revealAdmin(){try{const b=await window.AtlasAuth?.boot?.();const n=$('adminNav');if(n)n.hidden=b?.libraryRole!=='admin';}catch{}}

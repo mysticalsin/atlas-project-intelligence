@@ -14,6 +14,7 @@ import { parseJSON, numbersIn, candidateCard, rankPool, retrievalOf } from './re
 import { claimSummary, confirmationStatus } from './claims.js';
 import { listForBid, ensure as ensureGaps } from './gaps.js';
 import { customerJev } from './customer-jev.js';
+import { scoringConfigured, scoringLabel } from './scoring-backend.js';
 import { winSignals, proofTypeOf } from './winloop.js';
 
 export const READY = true;
@@ -136,6 +137,9 @@ export function ensure(lib) {
     for (const q of DDL) lib.exec(q);
     const cols = lib.rows("SELECT name FROM pragma_table_info('bids')").map(r => r.name);
     if (cols.length && !cols.includes('tenant')) Library.migrate(lib, 'bids-tenant');
+    // After the tenant column exists on every shape of the table.
+    lib.exec("CREATE INDEX IF NOT EXISTS bids_tenant_updated ON bids(lower(COALESCE(tenant, '')), updated_at DESC, id)");
+    lib.exec('CREATE INDEX IF NOT EXISTS bid_references_ref ON bid_references(ref_id)');
   });
   ensured.add(lib);
 }
@@ -323,8 +327,11 @@ async function match({ lib, user, body, env }, row) {
   const query = [...reqs.map(r => r.text), ...CUSTOMER.map(k => customer[k])].filter(Boolean).join('\n').slice(0, 8000);
   if (!query.trim()) throw fail(400, 'Add at least one requirement before matching.');
   if (!rateLimit(lib, 'bid-match:' + user.email, 60, 36e5)) throw fail(429, 'Too many match runs this hour. Try again later.');
-  const pool = lib.visibleRows(user).filter(([r]) => r.status === 'published'); // drafts are never proof
-  const run = pool.length ? await rankRun(lib, env, { pool, query, reqs, customer, limit, user, jev: b.useJev === true && b.jevConsent === true })
+  // ATL-104: Vectorize candidates (published only, 100 nearest plus the last two minutes), each re-read and passed through access(); else the scan.
+  const qv = lib.vectors && lib.embed ? await lib.embed(query).catch(() => null) : null;
+  const near = qv ? await lib.vectorPool(user, qv, { publishedOnly: true }) : null;
+  const pool = (near ? near.rows : lib.visibleRows(user)).filter(([r]) => r.status === 'published'); // drafts are never proof
+  const run = pool.length ? await rankRun(lib, env, { pool, query, reqs, customer, limit, user, jev: b.useJev === true && b.jevConsent === true, qv })
     : { verdict: 'empty_library', method: 'none', results: [], coverage: cover(reqs, [], [], 'unmet'), note: NOTE.empty_library };
   const stored = { runAt: lib.now(), ...run, label: MATCH_LABEL };
   // The run comes from `row` as read before the model calls, and the Durable Object serves other requests while they
@@ -343,8 +350,8 @@ const industryBoost = (sectorText, row) => { const s = String(row.data?.sector |
 
 // Retrieval (reuse.rankPool: per-method floor, semantic first, boosts reorder only), then JEV when asked and
 // consented, else (or when JEV fails) BID_RANK_POLICY. Stored text is placeholder form with recordText applied.
-async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user }) {
-  const qv = lib.embed ? await lib.embed(query).catch(() => null) : null;
+async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user, qv: given = null }) {
+  const qv = given ?? (lib.embed ? await lib.embed(query).catch(() => null) : null);
   const wins = winSignals(lib, user), sectorText = reqs.filter(r => r.kind === 'sector').map(r => r.text).join(' ').toLowerCase();
   const kept = rankPool(pool, query, qv, { floor: SIM_FLOOR, boost: r => industryBoost(sectorText, r) + (wins.get(r.id)?.boost || 0) }).slice(0, 12);
   const retrieval = retrievalOf(kept) || (qv ? 'semantic' : 'lexical');
@@ -355,9 +362,9 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
   // JEV ranks only with all four customer fields; one the brief did not give is named, never reported as a JEV failure.
   const missing = CUSTOMER.filter(k => !customer[k].trim()).map(k => k.replace('_', ' '));
   let fellBack = '';
-  if (jev && env?.TYPESAFE_API_KEY && missing.length)
+  if (jev && scoringConfigured(env) && missing.length)
     fellBack = ` (JEV not asked: no ${missing.length > 1 ? missing.slice(0, -1).join(', ') + ' or ' + missing.at(-1) : missing[0]} was taken from the brief; ranked by Workers AI)`;
-  else if (jev && env?.TYPESAFE_API_KEY) {
+  else if (jev && scoringConfigured(env)) {
     try {
       const stories = kept.map((k, i) => ({ id: k.row.id, title: views[i].title, revision: k.row.revision, content_hash: k.row.content_hash,
         sections: { challenge: cards[i].challenge, contribution: cards[i].contribution, outcome: cards[i].outcome, customer_fit: cards[i].relevance },
@@ -366,7 +373,7 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
       const shown = out.rankings.filter(s => s.fit_class !== 'poor-contextual-fit' && byId.has(s.id)).slice(0, limit);
       const verdict = out.rankings.some(s => s.fit_class === 'strong-contextual-fit') ? 'strong' : shown.length ? 'partial' : 'none';
       const score = (s, k) => Number(s.dimensions[k].score).toFixed(1);
-      return { verdict, method: retrieval + ' + JEV', coverage: cover(reqs, [], [], 'unknown'), note: verdict === 'none' ? NOTE.none + ' ' + NOTE.jev : NOTE.jev,
+      return { verdict, method: retrieval + ' + ' + scoringLabel(env), ...(out.thresholdNote ? { thresholdStatus: out.thresholdStatus } : {}), coverage: cover(reqs, [], [], 'unknown'), note: verdict === 'none' ? NOTE.none + ' ' + NOTE.jev : NOTE.jev,
         results: shown.map(s => ({ ...base(s.id), relevance: Math.round(s.relevance_score), covers: [], transferable: [], fitClass: s.fit_class,
           why: `JEV estimate: problem fit ${score(s, 'problem_fit')}/4, transferability ${score(s, 'transferability')}/4, evidence ${score(s, 'evidence')}/4, decision value ${score(s, 'decision_value')}/4.`,
           caveat: s.review_required ? 'Review first: low model confidence or undated evidence.' : '' })) };

@@ -3,11 +3,20 @@
   "name": "atlas",
   "main": "src/worker.js",
   "compatibility_date": "2025-09-01",
+  // ATL-102: node:crypto (createHash, createHmac) for the audit chain. UNVERIFIED here (no Cloudflare docs tool in this
+  // build): the flag also exposes Node globals (process, Buffer) and, at this date, fills process.env from the vars and
+  // secrets. Nothing in src/ reads process; sql-tail.js probes process.getBuiltinModule('node:sqlite') and falls back to null.
+  // Verify in staging before production. The compatibility_date is unchanged.
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
   "preview_urls": false,
   "ai": { "binding": "AI" },
-  "durable_objects": { "bindings": [{ "name": "INTERVIEW", "class_name": "Interview" }, { "name": "LIBRARY", "class_name": "LibraryStore" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Interview"] }, { "tag": "v2", "new_sqlite_classes": ["LibraryStore"] }],
+  // ATL-104 (Tony approved Vectorize 2026-12-09): story embeddings. NOT enabled in this file on purpose: a deploy fails if the index does not exist.
+  // After `wrangler vectorize create atlas-stories --dimensions=1024 --metric=cosine` and the two metadata indexes (handoff/decisions/ATL-104-vectorize.md),
+  // add this line here and deploy. Without the binding every read uses the SQLite scan, exactly as before.
+  //   "vectorize": [{ "binding": "VECTORS", "index_name": "atlas-stories" }],
+  "durable_objects": { "bindings": [{ "name": "INTERVIEW", "class_name": "Interview" }, { "name": "LIBRARY", "class_name": "LibraryStore" }, { "name": "VOICE_GATE", "class_name": "VoiceGate" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Interview"] }, { "tag": "v2", "new_sqlite_classes": ["LibraryStore"] }, { "tag": "v3", "new_sqlite_classes": ["VoiceGate"] }],
   "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
   "observability": { "enabled": true },
   "triggers": { "crons": ["17 6 * * *"] },
@@ -18,6 +27,8 @@
     "STT_MODEL": "@cf/deepgram/nova-3",
     "TTS_MODEL": "@cf/deepgram/aura-2-en",
     "TTS_VOICE": "harmonia",
+    // ATL-110 (Tony, 2026-12-09): Llama 3.3 70B (300 requests a minute). DeepSeek V4.1 Flash is paid and capped at 20 a minute per account, so it is Studio sandbox only.
+    // To compare it live anyway: set TALKER_MODEL to @cf/deepseek-ai/deepseek-v4.1-flash-1017 with a lower VOICE_GATE_CAP (handoff/CONFIGURATION.md).
     "TALKER_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "ANALYST_MODEL": "@cf/openai/gpt-oss-120b",
     "REVIEWER_EMAILS": "",
@@ -29,6 +40,8 @@
     // POST /api/triggers, POST /api/directory/push, and POST /api/teams/messages return HTTP 503.
     // The daily cron in app.js scheduled() returns without calling the library. It has no HTTP response, so it does not return 503.
     // None of these paths take a tenant from the request.
+    // ATL-107: LIBRARY_ROUTING is intentionally absent, which means "global" (every call to the one object named global, as before ATL-107).
+    // Set it to "tenant" only after the ATL-108 migration (or Tony's fresh-start choice); see handoff/decisions/ATL-107-108-tenant-stores.md.
     "READY_SCORE": "75",
     "EMBED_MODEL": "@cf/baai/bge-m3",
     "STT_LANGUAGE": "multi",

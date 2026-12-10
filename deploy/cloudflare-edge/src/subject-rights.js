@@ -12,11 +12,14 @@ import { subjectHash } from './privacy.js';
 import { str, obj, fail } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { eraseJourneyFor, eraseTelemetryFor, eraseManagerTrustFor, eraseDirectoryFor, eraseSubjectInvitations } from './operate.js';
-import { placeholders } from './sql-bound.js';
+import { placeholders, readChunks } from './sql-bound.js';
+import { actorSlice, windowSeqs } from './audit-scrub.js';
+import { enqueue } from './maintenance.js';
 
 const randomToken = () => 'erased:' + [...crypto.getRandomValues(new Uint8Array(6))].map(b => b.toString(16).padStart(2, '0')).join('');
 const parse = (s, fallback) => { try { return JSON.parse(s); } catch { return fallback; } };
 const LIMIT = 2000;
+const AUDIT_INLINE_ROWS = 2000; // audit rows searched for the address in text inside the erasure; the rest continues as a job
 const tableExists = (lib, name) => lib.rows("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?", name).length > 0;
 // A verified tenant is required before any row is read or rewritten. Blank-tenant rows stay quarantined: they are not this tenant's and they are not reported.
 function requireTenant(user) {
@@ -144,6 +147,8 @@ export function eraseRefContent(lib, id, token, at) {
       quality_score = NULL, updated_by = ?, data = ?, state = ?, embedding = NULL, merged_into = 'erased', updated_at = ? WHERE id = ?`,
     token, token, JSON.stringify(tombstoneRef(at)), JSON.stringify({ erased: true, erasedAt: at, withdrawn: true, quality: null, validation: { status: 'pending' } }), at, id);
     lib.exec('DELETE FROM revisions WHERE id = ?', id);
+    lib.reindex(id);
+    lib.touchVector(id, 'delete'); // ATL-104: the vector is deleted from Vectorize by the drain (same transaction as this erasure)
     if (tableExists(lib, 'duplicate_pairs')) lib.exec('DELETE FROM duplicate_pairs WHERE a = ? OR b = ?', id, id);
     if (tableExists(lib, 'claims')) lib.exec('DELETE FROM claims WHERE ref_id = ?', id);
     if (tableExists(lib, 'confirmation_requests')) lib.exec('DELETE FROM confirmation_requests WHERE ref_id = ?', id);
@@ -156,62 +161,138 @@ export function eraseRefContent(lib, id, token, at) {
 // The audit table has no tenant column. Rows are rewritten only when their id is a reference in THIS tenant, or when
 // the row is a privacy, library, directory or profile log and it actually contains one of the identities.
 // Another tenant's story stays.
-const PRIVACY_LOG = new Set(['privacy', 'library', 'directory', 'profile']);
-export function pseudonymiseAudit(lib, emails, token, { ids = null } = {}) {
+// Rewrites the rows of one batch. Returns { changed, head, previousHead, refused? } (rewriteAudit's answer, summed over chunks of 200 rows).
+export function rewrite(lib, token, seqs) {
+  let changed = 0, head = null, previousHead = null, refused = null;
+  for (let i = 0; i < seqs.length; i += 200) {
+    const r = lib.rewriteAudit(token, seqs.slice(i, i + 200));
+    changed += r.changed || 0;
+    if (r.head) { head = r.head; previousHead = r.previousHead; }
+    if (r.refused) { refused = r; break; }
+  }
+  return { changed, head, previousHead, ...(refused ? { refused: true, reason: refused.reason, brokenSeq: refused.brokenSeq } : {}) };
+}
+
+// ATL-106: the trail is read in windows, never whole. Without `tenant` (the old call: a list of story ids) every window runs now and the answer
+// is the old one. With `tenant` (the erasure) the person's own rows go now through the actor index, then at most `inlineRows` audit rows are
+// searched for the address in text, and the rest continues as a job (`pending` in the answer). `budget` is rows per window.
+export function pseudonymiseAudit(lib, emails, token, { ids = null, tenant = null, inlineRows = 2000, budget = 2000 } = {}) {
   const list = (Array.isArray(emails) ? emails : [emails]).map(e => String(e || '').toLowerCase()).filter(Boolean);
   if (!list.length) return { changed: 0, head: null };
-  const allow = ids == null ? null : new Set(ids);
-  const seqs = lib.rows('SELECT seq, id, actor, detail FROM audit').filter(r => {
-    const id = String(r.id || '');
-    const actorHit = list.includes(String(r.actor || '').toLowerCase());
-    const detailHit = list.some(e => mentions(r.detail, e));
-    if (!actorHit && !detailHit) return false;
-    if (allow && !allow.has(id) && !PRIVACY_LOG.has(id)) return false;
-    return true;
-  }).map(r => Number(r.seq));
-  if (!seqs.length) return { changed: 0, head: null };
-  return lib.rewriteAudit(token, seqs);
+  const spec = { tenant, ids: ids == null ? null : new Set(ids) };
+  // the person's own rows first, at most `inlineRows` of them (ATL-106 follow-up); what is left continues as the job, with a cursor on the index
+  const seqs = [];
+  let after = 0, examined = 0, pending = null;
+  if (tenant != null) {
+    const a = actorSlice(lib, list, spec, { rows: inlineRows });
+    seqs.push(...a.seqs);
+    examined = a.examined;
+    if (!a.done) pending = { after: 0, addresses: list, actor: { i: a.i, after: a.after } };
+    else if (examined >= inlineRows) pending = { after: 0, addresses: list };
+  }
+  while (!pending) {
+    const w = windowSeqs(lib, list, spec, { after, rows: Math.min(budget, tenant != null ? Math.max(1, inlineRows - examined) : budget) });
+    seqs.push(...w.seqs);
+    after = w.last; examined += w.examined;
+    if (w.done) break;
+    if (tenant != null && examined >= inlineRows) { pending = { after, addresses: list }; break; }
+  }
+  const unique = [...new Set(seqs)].sort((x, y) => x - y);
+  const r = unique.length ? rewrite(lib, token, unique) : { changed: 0, head: null, previousHead: null };
+  if (r.refused) return refusal(r);
+  return { ...r, ...(pending ? { pending } : {}) };
 }
+const refusal = r => ({ changed: 0, head: r.head, previousHead: r.previousHead, refused: true, reason: r.reason, brokenSeq: r.brokenSeq });
 
 const inBids = (lib, refId) => tableExists(lib, 'bid_references') && lib.rows('SELECT 1 AS x FROM bid_references WHERE ref_id = ? LIMIT 1', refId).length > 0;
 
 // ---- export ----
 // X1 (red L4): every optional table is checked first, so a store that never created one (profiles, evidence, outreach, ...) exports an empty section instead of failing.
-export function exportMine(lib, user, subj) {
+// ATL-106: paged. A section returns at most `pageSize` rows (default 2,000, the old cap) and, if it has more, the answer carries `nextCursor`;
+// the next call with `cursor` returns only the sections that still have rows. A result that fits one page has the old shape exactly (no cursor,
+// nothing dropped: the old code cut every section at 2,000 rows without saying so). The audit section is read in windows of the trail, at most
+// `auditScanRows` rows a page. Pages are read one after another, not as one snapshot: a row written between two pages can appear or be missed.
+const PAGED = ['references', 'revisions', 'listedOn', 'named', 'invitations', 'outreach', 'staffing', 'gapRequests', 'confirmationRequests', 'bids', 'audit'];
+const AUDIT_WINDOW = 1000, AUDIT_SCAN = 20000;
+const b64 = text => { const bytes = new TextEncoder().encode(text); let bin = ''; for (const x of bytes) bin += String.fromCharCode(x); return btoa(bin).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''); };
+const unb64 = text => new TextDecoder().decode(Uint8Array.from(atob(String(text).replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0)));
+function readCursor(text) {
+  if (text == null || text === '') return null;
+  try {
+    const v = JSON.parse(unb64(text)), o = {};
+    if (!v || typeof v !== 'object' || !Array.isArray(v.s)) throw new Error('shape');
+    for (const k of PAGED) if (Number.isInteger(v.o?.[k]) && v.o[k] > 0) o[k] = v.o[k];
+    return { s: new Set(v.s.filter(k => PAGED.includes(k))), o, a: Number.isInteger(v.a) && v.a > 0 ? v.a : 0 };
+  } catch { throw fail(400, 'That export cursor is not valid.'); }
+}
+export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, auditScanRows = AUDIT_SCAN } = {}) {
   privacy.ensure(lib);
   const tenant = requireTenant(user);
-  const email = user.email, at = lib.now(), cap = rows => rows.slice(0, LIMIT);
-  const q = (sql, ...p) => cap(lib.rows(sql, ...p));
-  const scoped = (table, tenantColumn, columns, subjectSql, selectSql, order, ...params) => ready(lib, table, [tenantColumn, ...columns])
-    ? q(`SELECT ${selectSql} FROM ${table} WHERE ${whereSubject(tenantColumn, subjectSql)}${order ? ' ORDER BY ' + order : ''}`, tenant, ...params) : [];
-  const refs = q('SELECT id, title, status, revision, created_at, updated_at, data, state FROM refs WHERE owner = ? AND ' + TENANT_SQL + ' AND merged_into IS NULL ORDER BY created_at', email, tenant)
+  const c = readCursor(cursor), size = Math.max(1, Math.min(LIMIT, Math.trunc(Number(pageSize)) || LIMIT));
+  const email = user.email, at = lib.now(), more = {};
+  const want = name => !c || c.s.has(name);
+  const q = (name, sql, ...p) => {
+    if (!want(name)) return [];
+    const off = c?.o[name] || 0;
+    const rows = lib.rows(sql + ' LIMIT ? OFFSET ?', ...p, size + 1, off);
+    if (rows.length > size) { more[name] = off + size; return rows.slice(0, size); }
+    return rows;
+  };
+  const scoped = (name, table, tenantColumn, columns, subjectSql, selectSql, order, ...params) => ready(lib, table, [tenantColumn, ...columns])
+    ? q(name, `SELECT ${selectSql} FROM ${table} WHERE ${whereSubject(tenantColumn, subjectSql)} ORDER BY ${order}`, tenant, ...params) : [];
+  const refs = q('references', 'SELECT id, title, status, revision, created_at, updated_at, data, state FROM refs WHERE owner = ? AND ' + TENANT_SQL + ' AND merged_into IS NULL ORDER BY created_at, id', email, tenant)
     .map(r => ({ id: r.id, title: r.title, status: r.status, revision: r.revision, createdAt: r.created_at, updatedAt: r.updated_at, reference: parse(r.data, null), state: parse(r.state, {}) }));
-  const revisions = q('SELECT v.id, v.revision, v.at, v.data FROM revisions v JOIN refs r ON r.id = v.id WHERE (v.author = ? OR r.owner = ?) AND lower(COALESCE(r.tenant, \'\')) = ? ORDER BY v.id, v.revision', email, email, tenant).map(r => ({ id: r.id, revision: r.revision, at: r.at, reference: parse(r.data, null) }));
-  const listedOn = q('SELECT id, title, status FROM refs WHERE owner != ? AND instr(members, ?) > 0 AND merged_into IS NULL AND ' + TENANT_SQL, email, ',' + email + ',', tenant).map(r => ({ id: r.id, title: r.title, status: r.status }));
+  const revisions = q('revisions', 'SELECT v.id, v.revision, v.at, v.data FROM revisions v JOIN refs r ON r.id = v.id WHERE (v.author = ? OR r.owner = ?) AND lower(COALESCE(r.tenant, \'\')) = ? ORDER BY v.id, v.revision', email, email, tenant).map(r => ({ id: r.id, revision: r.revision, at: r.at, reference: parse(r.data, null) }));
+  const listedOn = q('listedOn', 'SELECT id, title, status FROM refs WHERE owner != ? AND instr(members, ?) > 0 AND merged_into IS NULL AND ' + TENANT_SQL + ' ORDER BY id', email, ',' + email + ',', tenant).map(r => ({ id: r.id, title: r.title, status: r.status }));
   // X1 (red L5): references of other people where this person is the named N+1 or recorded the validation (id and title only). Same tenant only.
-  const named = q('SELECT id, title, status, manager_email, state FROM refs WHERE owner != ? AND merged_into IS NULL AND ' + TENANT_SQL + ' AND (manager_email = ? OR instr(state, ?) > 0)', email, tenant, email, '"' + email + '"');
+  const named = q('named', 'SELECT id, title, status, manager_email, state FROM refs WHERE owner != ? AND merged_into IS NULL AND ' + TENANT_SQL + ' AND (manager_email = ? OR instr(state, ?) > 0) ORDER BY id', email, tenant, email, '"' + email + '"');
   const n1Of = named.filter(r => r.manager_email === email).map(r => ({ id: r.id, title: r.title, status: r.status }));
   const validatedByMe = named.filter(r => parse(r.state, {}).validation?.by === email).map(r => ({ id: r.id, title: r.title, status: r.status }));
   // evidence_records, evidence_claims and approvals are not created by this slice. They are not read here.
   const evidence = [], approvalsByMe = [];
   const prof = hasTenantColumn(lib, 'profiles') ? lib.rows('SELECT edits, signin, consents, created_at, updated_at, seen_at FROM profiles WHERE subject = ? AND ' + TENANT_SQL, email, tenant)[0] : null;
+  // X1 (red L6): rows whose actor is the person, or whose detail names the whole address (never a longer address that merely contains it).
+  // The trail is read in windows by seq; only a hit's id is looked up (it must be a story of this tenant).
+  const auditRows = [];
+  if (want('audit')) {
+    let after = c?.a || 0, scanned = 0, end = false;
+    while (auditRows.length < size && scanned < auditScanRows) {
+      const win = lib.rows('SELECT seq, id, action, at, actor, detail FROM audit WHERE seq > ? ORDER BY seq LIMIT ?', after, AUDIT_WINDOW);
+      scanned += win.length;
+      const hits = win.filter(a => a.actor === email || mentions(a.detail, email));
+      const ok = new Set();
+      // sql-bound-fixed: 1
+      for (const r of readChunks(lib, [...new Set(hits.map(h => String(h.id || '')))], { fixed: 1, sql: chunk => `SELECT id FROM refs WHERE lower(COALESCE(tenant, '')) = ? AND id IN (${placeholders(chunk.length)})`, params: chunk => [tenant, ...chunk] })) ok.add(r.id);
+      for (const h of hits) if (ok.has(String(h.id || ''))) auditRows.push({ seq: h.seq, id: h.id, action: h.action, at: h.at });
+      if (win.length) after = Number(win[win.length - 1].seq);
+      if (win.length < AUDIT_WINDOW) { end = true; break; }
+    }
+    if (!end) more.audit = after;
+  }
   const out = {
     schema: 'atlas.subject-export.v1', exportedAt: at, subject: email,
     note: 'Machine-readable copy of what this verified tenant holds about you in the shared library. Other tenants are not included. This is not a certification of GDPR compliance; wording and lawful bases still need the DPO. Audit rows list ids and actions only.',
     profile: prof ? { edits: parse(prof.edits, {}), signin: parse(prof.signin, {}), consents: parse(prof.consents, {}), createdAt: prof.created_at, updatedAt: prof.updated_at, seenAt: prof.seen_at } : null,
     references: refs, revisions, listedOn, namedAsN1On: n1Of, validatedByMeOn: validatedByMe, evidence, approvalsMade: approvalsByMe,
     consentReceipts: privacy.receiptsOf(lib, subj), privacyFlags: privacy.flagsOf(lib, email),
-    invitations: hasTenantColumn(lib, 'invitations') ? q('SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE email = ? AND ' + TENANT_SQL + ' ORDER BY created_at', email, tenant) : [],
-    outreach: hasTenantColumn(lib, 'outreach') ? q('SELECT id, kind, channel, status, reason, payload, created_at AS createdAt, sent_at AS sentAt FROM outreach WHERE ' + TENANT_SQL + ' AND to_email = ? ORDER BY created_at', tenant, email).map(r => ({ ...r, payload: parse(r.payload, r.payload) })) : [],
-    staffing: scoped('staffing', 'tenant', ['consultant_email'], 'lower(consultant_email) = ?', 'project_id AS projectId, project_title AS projectTitle, end_date AS endDate, source, updated_at AS updatedAt', '', email),
-    gapRequests: hasTenantColumn(lib, 'gap_requests') ? q('SELECT id, status, created_at AS createdAt, answered_at AS answeredAt, results FROM gap_requests WHERE ' + whereSubject('tenant', 'lower(email) = ?') + ' ORDER BY created_at', tenant, email).map(r => ({ ...r, results: parse(r.results, null) })) : [],
-    confirmationRequests: scoped('confirmation_requests', 'tenant', ['created_by', 'to_email'], 'lower(created_by) = ? OR lower(to_email) = ?', 'id, ref_id AS refId, kind, status, created_at AS createdAt, decided_at AS decidedAt', 'created_at', email, email),
-    bids: scoped('bids', 'tenant', ['owner'], 'lower(owner) = ?', 'id, title, alias, status, outcome, created_at AS createdAt', 'created_at', email),
-    // X1 (red L6): rows whose actor is the person, or whose detail names the whole address (never a longer address that merely contains it).
-    audit: cap(lib.rows('SELECT seq, id, action, at, actor, detail FROM audit WHERE id IN (SELECT id FROM refs WHERE ' + TENANT_SQL + ') AND (actor = ? OR instr(lower(detail), ?) > 0) ORDER BY seq', tenant, email, email.toLowerCase()).filter(a => a.actor === email || mentions(a.detail, email))).map(a => ({ seq: a.seq, id: a.id, action: a.action, at: a.at })),
+    invitations: hasTenantColumn(lib, 'invitations') ? q('invitations', 'SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE email = ? AND ' + TENANT_SQL + ' ORDER BY created_at, id', email, tenant) : [],
+    outreach: hasTenantColumn(lib, 'outreach') ? q('outreach', 'SELECT id, kind, channel, status, reason, payload, created_at AS createdAt, sent_at AS sentAt FROM outreach WHERE ' + TENANT_SQL + ' AND to_email = ? ORDER BY created_at, id', tenant, email).map(r => ({ ...r, payload: parse(r.payload, r.payload) })) : [],
+    staffing: scoped('staffing', 'staffing', 'tenant', ['consultant_email'], 'lower(consultant_email) = ?', 'project_id AS projectId, project_title AS projectTitle, end_date AS endDate, source, updated_at AS updatedAt', 'rowid', email),
+    gapRequests: hasTenantColumn(lib, 'gap_requests') ? q('gapRequests', 'SELECT id, status, created_at AS createdAt, answered_at AS answeredAt, results FROM gap_requests WHERE ' + whereSubject('tenant', 'lower(email) = ?') + ' ORDER BY created_at, id', tenant, email).map(r => ({ ...r, results: parse(r.results, null) })) : [],
+    confirmationRequests: scoped('confirmationRequests', 'confirmation_requests', 'tenant', ['created_by', 'to_email'], 'lower(created_by) = ? OR lower(to_email) = ?', 'id, ref_id AS refId, kind, status, created_at AS createdAt, decided_at AS decidedAt', 'created_at, id', email, email),
+    bids: scoped('bids', 'bids', 'tenant', ['owner'], 'lower(owner) = ?', 'id, title, alias, status, outcome, created_at AS createdAt', 'created_at, id', email),
+    audit: auditRows,
   };
-  lib.log('privacy', email, 'data export', 'machine-readable export'); // who exported and when; never what
-  return out;
+  let result = out;
+  if (c) {
+    // A continuation carries only what it was asked for (the sections that still had rows) and the same header.
+    result = { schema: out.schema, exportedAt: out.exportedAt, subject: out.subject, continued: true };
+    for (const key of ['references', 'revisions', 'listedOn', 'invitations', 'outreach', 'staffing', 'gapRequests', 'confirmationRequests', 'bids', 'audit']) if (c.s.has(key)) result[key] = out[key];
+    if (c.s.has('named')) { result.namedAsN1On = out.namedAsN1On; result.validatedByMeOn = out.validatedByMeOn; }
+  }
+  if (Object.keys(more).length) result.nextCursor = b64(JSON.stringify({ s: Object.keys(more), o: Object.fromEntries(Object.entries(more).filter(([k]) => k !== 'audit')), a: more.audit || 0 }));
+  if (!c) lib.log('privacy', email, 'data export', 'machine-readable export'); // who exported and when; never what
+  return result;
 }
 
 // ---- erasure ----
@@ -221,7 +302,7 @@ export function eraseMine(lib, user, subj, opts = {}) {
   if (typeof lib.transactionSync !== 'function') throw fail(500, 'Erasure cannot be made atomic on this store, so nothing was erased.');
   return lib.transactionSync(() => eraseWithin(lib, user, subj, tenant, opts));
 }
-function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
+function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows = AUDIT_INLINE_ROWS } = {}) {
   const email = user.email, token = randomToken(), counts = {}, pending = [], touched = [];
   const addresses = subjectAddresses(user);
   const bump = (k, n = 1) => { if (n) counts[k] = (counts[k] || 0) + n; };
@@ -239,13 +320,21 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
     if (reason) {
       lib.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...s, withdrawn: true, erasure_pending_review: { reason, at: now } }), r.id);
       lib.exec("UPDATE refs SET status = 'withdrawn' WHERE id = ?", r.id);
+      lib.reindex(r.id);
+      lib.touchVector(r.id, 'delete'); // ATL-104: a withdrawn story held for the DPO leaves the index too
       hold('reference', r.id, reason); bump('referencesPendingReview'); touched.push(r.id);
     } else { eraseRefContent(lib, r.id, token, now); bump('referencesErased'); touched.push(r.id); }
   }
   // 2. what is about the person on OTHER people's references: listed as a consultant, named as the N+1, recorded as the validator, last editor, or an author of a revision. Names and
   // emails become "[erased]" / the erasure token in the live data and in every revision. content_hash is left alone: it still names the revision that was rated and approved (X1, red L5).
-  for (const r of lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE owner != ? AND ' + TENANT_SQL + ' AND (instr(members, ?) > 0 OR manager_email = ? OR updated_by = ? OR instr(data, ?) > 0 OR instr(state, ?) > 0)',
-    email, tenant, ',' + email + ',', email, email, '"' + email + '"', '"' + email + '"')) {
+  const mentionTest = 'owner != ? AND ' + TENANT_SQL + ' AND (instr(members, ?) > 0 OR manager_email = ? OR updated_by = ? OR instr(data, ?) > 0 OR instr(state, ?) > 0)';
+  const mentionArgs = [email, tenant, ',' + email + ',', email, email, '"' + email + '"', '"' + email + '"'];
+  // ATL-106: the candidates come from ref_people (an index on the addresses a story carries), not from every story of the tenant. A database
+  // whose index is not complete yet reads the stories the old way. The exact test above still decides each candidate.
+  const others = lib.peopleReady()
+    ? lib.rows('SELECT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM ref_people p JOIN refs r ON r.id = p.id WHERE p.email = ? AND ' + mentionTest.replace(/\b(owner|members|manager_email|updated_by|data|state|tenant)\b/g, 'r.$1'), String(email).toLowerCase(), ...mentionArgs)
+    : lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE ' + mentionTest, ...mentionArgs);
+  for (const r of others) {
     const listed = String(r.members).includes(',' + email + ',');
     const scrub = d => {
       const x = parse(d, null); if (!x) return d;
@@ -258,6 +347,8 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
     lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrub(r.data), JSON.stringify(st), rest ? ',' + rest + ',' : ',',
       r.manager_email === email ? '' : r.manager_email, r.updated_by === email ? token : r.updated_by, r.id);
     for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', scrub(v.data), r.id, v.revision);
+    lib.reindex(r.id);
+    lib.touchVector(r.id); // ATL-104
     touched.push(r.id);
     bump(listed ? 'listingsRemoved' : 'otherRecordsScrubbed');
   }
@@ -318,12 +409,16 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now() } = {}) {
   if (hasTenantColumn(lib, 'profiles')) { const prof = lib.rows('SELECT COUNT(*) AS n FROM profiles WHERE subject = ? AND ' + TENANT_SQL, email, tenant)[0].n; if (prof) { lib.exec('DELETE FROM profiles WHERE subject = ? AND ' + TENANT_SQL, email, tenant); bump('profile'); } }
   // privacy_flags is keyed by email and has no tenant. Leaving it keeps another tenant's restriction from being cleared or set by this erasure.
   lib.log('privacy', 'atlas', 'erasure completed', 'subject ' + subjectHash(subj).slice(0, 8)); // a pseudonym of a pseudonym, never an email; written before the rewrite so the head it returns is final
-  const sameTenantRefs = has('refs') ? lib.rows('SELECT id FROM refs WHERE ' + TENANT_SQL, tenant).map(r => r.id) : [];
-  const audit = pseudonymiseAudit(lib, addresses, token, { ids: [...new Set([...touched, ...sameTenantRefs])] });
+  // ATL-106: bounded. The person's own rows go through the actor index; the text search runs in windows of audit rows, the first here, the rest as a job.
+  const audit = pseudonymiseAudit(lib, addresses, token, { ids: touched, tenant, inlineRows: auditInlineRows });
+  if (audit.pending) {
+    enqueue(lib, 'erase-audit:' + token, { addresses: audit.pending.addresses, token, tenant, ids: touched, after: audit.pending.after, ...(audit.pending.actor ? { actor: audit.pending.actor } : {}) }, { tenant, tenantEnforced: true }, now);
+  }
   if (audit.refused) hold('audit', 'chain', 'audit_chain_unverified'); // X1 (red M8): a chain that does not verify is not re-sealed; the DPO is told the audit part is pending
   else bump('auditRows', audit.changed);
   lib.exec('INSERT INTO erasure_log (id, subject_hash, at, counts) VALUES (?, ?, ?, ?)', lib.newId(), subjectHash(subj), now, JSON.stringify(counts));
   return { erased: true, at: now, counts, pendingReview: pending, auditHead: audit.refused ? null : audit.head, auditPreviousHead: audit.refused ? null : audit.previousHead,
+    ...(audit.pending ? { auditPending: true } : {}),
     ...(audit.refused ? { auditRefused: { reason: audit.reason, brokenSeq: audit.brokenSeq } } : {}),
     note: (pending.length ? 'Approved or published material, and bids, are kept for the DPO to review before deletion (legal-hold exception); they are withdrawn from processing.' + (audit.refused ? ' Your name could not be removed from the audit trail yet: it failed its integrity check and the DPO has been asked to look at it first.' : '') : '') + ' Rows in other tenants were not changed. This is not a certification of GDPR compliance.',
     outside: 'Platform backups (Durable Object recovery) can keep a copy for a short period; the privacy notice states it as to-verify.' };

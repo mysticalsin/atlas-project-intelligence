@@ -8,7 +8,9 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned 2026-12-10: the ubuntu-latest (26.04) image build 20261207.648 ships no Ubuntu archive in its apt sources, so
+    # "apt-get install ffmpeg" fails at random depending on which image build a job gets. 24.04 has FFmpeg in universe.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       # Tag SHAs resolved from GitHub on 2026-11-08: actions/checkout v4, actions/setup-node v4, actions/setup-python v5.

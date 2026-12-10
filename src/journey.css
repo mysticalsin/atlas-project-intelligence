@@ -24,4 +24,109 @@
 .metric b{display:block;font-size:26px;letter-spacing:-.6px}
 .filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:12px}
 .recording-live{margin:8px 0;padding:8px 12px;border:1px solid var(--p);border-radius:999px;max-width:100%;box-sizing:border-box}
-@media(max-width:800px){.stage-grid,.journey-layout,.metric-grid{grid-template-columns:1fr}.journey-head{display:block}.persona-switch{margin-top:12px}}
+@media(max-width:800px){.stage-grid,.journey-layout,.metric-grid{grid-template-columns:1fr}.journey-head{display:block}.persona-switch{margin-top:12px}}/* Admin tabs and the Interaction Studio (ATL-69, ATL-70). Same dark panels and pills as the rest of the admin view. */
+.admin-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.admin-tabs [role=tab][aria-selected=true]{border-color:var(--p);box-shadow:inset 0 -3px 0 var(--p)}
+[role=tabpanel][hidden]{display:none}
+.studio-top{display:flex;flex-wrap:wrap;justify-content:space-between;gap:12px;align-items:center;margin:0 0 14px}
+.studio-banner{margin:0;font-weight:600}
+.studio-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+.studio-rollback{border:1px solid var(--line, #2a2a36);border-radius:10px;padding:6px 10px}
+.studio-rollback summary{cursor:pointer}
+.studio-work{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:16px;margin:0 0 16px}
+.studio-form{border:0;padding:0;margin:0;min-width:0}
+.studio-sec{border:1px solid var(--line, #2a2a36);border-radius:12px;padding:12px 14px;margin:0 0 12px}
+.studio-sec h3{margin:0 0 8px;font-size:16px}
+.studio-status{font-weight:600;margin:0 0 10px}
+.studio-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.studio-slider-row{display:flex;gap:8px;align-items:center}
+.studio-slider-row input[type=range]{flex:1}
+.studio-slider-row input[type=number]{width:92px}
+.studio-counter{display:block;font-size:12px;color:var(--g5)}
+.studio-counter.amber{color:#E0A400}
+.studio-counter.red{color:#E5484D;font-weight:700}
+.studio-error{color:#E5484D;margin:4px 0;font-size:13px}
+.studio-warn{color:#E0A400;margin:4px 0;font-size:13px}
+.studio-q{border-top:1px solid var(--line, #2a2a36);padding:8px 0}
+.studio-q h4{margin:0 0 6px;font-size:14px}
+.studio-alt{display:flex;gap:8px;align-items:flex-end}
+.studio-alt .field{flex:1}
+.studio-voice-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
+.studio-radio{display:flex;gap:6px;align-items:center}
+.studio-chips{display:flex;flex-wrap:wrap;gap:4px}
+option.muted{color:var(--g5)}
+.studio-locked{border:1px dashed var(--line, #2a2a36);border-radius:10px;padding:8px 10px;margin:8px 0;opacity:.65}
+.studio-editable{border:1px solid var(--p);border-radius:10px;padding:8px 10px;margin:8px 0}
+.studio-locked pre,.studio-editable pre,.studio-json{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:6px 0 0}
+.studio-gate{list-style:none;padding:0;margin:10px 0}
+.studio-gate li.ok{color:inherit}
+.studio-gate li.no{color:var(--g5)}
+.studio-history{list-style:none;padding:0;margin:0}
+.studio-history li{border-top:1px solid var(--line, #2a2a36);padding:8px 0}
+.studio-test-banner{margin:0 0 12px;padding:8px 14px;border:2px solid var(--y);border-radius:12px;font-weight:700;letter-spacing:.04em;display:flex;gap:12px;align-items:center;justify-content:space-between}
+.spark{height:28px;width:120px;margin:0;gap:2px}
+/* Personality and skills (ATL-115). Segmented radio groups (native radios, visually a row of pills) and a skills list. No new colours or animation. */
+.studio-seg{border:0;padding:0;margin:0 0 10px;min-width:0}
+.studio-seg legend{font-weight:600;padding:0;margin:0 0 4px}
+.studio-seg-opts{display:flex;flex-wrap:wrap;gap:6px}
+.studio-seg-opt{position:relative;display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--line, #2a2a36);border-radius:999px;cursor:pointer}
+.studio-seg-opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.studio-seg-opt:has(input:checked){border-color:var(--p);box-shadow:inset 0 0 0 1px var(--p);font-weight:600}
+.studio-seg-opt:has(input:focus-visible){outline:2px solid var(--p);outline-offset:2px}
+.studio-skills{list-style:none;padding:0;margin:8px 0}
+.studio-skill{border-top:1px solid var(--line, #2a2a36);padding:10px 0}
+.studio-skill-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.studio-skill-head .studio-radio{flex:1 1 220px;min-height:40px;font-weight:600}
+.studio-skill-actions{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.studio-skill-actions .btn,#studioAddSkill,#studioPersonalityOn,#studioPersonalityOff{min-height:40px}
+.studio-skill-edit{border-left:2px solid var(--p);padding-left:12px;margin:8px 0}
+#studioSkillCount{margin:14px 0 4px;font-size:14px}
+@media(max-width:800px){.studio-work,.studio-grid{grid-template-columns:1fr}.studio-top{display:block}.studio-skill-actions .btn{flex:1 1 auto}}
+
+/* Admin motion tokens and interaction polish (ATL-78). Admin views and the shared confirm dialog only: the orb, the sculpture and the voice view are untouched.
+   Only transform and opacity animate (the details height is the one progressive-enhancement exception). The global prefers-reduced-motion rule in styles.css
+   already sets animation:none and transition:none on everything; the block at the end repeats it for the pieces that rule cannot reach. */
+:root{--ease-out:cubic-bezier(0.22,1,0.36,1);--ease-spring:cubic-bezier(0.34,1.45,0.64,1);--dur-enter:300ms;--dur-press:150ms;--dur-release:240ms;--dur-shake:360ms;--err:#E5484D}
+@keyframes atlas-enter{from{opacity:0;transform:scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-from-right{from{opacity:0;transform:translateX(28px) scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-slide-from-left{from{opacity:0;transform:translateX(-28px) scale(0.97)}to{opacity:1;transform:none}}
+@keyframes atlas-shake{0%,100%{transform:translateX(0)}16%{transform:translateX(-10px)}33%{transform:translateX(10px)}50%{transform:translateX(-6px)}66%{transform:translateX(6px)}83%{transform:translateX(-3px)}}
+/* Press: scale down fast, release with a soft spring. */
+#admin .btn,#confirmDialog .btn{transition:transform var(--dur-release) var(--ease-spring)}
+#admin .btn:active:not(:disabled),#confirmDialog .btn:active:not(:disabled){transform:scale(0.97);transition:transform var(--dur-press) var(--ease-out)}
+#admin .btn.primary:active:not(:disabled),#confirmDialog .btn.primary:active:not(:disabled){transform:scale(0.96)}
+/* Entrances: dialog, status lines, messages. Never from scale(0). */
+#confirmDialog[open]{animation:atlas-enter var(--dur-enter) var(--ease-out)}
+.studio-error,.studio-warn,.studio-pop,#studioMsg>p,#studioEvalOut>p,#healthOut>p{animation:atlas-enter var(--dur-enter) var(--ease-out)}
+/* Directional tab panels. The class is set by journey-ui.js on a tab change and removed on animationend. */
+#admin [role=tabpanel].tab-from-right{animation:atlas-slide-from-right var(--dur-enter) var(--ease-out)}
+#admin [role=tabpanel].tab-from-left{animation:atlas-slide-from-left var(--dur-enter) var(--ease-out)}
+/* Errors: shake AND a red border; the message text stays. Classes are set by studio-ui.js. */
+.studio-invalid{border-color:var(--err)!important;outline:1px solid var(--err)}
+.studio-shake{animation:atlas-shake var(--dur-shake) var(--ease-out)}
+/* No layout shift when a status line appears. */
+#studioMsg,#studioEvalOut,.studio-rollback [role=status]{min-height:1.6em}
+/* Numbers line up. */
+#admin .record-table,#admin .metric b,#admin .studio-counter,#admin .studio-slider-row input[type=number],#admin .studio-history,#studioGate{font-variant-numeric:tabular-nums}
+/* Stagger the first eight rows of the history and the health table; slightly uneven on purpose. */
+.studio-history li,#healthOut tbody tr{animation:atlas-enter var(--dur-enter) var(--ease-out) both}
+.studio-history li:nth-child(1),#healthOut tbody tr:nth-child(1){animation-delay:0ms}
+.studio-history li:nth-child(2),#healthOut tbody tr:nth-child(2){animation-delay:26ms}
+.studio-history li:nth-child(3),#healthOut tbody tr:nth-child(3){animation-delay:58ms}
+.studio-history li:nth-child(4),#healthOut tbody tr:nth-child(4){animation-delay:84ms}
+.studio-history li:nth-child(5),#healthOut tbody tr:nth-child(5){animation-delay:118ms}
+.studio-history li:nth-child(6),#healthOut tbody tr:nth-child(6){animation-delay:146ms}
+.studio-history li:nth-child(7),#healthOut tbody tr:nth-child(7){animation-delay:180ms}
+.studio-history li:nth-child(8),#healthOut tbody tr:nth-child(8){animation-delay:208ms}
+.studio-history li:nth-child(n+9),#healthOut tbody tr:nth-child(n+9){animation:none}
+/* Collapsible details animate their height where the browser supports it; elsewhere they open instantly. */
+@supports (interpolate-size:allow-keywords) and selector(::details-content){
+ .studio-rollback,.studio details{interpolate-size:allow-keywords}
+ .studio-rollback::details-content,.studio details::details-content{block-size:0;overflow:clip;transition:block-size var(--dur-enter) var(--ease-out),content-visibility var(--dur-enter) allow-discrete}
+ .studio-rollback[open]::details-content,.studio details[open]::details-content{block-size:auto}
+}
+@media(prefers-reduced-motion:reduce){
+ #admin .btn,#confirmDialog .btn,#admin .btn:active,#confirmDialog .btn:active{transition:none!important;transform:none!important}
+ .studio-rollback::details-content,.studio details::details-content{transition:none!important}
+ .studio-shake,.studio-pop,#confirmDialog[open],.studio-history li,#healthOut tbody tr,#admin [role=tabpanel]{animation:none!important}
+}
