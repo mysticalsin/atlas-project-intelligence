@@ -1156,6 +1156,11 @@
       "sha256": "8162decdd81be811fea7f48f89689a9c307160d1a363cb637abe209deedaf7f8"
     },
     {
+      "path": "deploy/cloudflare-edge/src/entra.js",
+      "bytes": 13447,
+      "sha256": "8d7235e14ac8a1cdec3660e698502b8fe1887ba5715519dcf7599c12c9ffd823"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/features.js",
       "bytes": 3907,
       "sha256": "c858a4237f98ce8db81b41b0b7dbf42bb3cf3bcf44e8dc1937468d457e8f601a"
@@ -1694,6 +1699,21 @@
       "path": "deploy/cloudflare-edge/test/dsar-sealed-store.test.js",
       "bytes": 8938,
       "sha256": "a70290ee72df23aba1f36837854b3a31daaa01db985a32f7ffc88e5bf47552cc"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/entra-helpers.js",
+      "bytes": 2214,
+      "sha256": "4830b4d561e3a55f731960c9b838f544a52a40d8a34d2fc645e70a9b6b140b44"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/entra-oidc.test.js",
+      "bytes": 10250,
+      "sha256": "2a3e0c0dc038cacbd2a7b198a3eea002ed53a14a14686cfe86243a3734d0ba45"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/entra.test.js",
+      "bytes": 11444,
+      "sha256": "68c2dac0470e82e401d486f707854b095966a98b721dc75df799e6bd3b61d249"
     },
     {
       "path": "deploy/cloudflare-edge/test/erasure-actor-slices.test.js",
@@ -3059,6 +3079,16 @@
       "path": "handoff/decisions/ATL-115-personality-skills.md",
       "bytes": 18944,
       "sha256": "bf928fb67623e35f193f96932e286b144ed148690f03034a4a6a249dd4de848b"
+    },
+    {
+      "path": "handoff/decisions/ATL-120-enterprise-integrations.md",
+      "bytes": 13503,
+      "sha256": "743eefd74844aaf1dde3fe2ffcd5fdec3c904d28e0d508a62f0b64efbdcd64cc"
+    },
+    {
+      "path": "handoff/decisions/ATL-125-entra-direct.md",
+      "bytes": 8906,
+      "sha256": "00fe749824364ca68f3fa0ab281c1a05838e7ef90afa9b1fbed7be710baeb407"
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
