@@ -2,9 +2,9 @@
 // network and no real key. The browser protocol is the one in the ATL-130 design note, section 3.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveRoutes, isLiveRoute, LIVE_PATH, LIVE_TICKET_PATH, LIVE_CAP_MS, LIVE_IDLE_MS, SANDBOX_NOTICE } from '../src/ai-live.js';
+import { liveRoutes, isLiveRoute, LIVE_PATH, LIVE_TICKET_PATH, LIVE_PROTOCOL, LIVE_CAP_MS, LIVE_IDLE_MS, SANDBOX_NOTICE } from '../src/ai-live.js';
 import { b64encode, b64decode } from '../src/voice-providers.js';
-import { assemble, DEFAULT_V0 } from '../src/interaction.js';
+import { assemble, DEFAULT_V0, hashConfig } from '../src/interaction.js';
 
 const ORIGIN = 'https://atlas.example';
 const KEY = 'sk-test-LIVE-ROUTE-SECRET-424242';
@@ -25,9 +25,9 @@ function fakeSocket() { // both the provider socket and the browser-side server 
   return s;
 }
 
-function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs } = {}) {
+function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs, consume } = {}) {
   let clock = 1_800_000_000_000;
-  const log = { verify: [], keys: [], connects: [], sec: [], metric: [] };
+  const log = { verify: [], keys: [], connects: [], sec: [], consumed: [] };
   const state = { who, provider: null, browser: null };
   const deps = {
     env: { ORIGIN, CSRF_SECRET: 'csrf-secret-for-tests-0123456789abcdef', ...env },
@@ -36,19 +36,21 @@ function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs } = {}) {
     slog: { log: (event, reason, status, extra) => log.sec.push({ event, reason, status, ...extra }) },
     now: () => clock,
     connect: async (url, headers) => { log.connects.push({ url, headers }); state.provider = fakeSocket(); return state.provider; },
-    pair: () => { state.browser = fakeSocket(); return { server: state.browser, response: { status: 101, marker: 'upgrade' } }; },
-    metric: (name, values) => log.metric.push({ name, ...values }),
-    ...(capMs ? { capMs } : {}), ...(idleMs ? { idleMs } : {}),
+    pair: headers => { state.browser = fakeSocket(); state.upgradeHeaders = headers; return { server: state.browser, response: { status: 101, marker: 'upgrade' } }; },
+    ...(capMs ? { capMs } : {}), ...(idleMs ? { idleMs } : {}), ...(consume ? { consume } : {}),
   };
   const handle = liveRoutes(deps);
   const post = (body, headers = {}) => handle(new Request(ORIGIN + LIVE_TICKET_PATH, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body) }));
-  const upgrade = (ticket, headers = {}) => handle(new Request(ORIGIN + LIVE_PATH + (ticket === undefined ? '' : '?ticket=' + encodeURIComponent(ticket)),
-    { headers: { Upgrade: 'websocket', Origin: ORIGIN, ...headers } }));
+  // The browser: new WebSocket(origin + LIVE_PATH, ['atlas-live', 'ticket.' + ticket]). Never a ticket in the URL.
+  const upgrade = (ticket, headers = {}) => handle(new Request(ORIGIN + LIVE_PATH,
+    { headers: { Upgrade: 'websocket', Origin: ORIGIN, 'Sec-WebSocket-Protocol': ticket === undefined ? 'atlas-live' : 'atlas-live, ticket.' + ticket, ...headers } }));
   const ticketFor = async body => { const r = await post(body); assert.equal(r.status, 200); return (await r.json()).ticket; };
   return { handle, post, upgrade, ticketFor, log, state, advance: ms => { clock += ms; }, deps };
 }
-const allText = r => JSON.stringify([r.state.browser?.sent.map(d => (typeof d === 'string' ? d : '<bin>')), r.log.sec, r.log.metric, r.state.provider?.sent]);
+// The one summary line of a session: a fixed security-log event (engine, model, ms, end reason), never content.
+const sess = r => r.log.sec.filter(e => e.event === 'ai_live_session');
+const allText = r => JSON.stringify([r.state.browser?.sent.map(d => (typeof d === 'string' ? d : '<bin>')), r.log.sec, r.state.provider?.sent]);
 
 test('the route matcher names exactly the two paths', () => {
   assert.equal(isLiveRoute(LIVE_TICKET_PATH), true);
@@ -107,7 +109,7 @@ test('ticket: engine, model and voice are validated against the allowlists or th
 test('upgrade: Upgrade header, Origin, admin, then a valid ticket; forged, expired, reused and other-admin tickets are refused', async () => {
   const r = rig();
   const t1 = await r.ticketFor({ engine: 'openai-live' });
-  assert.equal((await r.handle(new Request(ORIGIN + LIVE_PATH + '?ticket=' + t1, { headers: { Origin: ORIGIN } }))).status, 426);
+  assert.equal((await r.handle(new Request(ORIGIN + LIVE_PATH, { headers: { Origin: ORIGIN, 'Sec-WebSocket-Protocol': 'atlas-live, ticket.' + t1 } }))).status, 426);
   assert.equal((await r.upgrade(t1, { Origin: 'https://evil.example' })).status, 403);
   assert.equal(r.log.sec.at(-1).event, 'origin_fail');
   assert.equal((await r.upgrade(t1, { Origin: '' })).status, 403, 'no Origin is refused');
@@ -181,15 +183,16 @@ test('bridge: session.start carries the Studio instructions plus the sandbox not
   assert.deepEqual(s.browser.closes, [[1000, 'client_stop']]);
   assert.deepEqual(JSON.parse(s.provider.sent.at(-1)), { type: 'session.close' });
   assert.equal(s.provider.closes.length, 1);
-  assert.equal(r.log.metric.length, 1, 'one log line per session');
-  const m = r.log.metric[0];
-  assert.deepEqual(Object.keys(m).sort(), ['engine', 'model', 'ms', 'name', 'reason']);
-  assert.deepEqual({ ...m, ms: 0 }, { name: 'ai_live_session', engine: 'openai-live', model: 'gpt-live-1.1', ms: 0, reason: 'client_stop' });
+  assert.equal(sess(r).length, 1, 'one log line per session');
+  const m = sess(r)[0];
+  assert.deepEqual(Object.keys(m).sort(), ['engine', 'event', 'model', 'ms', 'reason', 'status']);
+  assert.ok(Number.isInteger(m.ms) && m.ms >= 0);
+  assert.deepEqual({ ...m, ms: 0 }, { event: 'ai_live_session', reason: 'AI_LIVE:CLIENT_STOP', status: 101, engine: 'openai-live', model: 'gpt-live-1.1', ms: 0 });
   s.browser.close(1000, 'late');
-  assert.equal(r.log.metric.length, 1, 'the end is reported once');
+  assert.equal(sess(r).length, 1, 'the end is reported once');
   const seen = allText(r);
   assert.ok(!seen.includes(KEY), 'the key is in no frame and no log');
-  assert.ok(!/We cut churn|Which metric/.test(JSON.stringify([r.log.metric, r.log.sec])), 'no transcript reaches a log');
+  assert.ok(!/We cut churn|Which metric/.test(JSON.stringify(r.log.sec)), 'no transcript reaches a log');
 });
 
 test('bridge: the Realtime and Gemini engines go through the same route, with the right provider key', async () => {
@@ -198,14 +201,14 @@ test('bridge: the Realtime and Gemini engines go through the same route, with th
   assert.deepEqual(a.log.keys, ['openai']);
   assert.equal(a.log.connects[0].url, 'wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1-mini');
   a.state.browser.close(1000, 'done');
-  assert.equal(a.log.metric[0].engine, 'openai-realtime');
+  assert.equal(sess(a)[0].engine, 'openai-realtime');
   const g = rig();
   await liveSession(g, { engine: 'gemini-live', voice: 'Zephyr' });
   assert.deepEqual(g.log.keys, ['google']);
   assert.deepEqual(g.log.connects[0].headers, { 'x-goog-api-key': KEY });
   g.state.browser.close(1001, 'gone');
-  assert.equal(g.log.metric[0].reason, 'client_closed');
-  assert.equal(g.log.metric[0].engine, 'gemini-live');
+  assert.equal(sess(g)[0].reason, 'AI_LIVE:CLIENT_CLOSED');
+  assert.equal(sess(g)[0].engine, 'gemini-live');
 });
 
 test('bridge: a provider error is an error frame with a code only, then the end; session.closed ends it too', async () => {
@@ -216,7 +219,7 @@ test('bridge: a provider error is an error frame with a code only, then the end;
   s.provider.emit('message', { data: JSON.stringify({ type: 'error', error: { code: 'invalid_api_key', message: 'Incorrect API key provided: ' + KEY } }) });
   assert.deepEqual(s.browser.json().slice(1), [{ type: 'error', code: 'auth' }, { type: 'end', reason: 'error' }]);
   assert.equal(s.browser.closes.length, 1);
-  assert.equal(r.log.metric[0].reason, 'error');
+  assert.equal(sess(r)[0].reason, 'AI_LIVE:ERROR');
   assert.ok(!allText(r).includes(KEY));
   const c = rig();
   const sc = await liveSession(c);
@@ -224,7 +227,7 @@ test('bridge: a provider error is an error frame with a code only, then the end;
   await tick();
   sc.provider.emit('message', { data: JSON.stringify({ type: 'session.closed' }) });
   assert.deepEqual(sc.browser.json().at(-1), { type: 'end', reason: 'provider_closed' });
-  assert.equal(c.log.metric[0].reason, 'provider_closed');
+  assert.equal(sess(c)[0].reason, 'AI_LIVE:PROVIDER_CLOSED');
 });
 
 test('bridge: a missing key is an error frame not_configured and a close, with no provider connection', async () => {
@@ -235,7 +238,7 @@ test('bridge: a missing key is an error frame not_configured and a close, with n
   assert.deepEqual(r.state.browser.json(), [{ type: 'error', code: 'not_configured' }, { type: 'end', reason: 'not_configured' }]);
   assert.equal(r.state.browser.closes.length, 1);
   assert.equal(r.log.connects.length, 0);
-  assert.equal(r.log.metric[0].reason, 'not_configured');
+  assert.equal(sess(r)[0].reason, 'AI_LIVE:NOT_CONFIGURED');
 });
 
 test('caps: the hard cap and the idle cap end the session with their reason; browser audio resets the idle timer', async () => {
@@ -245,16 +248,16 @@ test('caps: the hard cap and the idle cap end the session with their reason; bro
   for (let i = 0; i < 4; i++) { await wait(20); h.browser.emit('message', { data: pcmOf(10).buffer }); }
   await wait(40);
   assert.deepEqual(h.browser.json().at(-1), { type: 'end', reason: 'session_cap' });
-  assert.equal(hard.log.metric[0].reason, 'session_cap');
+  assert.equal(sess(hard)[0].reason, 'AI_LIVE:SESSION_CAP');
   const idle = rig({ capMs: 5000, idleMs: 50 });
   const d = await liveSession(idle);
   d.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) });
   await wait(30); d.browser.emit('message', { data: pcmOf(10).buffer });
   await wait(30);
-  assert.equal(idle.log.metric.length, 0, 'audio from the browser keeps the session alive');
+  assert.equal(sess(idle).length, 0, 'audio from the browser keeps the session alive');
   await wait(60);
   assert.deepEqual(d.browser.json().at(-1), { type: 'end', reason: 'idle' });
-  assert.equal(idle.log.metric[0].reason, 'idle');
+  assert.equal(sess(idle)[0].reason, 'AI_LIVE:IDLE');
   assert.equal(d.provider.closes.length, 1);
   const huge = rig({ capMs: 10 ** 12, idleMs: 10 ** 12 });
   assert.equal(huge.handle.limits.capMs, LIVE_CAP_MS, 'a dependency can shorten the caps, never lengthen them');
@@ -271,5 +274,97 @@ test('bridge: oversized or odd browser frames are not forwarded whole', async ()
   assert.equal(s.provider.sent.length, n, 'a frame over the cap is dropped');
   s.browser.emit('message', { data: new Uint8Array([1, 2, 3]).buffer });
   assert.deepEqual(b64decode(JSON.parse(s.provider.sent.at(-1)).audio), new Uint8Array([1, 2]), 'an odd trailing byte is dropped');
+  s.browser.close(1000, 'done');
+});
+
+// ---- ATL-130 integration hardening ----
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/; // RFC 7230 token: what a WebSocket subprotocol may contain
+
+test('protocol: the ticket rides in Sec-WebSocket-Protocol, the answer names atlas-live, and a ticket in the URL is 400 and not consumed', async () => {
+  assert.equal(LIVE_PROTOCOL, 'atlas-live');
+  const r = rig();
+  const t = await r.ticketFor({ engine: 'openai-live' });
+  assert.match('ticket.' + t, TOKEN, 'subprotocol-token safe: base64url halves joined by a dot');
+  assert.equal(t.includes('='), false);
+  const raw = (url, proto) => r.handle(new Request(ORIGIN + url, { headers: { Upgrade: 'websocket', Origin: ORIGIN, ...(proto === undefined ? {} : { 'Sec-WebSocket-Protocol': proto }) } }));
+  for (const proto of [undefined, 'atlas-live', 'atlas-live, ticket.' + t]) {
+    const inUrl = await raw(LIVE_PATH + '?ticket=' + encodeURIComponent(t), proto);
+    assert.equal(inUrl.status, 400, String(proto)); assert.equal((await inUrl.json()).code, 'ticket_in_url');
+  }
+  assert.ok(r.log.sec.some(e => e.reason === 'AI_LIVE:TICKET_IN_URL'));
+  const noProto = await raw(LIVE_PATH, 'ticket.' + t);
+  assert.equal(noProto.status, 400); assert.equal((await noProto.json()).code, 'protocol');
+  assert.equal((await raw(LIVE_PATH, 'atlas-live, ticket.' + t + ', ticket.' + t)).status, 403, 'exactly one ticket');
+  assert.equal(r.log.verify.filter(o => o.write === false).length, 1, 'only the two-ticket request reached the admin check');
+  const ok = await r.upgrade(t);
+  assert.equal(ok.status, 101, 'none of the refusals burned the ticket');
+  assert.deepEqual(r.state.upgradeHeaders, { 'Sec-WebSocket-Protocol': 'atlas-live' }, 'the 101 answers with the one protocol the server speaks, never the ticket');
+  r.state.browser.close(1000, 'done');
+});
+
+test('interrupt: when the engine says the person started speaking, the browser gets {type:"interrupt"} (Realtime speech_started, Gemini interrupted)', async () => {
+  const a = rig();
+  const s = await liveSession(a, { engine: 'openai-realtime', voice: 'cedar' });
+  s.provider.emit('message', { data: JSON.stringify({ type: 'session.created' }) });
+  s.provider.emit('message', { data: JSON.stringify({ type: 'session.updated' }) });
+  await tick();
+  s.provider.emit('message', { data: JSON.stringify({ type: 'response.output_audio.delta', item_id: 'item-1', delta: b64encode(pcmOf(240)) }) });
+  s.provider.emit('message', { data: JSON.stringify({ type: 'input_audio_buffer.speech_started' }) });
+  assert.deepEqual(s.browser.json(), [{ type: 'ready' }, { type: 'interrupt' }]);
+  s.browser.close(1000, 'done');
+  const g = rig();
+  const gs = await liveSession(g, { engine: 'gemini-live', voice: 'Zephyr' });
+  gs.provider.emit('message', { data: JSON.stringify({ setupComplete: {} }) });
+  await tick();
+  gs.provider.emit('message', { data: JSON.stringify({ serverContent: { interrupted: true } }) });
+  assert.deepEqual(gs.browser.json(), [{ type: 'ready' }, { type: 'interrupt' }]);
+  gs.browser.close(1000, 'done');
+});
+
+test('single use is the shared store: consume runs only after every other check; a store that cannot answer refuses the upgrade (503 unavailable)', async () => {
+  const calls = []; let mode = 'ok';
+  const r = rig({ consume: async (nonce, exp) => { calls.push([nonce, exp]); if (mode === 'down') throw new Error('store unreachable'); return mode === 'ok' ? true : mode === 'used' ? false : {}; } });
+  const t = await r.ticketFor({ engine: 'openai-live' });
+  r.state.who = OTHER;
+  assert.equal((await r.upgrade(t)).status, 403);
+  assert.equal(calls.length, 0, 'another admin never reaches the store');
+  r.state.who = ADMIN;
+  mode = 'down';
+  const down = await r.upgrade(t);
+  assert.equal(down.status, 503); assert.equal((await down.json()).code, 'unavailable');
+  assert.equal(r.state.browser, null, 'no socket was opened'); assert.equal(r.log.connects.length, 0);
+  assert.ok(r.log.sec.some(e => e.event === 'internal_error' && e.reason === 'AI_LIVE:TICKET_STORE'));
+  assert.equal(calls.length, 1); assert.match(calls[0][0], /^[A-Za-z0-9_-]{22}$/); assert.ok(Number.isSafeInteger(calls[0][1]));
+  for (const m of ['used', 'odd']) {
+    mode = m;
+    const used = await r.upgrade(t);
+    assert.equal(used.status, 403, m); assert.equal((await used.json()).code, 'bad_ticket');
+  }
+  assert.ok(r.log.sec.some(e => e.reason === 'AI_LIVE:TICKET_USED'));
+  mode = 'ok';
+  assert.equal((await r.upgrade(t)).status, 101);
+  r.state.browser.close(1000, 'done');
+});
+
+test('summary: a custom sandbox model id is logged only as custom', async () => {
+  const r = rig();
+  await liveSession(r, { engine: 'openai-live', model: 'gpt-live-9.9-preview' });
+  r.state.browser.close(1000, 'done');
+  assert.equal(sess(r)[0].model, 'custom');
+  assert.equal(JSON.stringify(r.log.sec).includes('gpt-live-9.9-preview'), false);
+});
+
+test('instructions: the published Studio interview instructions of the admin tenant, after the sandbox notice', async () => {
+  const data = JSON.parse(JSON.stringify(DEFAULT_V0)); data.persona.challenge = 'Ask for the baseline before any percentage.';
+  const published = { version: 4, hash: await hashConfig(data), data };
+  const seen = [];
+  const LIBRARY = { idFromName: n => n, get: name => ({ fetch: async req => { seen.push([name, req.url, req.headers.get('x-atlas-role'), req.headers.get('x-atlas-tenant')]); return new Response(JSON.stringify(published), { headers: { 'content-type': 'application/json' } }); } }) };
+  const r = rig({ env: { LIBRARY } });
+  const s = await liveSession(r);
+  await tick();
+  const start = JSON.parse(s.provider.sent[0]);
+  assert.equal(start.session.instructions, SANDBOX_NOTICE + assemble(data, { version: 4 }).talkerPolicy);
+  assert.ok(start.session.instructions.includes('Ask for the baseline before any percentage.'));
+  assert.deepEqual(seen, [['global', 'https://atlas.internal/api/library/studio/runtime', 'system', 'tid-1']]);
   s.browser.close(1000, 'done');
 });

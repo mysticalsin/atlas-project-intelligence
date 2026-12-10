@@ -3,13 +3,19 @@
 //   POST /api/admin/ai/live/ticket  {engine, model?, voice?} -> {ticket, expiresIn: 60}. Origin here; admin, operator tenant, CSRF and the
 //        `ai-live` rate limit (RL_AI_LIVE_HOUR, default 10 per hour) in deps.verifyAdmin. The ticket is HMAC-signed, single use, 60 s, and
 //        bound to the admin subject, engine, model and voice.
-//   GET  /api/admin/ai/live?ticket=...  WebSocket upgrade (Origin, admin, ticket verified then consumed). Bridges the browser and the engine:
+//   GET  /api/admin/ai/live  WebSocket upgrade. The browser opens new WebSocket(origin + '/api/admin/ai/live', ['atlas-live', 'ticket.' + ticket]):
+//        the ticket rides in Sec-WebSocket-Protocol, never in the URL (a `ticket` query parameter is 400 ticket_in_url), and the 101 answers
+//        `Sec-WebSocket-Protocol: atlas-live`. Origin, admin, ticket verified, then consumed. Bridges the browser and the engine:
 //        binary PCM16 mono 24 kHz both ways; text frames in: {type:'stop'}; out: {type:'ready'}, {type:'transcript', who:'you'|'atlas',
-//        text, final}, {type:'end', reason}, {type:'error', code}. Hard cap 5 minutes, idle cap 60 s (no browser audio).
-// Nothing is recorded: audio and transcripts pass through and are not stored. One metric line per session: engine, model, ms, end reason.
-// The provider key is resolved by deps.providerKey (admin vault, else env) and goes only into the engine's upgrade header.
-// Wiring in app.js (one line, after the identity check):
-//   if (isLiveRoute(url.pathname)) return liveRoutes({ env, slog, providerKey, verifyAdmin })(request);
+//        text, final}, {type:'interrupt'} (the person started speaking: drop queued playback), {type:'end', reason}, {type:'error', code}.
+//        Hard cap 5 minutes, idle cap 60 s (no browser audio).
+// Nothing is recorded: audio and transcripts pass through and are not stored. One security-log event per session (ai_live_session):
+// engine, model (an allowlisted id, else `custom`), ms, end reason. The provider key is resolved by deps.providerKey (admin vault, else env)
+// and goes only into the engine's upgrade header.
+// Single use is fleet wide: deps.consume(nonce, expMs) is the operator store (ai-keys.js useLiveTicket): true when fresh, false when used,
+// a throw when it cannot answer (the upgrade is then refused, 503 unavailable: fail closed). The isolate-local set is for unit tests only.
+// Wiring in app.js (the ATL-130 block, after the identity check):
+//   if (isLiveRoute(url.pathname)) return liveRoutes({ env, slog, providerKey, verifyAdmin, consume })(request);
 // where verifyAdmin(request, {write, bucket?, max?}) resolves {subject, identity} for an admin of the operator tenant, null otherwise, or a
 // refusal Response (write: run the Origin + CSRF guard; bucket: spend that rate limit). identity is {user, tenant, tenantEnforced}, the
 // same shape the Interview object gets, so the published Studio instructions are resolved for the operator tenant.
@@ -18,8 +24,10 @@ import { ProviderError } from './voice-providers.js';
 import { resolveInteraction } from './interaction-runtime.js';
 import { assemble } from './interaction.js';
 import { timingSafe } from './timing-safe.js';
+import { limitOf } from './ratelimit.js';
 
 export const LIVE_PATH = '/api/admin/ai/live', LIVE_TICKET_PATH = '/api/admin/ai/live/ticket';
+export const LIVE_PROTOCOL = 'atlas-live';
 export const LIVE_CAP_MS = 5 * 60 * 1000, LIVE_IDLE_MS = 60 * 1000, TICKET_TTL_S = 60;
 export const isLiveRoute = pathname => pathname === LIVE_PATH || pathname === LIVE_TICKET_PATH;
 // Leads the instructions, so the interview policy (and its SERVER RULES, which stay last) follows unchanged.
@@ -41,6 +49,7 @@ const subjectTag = async (env, subject) => (await mac(env, 'subject:' + subject)
 
 // Single use within this isolate. A shared store (a Durable Object) can be passed as deps.consume for a fleet-wide guarantee.
 const used = new Map();
+const TICKET_PREFIX = 'ticket.';
 function consumeLocal(nonce, expMs, nowMs) {
   for (const [n, exp] of used) if (exp <= nowMs) used.delete(n);
   if (used.has(nonce)) return false;
@@ -70,8 +79,7 @@ function choose(body) {
 export function liveRoutes(deps) {
   const { env, providerKey, verifyAdmin, slog, connect } = deps;
   const now = deps.now || (() => Date.now());
-  const pair = deps.pair || (() => { const [client, server] = Object.values(new WebSocketPair()); return { server, response: new Response(null, { status: 101, webSocket: client }) }; });
-  const metric = deps.metric || ((name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })));
+  const pair = deps.pair || (headers => { const [client, server] = Object.values(new WebSocketPair()); return { server, response: new Response(null, { status: 101, webSocket: client, headers }) }; });
   const consume = deps.consume || (async (nonce, expMs) => consumeLocal(nonce, expMs, now()));
   // A dependency may shorten the caps (tests), never lengthen them.
   const limits = Object.freeze({ capMs: Math.min(deps.capMs ?? LIVE_CAP_MS, LIVE_CAP_MS), idleMs: Math.min(deps.idleMs ?? LIVE_IDLE_MS, LIVE_IDLE_MS) });
@@ -88,8 +96,7 @@ export function liveRoutes(deps) {
     if (request.method !== 'POST') return refuse(405, 'method', 'Use POST.');
     if (!sameOrigin(request)) { deny('origin_fail', 'ORIGIN_MISMATCH'); return refuse(403, 'origin', 'Invalid request origin or session token.'); }
     if (!env.CSRF_SECRET) return refuse(503, 'not_configured', 'Deployment is not configured (CSRF_SECRET).');
-    const n = Number.parseInt(env.RL_AI_LIVE_HOUR, 10), max = n >= 1 && n <= 1000 ? n : 10;
-    const { who, refusal } = await admin(request, { write: true, bucket: 'ai-live', max });
+    const { who, refusal } = await admin(request, { write: true, bucket: 'ai-live', max: limitOf(env, 'AI_LIVE_HOUR') });
     if (refusal) return refusal;
     if (Number(request.headers.get('content-length')) > MAX_BODY) return refuse(400, 'bad_request', 'The request is too large.');
     let body;
@@ -116,18 +123,26 @@ export function liveRoutes(deps) {
     if (now() >= p.x) return 'TICKET_EXPIRED';
     const tag = await subjectTag(env, subject);
     if (typeof p.s !== 'string' || p.s.length !== tag.length || !timingSafe(p.s, tag)) return 'TICKET_SUBJECT';
-    if (!(await consume(p.n, p.x))) return 'TICKET_USED';
+    let fresh;
+    try { fresh = await consume(p.n, p.x); } catch { return 'TICKET_STORE'; }
+    if (fresh !== true) return 'TICKET_USED';
     return p;
   }
 
   async function upgrade(request, url) {
     if (request.method !== 'GET') return refuse(405, 'method', 'Use GET.');
     if (request.headers.get('Upgrade') !== 'websocket') return refuse(426, 'upgrade', 'A WebSocket upgrade is required.');
+    // A URL is logged by the platform: a ticket there is refused, never read, never consumed.
+    if (url.searchParams.has('ticket')) { deny('access_denied', 'AI_LIVE:TICKET_IN_URL', 400); return refuse(400, 'ticket_in_url', 'Send the ticket as the WebSocket subprotocol, never in the URL.'); }
+    const offered = String(request.headers.get('Sec-WebSocket-Protocol') || '').split(',').map(p => p.trim()).filter(Boolean);
+    if (!offered.includes(LIVE_PROTOCOL)) return refuse(400, 'protocol', 'Open the socket with the atlas-live subprotocol.');
+    const tickets = offered.filter(p => p.startsWith(TICKET_PREFIX));
     if (!sameOrigin(request)) { deny('origin_fail', 'ORIGIN_MISMATCH'); return refuse(403, 'origin', 'Invalid request origin.'); }
     if (!env.CSRF_SECRET) return refuse(503, 'not_configured', 'Deployment is not configured (CSRF_SECRET).');
     const { who, refusal } = await admin(request, { write: false });
     if (refusal) return refusal;
-    const t = await claims(url.searchParams.get('ticket'), who.subject);
+    const t = await claims(tickets.length === 1 ? tickets[0].slice(TICKET_PREFIX.length) : null, who.subject);
+    if (t === 'TICKET_STORE') { deny('internal_error', 'AI_LIVE:TICKET_STORE', 503); return refuse(503, 'unavailable', 'Live sessions cannot be checked right now, so none was opened. Try again shortly.'); }
     if (typeof t === 'string') { deny('access_denied', 'AI_LIVE:' + t); return refuse(403, 'bad_ticket', 'This live session ticket is not valid. Start again.'); }
     // Resolve the key and the instructions before the socket opens, so the session starts deterministically.
     let key = null;
@@ -137,7 +152,7 @@ export function liveRoutes(deps) {
       const r = await resolveInteraction({ env, identity: who.identity, storage: null });
       instructions = SANDBOX_NOTICE + assemble(r.data, { version: r.version }).talkerPolicy;
     }
-    const { server, response } = pair();
+    const { server, response } = pair({ 'Sec-WebSocket-Protocol': LIVE_PROTOCOL });
     bridge(server, t, key, instructions);
     return response;
   }
@@ -154,7 +169,8 @@ export function liveRoutes(deps) {
       try { engine?.close(); } catch { /* already closed */ }
       frame({ type: 'end', reason });
       try { server.close(1000, reason); } catch { /* already closed */ }
-      try { metric('ai_live_session', { engine: t.e, model: t.m, ms: Math.max(0, Math.round(now() - started)), reason }); } catch { /* never breaks */ }
+      // The one summary line: a fixed security-log event, no content. A custom model id is admin-typed text, so it is named only as custom.
+      try { slog?.log('ai_live_session', 'AI_LIVE:' + String(reason).toUpperCase(), 101, { engine: t.e, model: t.c === 1 ? 'custom' : t.m, ms: Math.max(0, Math.round(now() - started)) }); } catch { /* never breaks */ }
     };
     const idle = () => { clearTimeout(idleTimer); idleTimer = timer(() => end('idle'), limits.idleMs); };
     server.addEventListener('message', e => {
@@ -182,6 +198,8 @@ export function liveRoutes(deps) {
       engine = createEngine(t.e, env, { sandbox: true, key, model: t.m, customModel: t.c === 1, voice: t.v, instructions, connect,
         onAudio: pcm => { if (!ended) { try { server.send(pcm); } catch { /* the browser is gone */ } } },
         onTranscript: x => { if (!ended) frame({ type: 'transcript', who: x.role === 'user' ? 'you' : 'atlas', text: String(x.text ?? ''), final: x.final === true }); },
+        // The person started speaking over ATLAS (Realtime speech_started, Gemini interrupted): the browser drops its queued playback.
+        onInterrupt: () => { if (!ended) frame({ type: 'interrupt' }); },
         onError: x => { if (!ended) frame({ type: 'error', code: String(x?.code || 'provider_error') }); },
         onClose: reason => end(ENDS[reason] || 'error') });
     } catch (e) {

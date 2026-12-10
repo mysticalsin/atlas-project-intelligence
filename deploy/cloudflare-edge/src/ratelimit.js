@@ -17,6 +17,7 @@ export const LIMITS = Object.freeze({
   CRM_WRITE_HOUR: 20, // ATL-123: approved CRM notes per person (each is one person's click on Approve and send)
   SCIM_BEARER_FAIL_HOUR: 20, // ATL-125b follow-up: failed SCIM bearers per client address (salted hash) before 429; successes are not counted
   AI_KEYS_HOUR: 20, // ATL-130: AI provider key set, remove and connection test, per admin
+  AI_LIVE_HOUR: 10, // ATL-130: admin live voice showcase tickets, per admin
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({
