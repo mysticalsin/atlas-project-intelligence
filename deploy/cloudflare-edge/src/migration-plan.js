@@ -20,7 +20,7 @@ const REDACT_ACTIVE = Object.freeze({ set_by: 'platform', reason: '' });
 export const PLAN = Object.freeze([
   { table: 'migration_subjects', cols: ['tenant', 'subject_hash'], scope: 'tenant = ?', kind: 'col', by: 'tenant', page: 500 },
   { table: 'profiles', cols: ['subject', 'tenant', 'email', 'edits', 'signin', 'consents', 'created_at', 'updated_at', 'seen_at'], scope: T, kind: 'col', by: 'tenant', page: 100 },
-  { table: 'directory', cols: ['key', 'source', 'name', 'given_name', 'title', 'manager_name', 'manager_email', 'batch', 'fetched_at', 'tenant'], scope: T, kind: 'col', by: 'tenant', page: 100 },
+  { table: 'directory', cols: ['key', 'source', 'name', 'given_name', 'title', 'manager_name', 'manager_email', 'batch', 'fetched_at', 'tenant', 'entra_oid'], scope: T, kind: 'col', by: 'tenant', page: 100 },
   { table: 'directory_imports', cols: ['batch', 'tenant', 'source', 'by', 'started_at', 'finished_at', 'rows', 'rejected', 'state'], scope: T, kind: 'col', by: 'tenant', page: 100 },
   { table: 'profile_collapsed', cols: ['id', 'subject', 'tenant', 'reason'], scope: T, kind: 'col', by: 'tenant', page: 100 },
   { table: 'manager_trust', cols: ['owner', 'email', 'source', 'tenant', 'at'], scope: T, kind: 'col', by: 'tenant', page: 200 },

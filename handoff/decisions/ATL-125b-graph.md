@@ -62,13 +62,18 @@ Errors are codes only: `auth` (401, 403, a rejected credential, a missing token)
 ## Data minimisation
 
 - Fixed `$select`. Phone numbers, department, groups, photos and every other property are never requested and never stored.
-- Stored per person: display name, given name, job title, manager display name, manager address. Nothing else; the Graph object id is
-  not stored (the key is the sign-in address, already held in the profile).
+- Stored per person: display name, given name, job title, manager display name, manager address, and the Entra object id the row was
+  fetched for (`entra_oid`, an additive column, copied by the tenant migration). Nothing else; the key is the sign-in address.
 - Rows are tenant-scoped, covered by the existing subject erasure (the directory rows are removed by key) and removed by the daily
   housekeeping when not refreshed for 30 days (`graphCachePurged` in the daily counts).
 - Review fix (2026-12-10): the lookup is by the verified oid, but the row key is the sign-in email claim, which is not verified for a B2B guest. A row is
   written only when Graph's own `mail` or `userPrincipalName` for that oid (trimmed, case-insensitive) equals the key. Otherwise nothing is written, the
   attempt counts for the window, and the `graph_lookup` metric carries `reason: GRAPH:IDENTITY_MISMATCH` (no address, no name).
+- Review fix (2026-12-10, directory reads): the person's own profile reads directory rows by the sign-in address too. A row that carries an
+  `entra_oid` is served to a reader with a verified oid (Entra `tid:oid`) only when the two match; another oid is absent for that reader (the next
+  source wins, or nothing) and `directory_read` logs `reason: DIRECTORY:OID_MISMATCH` (no address, no name). Residual: DNA push, CSV export and a
+  DNA pull by `{email}` store no oid, so those rows keep the address match; the `{oid}` pull is keyed by the oid. People lookup and the N+1 for
+  confirmations look up other people and are not bound (in Entra modes the N+1 key is the owner `tid:oid`, which is not an address).
 - A person who is not found is a miss for the window (in memory) and nothing is stored: a not-found answer cannot confirm the key, and an empty row
   could blank the owner of that address. After an object restart such a person may be looked up once more.
 

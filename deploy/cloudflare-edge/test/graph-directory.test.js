@@ -160,3 +160,68 @@ test('daily housekeeping drops graph rows not refreshed for 30 days', async () =
   t.clock += 29 * DAY; assert.equal(profile.daily(t.l, t.l.now(), SCAN).graphCachePurged, undefined); assert.equal(stored(t).length, 1);
   t.clock += 2 * DAY; assert.equal(profile.daily(t.l, t.l.now(), SCAN).graphCachePurged, 1); assert.equal(stored(t).length, 0);
 });
+
+// Review fix (directory reads): the reader's own profile reads directory rows by the sign-in address, which Entra does not verify for a
+// B2B guest. A row that carries an oid is served only to the reader whose verified oid (x-atlas-user tid:oid) is that oid; a row with
+// another oid is absent for that reader (the next source wins, or nothing), with reason DIRECTORY:OID_MISMATCH and no address or name.
+const VICTIM_OID = 'cccccccc-0000-0000-0000-000000000003';
+const metrics = t => t.logs.map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+const seedRow = (t, source, key, oid, name, title, mgr) => { profile.ensure(t.l); sqlOf(t.l).exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant, entra_oid)
+  VALUES (?, ?, ?, '', ?, 'Real Boss', ?, ?, ?, ?, ?)`, key, source, name, title, mgr, source === 'dna_export' ? 'b' : 'pull', NOW, TID, oid); };
+
+test('a Graph row stores the oid it was fetched for', async () => {
+  const t = world(); await t.resolve(); await t.settle();
+  const [row] = stored(t); assert.equal(row.entra_oid, OID);
+});
+
+test('a guest whose email claim names someone else does not read that person\'s Graph row: another oid is absent, DIRECTORY:OID_MISMATCH, nothing leaks', async () => {
+  const t = world();
+  seedRow(t, 'graph', VICTIM, VICTIM_OID, 'Vic Tim', 'Chief Financial Officer', 'real.boss@example.com');
+  const guest = { ...ALEX, mail: VICTIM }; // ALEX's verified oid, the victim's address in the email claim
+  const p = await t.resolve(GRAPH, guest);
+  assert.equal(p.fields.title, null); assert.equal(p.fields.managerEmail, null); assert.equal(p.fields.managerName, null);
+  assert.notEqual(p.fields.name?.value, 'Vic Tim'); assert.equal(p.firstName, '');
+  assert.deepEqual(p.sources.find(s => s.id === 'graph'), { id: 'graph', state: 'not_found' });
+  const m = metrics(t).find(x => x.reason === 'DIRECTORY:OID_MISMATCH');
+  assert.deepEqual(m, { atlas_metric: 'directory_read', source: 'graph', reason: 'DIRECTORY:OID_MISMATCH' });
+  assertNoLeak(assert, [t.logs], [VICTIM, 'Vic Tim', 'Chief Financial Officer', 'real.boss@example.com', OID, VICTIM_OID]);
+  const owner = await t.resolve(GRAPH, { ...ALEX, email: `${TID}:${VICTIM_OID}`, mail: VICTIM });
+  assert.deepEqual([owner.fields.title.value, owner.fields.title.from, owner.fields.managerEmail.value], ['Chief Financial Officer', 'graph', 'real.boss@example.com'], 'the owner still reads it');
+});
+
+test('the oid binding applies to every own-profile source: dna and dna_export rows that carry another oid are absent; the next source wins', async () => {
+  const t = world();
+  seedRow(t, 'dna', VICTIM, VICTIM_OID, 'Vic Dna', 'Dna title', 'dna.boss@example.com');
+  seedRow(t, 'dna_export', VICTIM, VICTIM_OID, 'Vic Export', 'Export title', 'export.boss@example.com');
+  seedRow(t, 'graph', VICTIM, OID, 'Guest Self', 'Guest title', '');
+  const p = await t.resolve(GRAPH, { ...ALEX, mail: VICTIM });
+  assert.deepEqual([p.fields.name.value, p.fields.name.from, p.fields.title.value, p.fields.title.from, p.fields.managerEmail], ['Guest Self', 'graph', 'Guest title', 'graph', null]);
+  assert.deepEqual(p.sources.filter(s => s.id !== 'signin' && s.id !== 'guess'), [{ id: 'dna', state: 'off' }, { id: 'dna_export', state: 'not_found' }, { id: 'graph', state: 'ok' }]);
+  assert.deepEqual(metrics(t).filter(x => x.reason === 'DIRECTORY:OID_MISMATCH').map(x => x.source).sort(), ['dna', 'dna_export']);
+});
+
+test('residual: a row without any oid (DNA push or export by email, a legacy row) is still served by address, as before', async () => {
+  const t = world();
+  seedRow(t, 'dna_export', VICTIM, '', 'Vic Export', 'Export title', 'export.boss@example.com');
+  const p = await t.resolve(GRAPH, { ...ALEX, mail: VICTIM });
+  assert.deepEqual([p.fields.title.value, p.fields.title.from], ['Export title', 'dna_export']);
+  assert.equal(metrics(t).some(x => x.reason === 'DIRECTORY:OID_MISMATCH'), false);
+});
+
+test('lookups of other people are unchanged: people lookup and the N+1 read a row whatever oid it carries (no reader binding)', async () => {
+  const t = world();
+  seedRow(t, 'graph', VICTIM, VICTIM_OID, 'Vic Tim', 'Chief Financial Officer', 'real.boss@example.com');
+  assert.deepEqual(profile.lookupPerson(t.l, VICTIM, TID), { email: VICTIM, name: 'Vic Tim', title: 'Chief Financial Officer', from: 'graph' });
+  assert.deepEqual(profile.directoryManager(t.l, VICTIM, TID), { email: 'real.boss@example.com', name: 'Real Boss', from: 'graph' });
+});
+
+test('ensure adds the entra_oid column to an existing directory table without touching its rows (additive, safe twice)', () => {
+  const sql = memorySql(), l0 = new Library(sql, {});
+  sqlOf(l0).exec(`CREATE TABLE directory (key TEXT NOT NULL, source TEXT NOT NULL, name TEXT, given_name TEXT, title TEXT, manager_name TEXT,
+    manager_email TEXT, batch TEXT, fetched_at TEXT, tenant TEXT NOT NULL DEFAULT '', PRIMARY KEY (key, source, tenant))`);
+  sqlOf(l0).exec("INSERT INTO directory (key, source, name, batch, fetched_at, tenant) VALUES ('a@example.com', 'dna', 'Old Row', 'pull', 'n', '')");
+  const l = new Library(sql, {});
+  profile.ensure(l); profile.ensure(new Library(sql, {}));
+  assert.ok(l.rows("SELECT name FROM pragma_table_info('directory')").some(x => x.name === 'entra_oid'));
+  assert.deepEqual(l.rows('SELECT key, name, entra_oid FROM directory').map(r => [r.key, r.name, r.entra_oid || '']), [['a@example.com', 'Old Row', '']]);
+});

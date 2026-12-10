@@ -80,8 +80,8 @@ const HOUSEKEEPING = freezeMap({
       VALUES (?, 'dna', ?, ?, ?, ?, ?, 'pull', ?, ?)`,
   ],
   'graph-cache': [ // ATL-125b
-    `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
-      VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`,
+    `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant, entra_oid)
+      VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?, ?)`,
   ],
   'sign-in': [
     'INSERT INTO profiles (subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -460,6 +460,7 @@ export const MIGRATIONS = freezeMap({
   'drop-profiles': 'DROP TABLE profiles',
   'rename-profiles': 'ALTER TABLE profiles_v2 RENAME TO profiles',
   'drop-profiles-v2': 'DROP TABLE profiles_v2',
+  'directory-entra-oid': 'ALTER TABLE directory ADD COLUMN entra_oid TEXT', // review fix: the Entra oid a Graph row was fetched for; own-profile reads bind to it
   'drop-directory': 'DROP TABLE directory',
   'rename-directory': 'ALTER TABLE directory_v2 RENAME TO directory',
   'drop-directory-v2': 'DROP TABLE directory_v2',

@@ -28,7 +28,7 @@ const PROFILE_V2 = `CREATE TABLE profiles_v2 (
     created_at TEXT, updated_at TEXT, seen_at TEXT, PRIMARY KEY (subject, tenant))`;
 const DIRECTORY_V2 = `CREATE TABLE directory_v2 (
     key TEXT NOT NULL, source TEXT NOT NULL, name TEXT, given_name TEXT, title TEXT, manager_name TEXT,
-    manager_email TEXT, batch TEXT, fetched_at TEXT, tenant TEXT NOT NULL DEFAULT '',
+    manager_email TEXT, batch TEXT, fetched_at TEXT, tenant TEXT NOT NULL DEFAULT '', entra_oid TEXT,
     PRIMARY KEY (key, source, tenant))`;
 const IMPORTS_V2 = `CREATE TABLE directory_imports_v2 (
     batch TEXT NOT NULL, tenant TEXT NOT NULL DEFAULT '', source TEXT, by TEXT, started_at TEXT, finished_at TEXT,
@@ -230,6 +230,11 @@ function migrateDirectory(lib) {
     Library.migrate(lib, 'rename-directory-imports');
   }
 }
+// Review fix (directory reads): the Entra object id a row was fetched for (Graph writes it). Additive: older rows read as no oid.
+function addEntraOid(lib) {
+  const cols = lib.rows("SELECT name FROM pragma_table_info('directory')").map(r => r.name);
+  if (cols.length && !cols.includes('entra_oid')) Library.migrate(lib, 'directory-entra-oid');
+}
 function needsRebuild(lib) {
   if (tableExists(lib, 'profiles') && !isProfileV2(lib)) return true;
   if (tableExists(lib, 'directory') && pkOf(lib, 'directory').join(',') !== 'key,source,tenant') return true;
@@ -245,6 +250,7 @@ export function ensure(lib) {
       if (!tableExists(lib, 'directory')) lib.exec(DIRECTORY_V2.replace('directory_v2', 'directory'));
       if (!tableExists(lib, 'directory_imports')) lib.exec(IMPORTS_V2.replace('directory_imports_v2', 'directory_imports'));
       lib.exec(COLLAPSED);
+      addEntraOid(lib);
     });
     ensured.add(lib);
     return;
@@ -254,7 +260,7 @@ export function ensure(lib) {
     migrateDirectory(lib);
     lib.log('profile', 'atlas', 'profile rebuild', 'profiles');
   });
-  lib.schema(() => { for (const q of SCHEMA) lib.exec(q); });
+  lib.schema(() => { for (const q of SCHEMA) lib.exec(q); addEntraOid(lib); });
   ensured.add(lib);
 }
 
@@ -369,6 +375,18 @@ export function directoryRows(lib, keys, tenant = '') {
     params: chunk => [String(tenant || '').toLowerCase(), ...chunk],
   });
 }
+// Review fix (directory reads): the signed-in person's own rows are selected by the sign-in address, which Entra does not verify for a B2B
+// guest. A row that carries an oid is the reader's only when it is the reader's verified oid (x-atlas-user tid:oid); a row with another oid
+// is absent for this reader, and the reason is a code only (no address, no name). A row without an oid (DNA push, the export, a DNA pull by
+// email, a legacy row) and a reader without a verified oid (Access mode, whose address Access verifies) keep the address match.
+function ownRows(rows, oid) {
+  return rows.filter(r => {
+    const bound = String(r?.entra_oid || '').trim().toLowerCase();
+    if (!bound || !oid || bound === oid) return true;
+    console.log(JSON.stringify({ atlas_metric: 'directory_read', source: r.source, reason: 'DIRECTORY:OID_MISMATCH' }));
+    return false;
+  });
+}
 const firstOf = (rows, test) => ['dna', 'dna_export', 'graph'].map(s => rows.find(r => r.source === s && test(r))).find(Boolean) || null;
 
 export function lookupPerson(lib, address, tenant = '') {
@@ -441,7 +459,7 @@ async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }
 }
 async function dnaSource(lib, env, user, { fetcher, now, waitUntil, timeoutMs }) {
   const mail = validEmail(user.mail), oid = oidOf(user.email), cfg = graphSelected(env) ? { status: 'off' } : dnaConfig(env), tenant = tenantKey(user); // ATL-125b: under DIRECTORY_SOURCE=graph the DNA pull is never called
-  const read = key => lib.rows("SELECT * FROM directory WHERE source = 'dna' AND key = ? AND lower(COALESCE(tenant, '')) = ?", key, tenant)[0] || null;
+  const read = key => ownRows(lib.rows("SELECT * FROM directory WHERE source = 'dna' AND key = ? AND lower(COALESCE(tenant, '')) = ?", key, tenant), oid)[0] || null;
   if (cfg.status !== 'on') {
     const r = firstOf([read(oid ? 'oid:' + oid : ''), read(mail)].filter(Boolean), x => x.name || x.title || x.manager_email);
     return { values: rowValues(r), state: r ? 'ok' : pushConfig(env).status === 'on' ? 'not_found' : 'off' };
@@ -475,8 +493,8 @@ async function graphRefresh(lib, env, deps, key, oid, tenant, now) {
   try {
     if (outcome === 'ok') {
       const mgr = validEmail(row.managerEmail);
-      lib.housekeeping('graph-cache', () => lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
-        VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`, key, str(row.name, 100), str(row.givenName, 40), str(row.title, 100), str(row.managerName, 100), mgr && mgr !== key ? mgr : '', now, tenant));
+      lib.housekeeping('graph-cache', () => lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant, entra_oid)
+        VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?, ?)`, key, str(row.name, 100), str(row.givenName, 40), str(row.title, 100), str(row.managerName, 100), mgr && mgr !== key ? mgr : '', now, tenant, oid));
       attempts?.set(key, { at, error: false });
     } else attempts?.set(key, { at, error: outcome !== 'not_found' && outcome !== 'mismatch' });
   } catch { attempts?.set(key, { at, error: true }); outcome = 'failed'; }
@@ -488,7 +506,8 @@ function graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) {
   if (!graphAttempts.has(lib)) graphAttempts.set(lib, new Map());
   const attempts = graphAttempts.get(lib);
   const row = lib.rows("SELECT * FROM directory WHERE source = 'graph' AND key = ? AND lower(COALESCE(tenant, '')) = ?", key, tenant)[0] || null;
-  const filled = row && (row.name || row.title || row.manager_email), ms = graphRefreshMs(env);
+  const own = row && ownRows([row], oid)[0]; // the refresh window below still follows the stored row; only what is served is bound
+  const filled = own && (own.name || own.title || own.manager_email), ms = graphRefreshMs(env);
   const active = env.DATA_MODE === 'production' && graphConfig(env).status === 'on' && !!oid && tenant === graphTenantOf(env) && String(user.email).split(':')[0].toLowerCase() === tenant;
   const tried = attempts.get(key), fresh = row && at - Date.parse(row.fetched_at) < ms, recent = tried && at - tried.at < ms;
   if (active && !fresh && !recent) {
@@ -497,7 +516,7 @@ function graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) {
     waitUntil(graphRefresh(lib, env, graphDeps || { fetch: fetcher }, key, oid, tenant, now).catch(() => {}));
   }
   if (!active && !row) return { values: null, state: 'off' };
-  return { values: filled ? rowValues(row) : null, state: filled ? 'ok' : attempts.get(key)?.error && !fresh ? 'error' : 'not_found' };
+  return { values: filled ? rowValues(own) : null, state: filled ? 'ok' : attempts.get(key)?.error && !fresh ? 'error' : 'not_found' };
 }
 
 // ---- The profile row and the merge (§5.2). ----
@@ -528,7 +547,7 @@ async function gather(lib, env, user, idp, { fetcher = fetch, now = lib.now(), w
   const row = touch(lib, user, idp, now), mail = validEmail(user.mail), signin = json(row.signin), guess = emailGuess(mail);
   const dna = await dnaSource(lib, env, user, { fetcher, now, waitUntil, timeoutMs });
   const graph = graphSelected(env) ? graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) : null; // ATL-125b
-  const exportRow = firstOf(storedRows(lib, [mail], row.tenant).filter(r => r.source === 'dna_export'), x => x.name || x.title || x.manager_email);
+  const exportRow = firstOf(ownRows(storedRows(lib, [mail], row.tenant).filter(r => r.source === 'dna_export'), oidOf(user.email)), x => x.name || x.title || x.manager_email);
   const anyExport = lib.rows("SELECT COUNT(*) AS n FROM directory WHERE source = 'dna_export' AND lower(COALESCE(tenant, '')) = ?", row.tenant)[0].n > 0;
   const sources = [
     ['dna', dna.values, dna.state],
