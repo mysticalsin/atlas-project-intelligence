@@ -8,6 +8,7 @@ import { Library } from './library.js';
 import { str, email as validEmail, obj, fail, inList, rateLimit } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { entraMode } from './identity-mode.js';
+import { graphSelected, graphConfig, graphTenantOf, graphRefreshMs, graphClient } from './graph.js'; // ATL-125b
 import { placeholders, readChunks, writeChunks } from './sql-bound.js';
 
 // Flipped by the owning track only when the zero-config acceptance suites pass (WOW_SPEC §2.1, §2.5): flipped in Z-S2
@@ -299,7 +300,7 @@ const validFirst = v => { const s = String(v ?? '').trim(); return FIRST.test(s)
 // Display only. Never the first word of `name` ("DUPONT Jean"), never an unconfirmed guess.
 export function firstName(profile) {
   const f = profile?.fields?.preferredName;
-  return f && ['you', 'dna', 'dna_export', 'signin'].includes(f.from) ? validFirst(f.value) : '';
+  return f && ['you', 'dna', 'dna_export', 'graph', 'signin'].includes(f.from) ? validFirst(f.value) : '';
 }
 
 // ---- DNA configuration (§5.3, §5.4). Secrets stay in env and in the request header; never in a URL or a log line.
@@ -364,11 +365,11 @@ export function directoryRows(lib, keys, tenant = '') {
   const k = keys.filter(Boolean);
   return readChunks(lib, k, {
     fixed: 1,
-    sql: chunk => `SELECT * FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source IN ('dna', 'dna_export') AND key IN (${placeholders(chunk.length)})`,
+    sql: chunk => `SELECT * FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source IN ('dna', 'dna_export', 'graph') AND key IN (${placeholders(chunk.length)})`,
     params: chunk => [String(tenant || '').toLowerCase(), ...chunk],
   });
 }
-const firstOf = (rows, test) => ['dna', 'dna_export'].map(s => rows.find(r => r.source === s && test(r))).find(Boolean) || null;
+const firstOf = (rows, test) => ['dna', 'dna_export', 'graph'].map(s => rows.find(r => r.source === s && test(r))).find(Boolean) || null;
 
 export function lookupPerson(lib, address, tenant = '') {
   ensure(lib);
@@ -439,7 +440,7 @@ async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }
   }
 }
 async function dnaSource(lib, env, user, { fetcher, now, waitUntil, timeoutMs }) {
-  const mail = validEmail(user.mail), oid = oidOf(user.email), cfg = dnaConfig(env), tenant = tenantKey(user);
+  const mail = validEmail(user.mail), oid = oidOf(user.email), cfg = graphSelected(env) ? { status: 'off' } : dnaConfig(env), tenant = tenantKey(user); // ATL-125b: under DIRECTORY_SOURCE=graph the DNA pull is never called
   const read = key => lib.rows("SELECT * FROM directory WHERE source = 'dna' AND key = ? AND lower(COALESCE(tenant, '')) = ?", key, tenant)[0] || null;
   if (cfg.status !== 'on') {
     const r = firstOf([read(oid ? 'oid:' + oid : ''), read(mail)].filter(Boolean), x => x.name || x.title || x.manager_email);
@@ -455,6 +456,45 @@ async function dnaSource(lib, env, user, { fetcher, now, waitUntil, timeoutMs })
   }
   const state = await pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant }), fresh = read(key);
   return { values: state === 'ok' && filled(fresh) ? rowValues(fresh) : null, state: state === 'ok' && !filled(fresh) ? 'not_found' : state };
+}
+
+// ---- ATL-125b: Microsoft Graph directory source (DIRECTORY_SOURCE=graph). Rows are the DNA pull's rows with source 'graph', keyed by the
+// sign-in address so the existing readers (lookupPerson, directoryManager, the merge) find them. The read here only looks at the stored
+// row; a missing or stale one schedules one lookup through waitUntil. At most one lookup per subject per refresh window, success or not.
+const graphAttempts = new WeakMap(); // per LibraryStore instance: key -> { at, error }
+const GRAPH_ATTEMPTS_MAX = 2000;
+async function graphRefresh(lib, env, deps, key, oid, tenant, now) {
+  const t0 = Date.now(), attempts = graphAttempts.get(lib), at = Date.parse(now);
+  let outcome = 'ok', row;
+  try { row = await graphClient(env, deps).lookup(oid); }
+  catch (e) { outcome = e?.code === 'not_found' ? 'not_found' : (e?.code || 'upstream'); }
+  try {
+    if (outcome === 'ok' || outcome === 'not_found') {
+      const r = outcome === 'ok' ? row : { name: '', givenName: '', title: '', managerName: '', managerEmail: '' };
+      const mgr = validEmail(r.managerEmail);
+      lib.housekeeping('graph-cache', () => lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
+        VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?)`, key, str(r.name, 100), str(r.givenName, 40), str(r.title, 100), str(r.managerName, 100), mgr && mgr !== key ? mgr : '', now, tenant));
+      attempts?.set(key, { at, error: false });
+    } else attempts?.set(key, { at, error: true });
+  } catch { attempts?.set(key, { at, error: true }); outcome = 'failed'; }
+  console.log(JSON.stringify({ atlas_metric: 'graph_lookup', ms: Date.now() - t0, outcome })); // a number and a code only
+}
+function graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) {
+  const key = validEmail(user.mail), oid = oidOf(user.email), tenant = tenantKey(user), at = Date.parse(now);
+  if (!key) return { values: null, state: 'off' };
+  if (!graphAttempts.has(lib)) graphAttempts.set(lib, new Map());
+  const attempts = graphAttempts.get(lib);
+  const row = lib.rows("SELECT * FROM directory WHERE source = 'graph' AND key = ? AND lower(COALESCE(tenant, '')) = ?", key, tenant)[0] || null;
+  const filled = row && (row.name || row.title || row.manager_email), ms = graphRefreshMs(env);
+  const active = env.DATA_MODE === 'production' && graphConfig(env).status === 'on' && !!oid && tenant === graphTenantOf(env) && String(user.email).split(':')[0].toLowerCase() === tenant;
+  const tried = attempts.get(key), fresh = row && at - Date.parse(row.fetched_at) < ms, recent = tried && at - tried.at < ms;
+  if (active && !fresh && !recent) {
+    if (attempts.size >= GRAPH_ATTEMPTS_MAX) attempts.delete(attempts.keys().next().value);
+    attempts.set(key, { at, error: false }); // set before scheduling: concurrent reads share this one lookup
+    waitUntil(graphRefresh(lib, env, graphDeps || { fetch: fetcher }, key, oid, tenant, now).catch(() => {}));
+  }
+  if (!active && !row) return { values: null, state: 'off' };
+  return { values: filled ? rowValues(row) : null, state: filled ? 'ok' : attempts.get(key)?.error && !fresh ? 'error' : 'not_found' };
 }
 
 // ---- The profile row and the merge (§5.2). ----
@@ -479,16 +519,18 @@ function touch(lib, user, idp, now) {
   }
   return row;
 }
-async function gather(lib, env, user, idp, { fetcher = fetch, now = lib.now(), waitUntil = p => p, timeoutMs = DNA_TIMEOUT_MS } = {}) {
+async function gather(lib, env, user, idp, { fetcher = fetch, now = lib.now(), waitUntil = p => p, timeoutMs = DNA_TIMEOUT_MS, graphDeps } = {}) {
   demandTenant(user);
   ensure(lib);
   const row = touch(lib, user, idp, now), mail = validEmail(user.mail), signin = json(row.signin), guess = emailGuess(mail);
   const dna = await dnaSource(lib, env, user, { fetcher, now, waitUntil, timeoutMs });
+  const graph = graphSelected(env) ? graphSource(lib, env, user, { fetcher, now, waitUntil, graphDeps }) : null; // ATL-125b
   const exportRow = firstOf(storedRows(lib, [mail], row.tenant).filter(r => r.source === 'dna_export'), x => x.name || x.title || x.manager_email);
   const anyExport = lib.rows("SELECT COUNT(*) AS n FROM directory WHERE source = 'dna_export' AND lower(COALESCE(tenant, '')) = ?", row.tenant)[0].n > 0;
   const sources = [
     ['dna', dna.values, dna.state],
     ['dna_export', rowValues(exportRow), exportRow ? 'ok' : anyExport ? 'not_found' : 'off'],
+    ...(graph ? [['graph', graph.values, graph.state]] : []),
     ['signin', signin.name || signin.givenName ? { name: signin.name || '', preferredName: signin.givenName || '', at: signin.at || '' } : null, signin.name || signin.givenName ? 'ok' : 'off'],
     ['guess', guess.name ? { name: guess.name, preferredName: guess.givenName || '', at: row.created_at } : null, guess.name ? 'ok' : 'not_found'],
   ];
@@ -688,8 +730,10 @@ export function daily(lib, now = lib.now(), user = {}) {
   // Residual: an unenforced scan still purges blank-tenant directory pull-cache rows and staged imports.
   // That sweep predates the profile fold and does not delete profiles.
   const cache = n("SELECT COUNT(*) AS n FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'dna' AND batch = 'pull' AND fetched_at < ?", scope, isoBefore(now, 30));
+  const graphCache = n("SELECT COUNT(*) AS n FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'graph' AND fetched_at < ?", scope, isoBefore(now, 30)); // ATL-125b
   const staged = [];
   lib.housekeeping('profile-daily', () => {
+    if (graphCache) lib.exec("DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'graph' AND fetched_at < ?", scope, isoBefore(now, 30));
     if (cache) lib.exec("DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'dna' AND batch = 'pull' AND fetched_at < ?", scope, isoBefore(now, 30));
     staged.push(...lib.rows("SELECT batch FROM directory_imports WHERE lower(COALESCE(tenant, '')) = ? AND state = 'staged' AND started_at < ?", scope, isoBefore(now, 1)).map(r => r.batch));
     for (const batch of staged) {
@@ -697,7 +741,7 @@ export function daily(lib, now = lib.now(), user = {}) {
       lib.exec("UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", now, batch, scope);
     }
   });
-  return Object.fromEntries(Object.entries({ profilesPurged: profiles, dnaCachePurged: cache, stagedImportsPurged: staged.length }).filter(([, v]) => v));
+  return Object.fromEntries(Object.entries({ profilesPurged: profiles, dnaCachePurged: cache, graphCachePurged: graphCache, stagedImportsPurged: staged.length }).filter(([, v]) => v));
 }
 
 // ---- Routes: words `profile`, `people`, `directory` (users); `directory` import only for the system push. ----

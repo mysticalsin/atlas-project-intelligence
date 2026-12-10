@@ -45,9 +45,10 @@ const HOSTS = {
   'dynamics-token': h => h === 'login.microsoftonline.com',
   salesforce: h => /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)*\.my\.salesforce\.com$/.test(h),
   hubspot: h => h === 'api.hubapi.com',
+  graph: h => h === 'graph.microsoft.com', // ATL-125b
   odoo: publicHost, rest: publicHost,
 };
-const FIXED_PATH = new Set(['dynamics', 'dynamics-token', 'salesforce', 'hubspot']);
+const FIXED_PATH = new Set(['dynamics', 'dynamics-token', 'salesforce', 'hubspot', 'graph']);
 
 const refused = (provider = '', op = '') => new ConnectorError('host_refused', { provider, op });
 
@@ -81,7 +82,7 @@ const waitOf = (res, now, attempt) => {
 };
 const STATUS_CODE = { 401: 'auth', 403: 'forbidden', 404: 'not_found', 429: 'rate_limited' };
 
-export async function connectorFetch(deps, { provider, op, url, init = {}, timeoutMs, rule = provider }) {
+export async function connectorFetch(deps, { provider, op, url, init = {}, timeoutMs, rule = provider, maxRetries = MAX_RETRIES }) {
   const d = withDefaults(deps), start = d.now(), where = { provider, op };
   let status = 0, retries = 0;
   const run = async () => {
@@ -93,7 +94,7 @@ export async function connectorFetch(deps, { provider, op, url, init = {}, timeo
       try {
         res = await d.fetch(url, { ...init, redirect: 'manual', signal: ctl.signal });
         status = res.status;
-        if (RETRYABLE.has(status) && attempt < MAX_RETRIES) { await res.text().catch(() => ''); }
+        if (RETRYABLE.has(status) && attempt < maxRetries) { await res.text().catch(() => ''); }
         else text = await res.text();
       } catch (e) {
         if (e instanceof ConnectorError) throw e;

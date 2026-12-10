@@ -1,0 +1,121 @@
+// ATL-125b: Graph fills the same directory rows DNA fills (source 'graph'), off the request path, once per subject per refresh window.
+// Fake Graph and token endpoint only; the Library runs on in-memory SQLite.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as profile from '../src/profile.js';
+import { Library } from './hold.js';
+import { memorySql } from './sqlite.js';
+import { fakeFetch, jsonRes, assertNoLeak } from './connectors-fake.js';
+
+const NOW = '2026-12-10T10:00:00.000Z', HOUR = 36e5, DAY = 864e5;
+const TID = 'aaaaaaaa-0000-0000-0000-000000000001', OID = 'bbbbbbbb-0000-0000-0000-000000000002';
+const GRAPH = { DATA_MODE: 'production', DIRECTORY_SOURCE: 'graph', GRAPH_TENANT: TID, GRAPH_CLIENT_ID: 'client-id-1', GRAPH_CLIENT_SECRET: 'GRAPH-SECRET-VALUE', ENTRA_TENANTS: TID };
+const ALEX = { email: `${TID}:${OID}`, mail: 'alex.martin@example.com', role: 'user', tenant: TID, idp: {} };
+const USER = { id: OID, displayName: 'Alex Martin', givenName: 'Alex', jobTitle: 'Data engineer', mail: 'alex.martin@example.com', userPrincipalName: 'alex.martin@example.com' };
+const MANAGER = { displayName: 'Bea Boss', mail: 'bea.boss@example.com', userPrincipalName: 'bea.boss@example.com' };
+
+function world(handler) {
+  const t = { clock: Date.parse(NOW), pending: [], logs: [] };
+  t.l = new Library(memorySql(), { now: () => new Date(t.clock).toISOString() });
+  t.fetch = fakeFetch(handler || (c => {
+    if (c.url.startsWith('https://login.microsoftonline.com/')) return { access_token: 'TOKEN-VALUE-1', expires_in: 3600 };
+    return c.url.includes('/manager') ? MANAGER : USER;
+  }));
+  t.graphCalls = () => t.fetch.calls.filter(c => c.url.startsWith('https://graph.microsoft.com/')).length;
+  t.resolve = async (env = GRAPH, user = ALEX) => {
+    const prev = console.log; console.log = (...a) => t.logs.push(a.join(' '));
+    try { return await profile.resolveProfile(t.l, env, user, {}, { fetcher: t.fetch, waitUntil: p => t.pending.push(p), graphDeps: { fetch: t.fetch, tokens: new Map(), sleep: async () => {} } }); }
+    finally { console.log = prev; }
+  };
+  t.settle = async () => { const p = t.pending.splice(0); await Promise.all(p); };
+  return t;
+}
+const SCAN = { tenantEnforced: true, tenant: TID };
+const stored = t => t.l.rows("SELECT * FROM directory WHERE source = 'graph'");
+
+test('first read: the lookup is off the request path (waitUntil); afterwards the row is stored with source graph, the key is the address, the tenant is set', async () => {
+  const t = world();
+  const first = await t.resolve();
+  assert.equal(t.graphCalls(), 0, 'nothing was fetched on the request path'); assert.equal(t.pending.length, 1);
+  assert.equal(first.fields.title, null); assert.deepEqual(first.sources.find(s => s.id === 'graph'), { id: 'graph', state: 'not_found' });
+  await t.settle();
+  assert.equal(t.graphCalls(), 2, 'user and manager, one lookup');
+  const [row] = stored(t);
+  assert.deepEqual({ key: row.key, source: row.source, name: row.name, given_name: row.given_name, title: row.title, manager_name: row.manager_name, manager_email: row.manager_email, batch: row.batch, tenant: row.tenant, fetched_at: row.fetched_at },
+    { key: 'alex.martin@example.com', source: 'graph', name: 'Alex Martin', given_name: 'Alex', title: 'Data engineer', manager_name: 'Bea Boss', manager_email: 'bea.boss@example.com', batch: 'pull', tenant: TID, fetched_at: NOW });
+  const second = await t.resolve();
+  assert.deepEqual([second.fields.title.value, second.fields.title.from, second.fields.managerEmail.value, second.fields.managerEmail.from], ['Data engineer', 'graph', 'bea.boss@example.com', 'graph']);
+  assert.equal(second.firstName, 'Alex'); assert.deepEqual(second.sources.find(s => s.id === 'graph'), { id: 'graph', state: 'ok' });
+});
+
+test('the existing directory consumers work unchanged on a graph row (people lookup and the N+1 for the claim confirmer)', async () => {
+  const t = world(); await t.resolve(); await t.settle();
+  assert.deepEqual(profile.lookupPerson(t.l, 'alex.martin@example.com', TID), { email: 'alex.martin@example.com', name: 'Alex Martin', title: 'Data engineer', from: 'graph' });
+  assert.deepEqual(profile.directoryManager(t.l, 'alex.martin@example.com', TID), { email: 'bea.boss@example.com', name: 'Bea Boss', from: 'graph' });
+  assert.equal(profile.directoryManager(t.l, 'alex.martin@example.com', 'dddddddd-0000-0000-0000-000000000004'), null, 'another tenant sees nothing');
+});
+
+test('refresh window: no lookup inside 24 h; one after; GRAPH_REFRESH_HOURS is honoured; one lookup per subject per window even while it is in flight', async () => {
+  const t = world(); await t.resolve(); await t.settle();
+  const base = t.graphCalls();
+  t.clock += 23 * HOUR; await t.resolve(); assert.equal(t.pending.length, 0, 'fresh for 24 h'); assert.equal(t.graphCalls(), base);
+  t.clock += 2 * HOUR; await t.resolve(); await t.resolve(); await t.resolve();
+  assert.equal(t.pending.length, 1, 'three reads while stale schedule one lookup'); await t.settle(); assert.equal(t.graphCalls(), base + 2);
+  const short = world(); const env = { ...GRAPH, GRAPH_REFRESH_HOURS: '2' };
+  await short.resolve(env); await short.settle(); short.clock += HOUR; await short.resolve(env); assert.equal(short.pending.length, 0);
+  short.clock += 2 * HOUR; await short.resolve(env); assert.equal(short.pending.length, 1);
+});
+
+test('a failed lookup is not retried inside the window and stores nothing; the state reads error; no secret or token is logged', async () => {
+  const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? jsonRes({ error: 'invalid_client', error_description: 'GRAPH-SECRET-VALUE' }, 401) : USER));
+  await t.resolve(); await t.settle();
+  const calls = t.fetch.calls.length; assert.equal(stored(t).length, 0);
+  const again = await t.resolve(); assert.equal(t.pending.length, 0, 'no second attempt inside the window'); assert.equal(t.fetch.calls.length, calls);
+  assert.deepEqual(again.sources.find(s => s.id === 'graph'), { id: 'graph', state: 'error' });
+  assertNoLeak(assert, [t.logs], ['GRAPH-SECRET-VALUE', 'TOKEN-VALUE-1', 'client-id-1']);
+  t.clock += 25 * HOUR; await t.resolve(); assert.equal(t.pending.length, 1, 'tried again after the window');
+});
+
+test('a person Graph does not know is a cached miss (empty row) for the window', async () => {
+  const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : jsonRes({}, 404)));
+  await t.resolve(); await t.settle();
+  const [row] = stored(t); assert.equal(row.name, ''); assert.equal(row.manager_email, '');
+  const calls = t.fetch.calls.length; await t.resolve(); assert.equal(t.fetch.calls.length, calls);
+});
+
+test('no lookup unless: production data mode, the person is in the Graph tenant, the oid is a GUID, config complete', async () => {
+  const other = world(); await other.resolve(GRAPH, { ...ALEX, tenant: 'dddddddd-0000-0000-0000-000000000004', email: `dddddddd-0000-0000-0000-000000000004:${OID}` });
+  const test_ = world(); await test_.resolve({ ...GRAPH, DATA_MODE: undefined });
+  const pin = world(); await pin.resolve(GRAPH, { email: 'alex.martin@example.com', mail: 'alex.martin@example.com', role: 'user', tenant: '', idp: {} });
+  const half = world(); await half.resolve({ ...GRAPH, GRAPH_CLIENT_SECRET: '' });
+  for (const [name, w] of [['other tenant', other], ['test mode', test_], ['no oid', pin], ['config incomplete', half]]) { assert.equal(w.pending.length, 0, name); assert.equal(w.fetch.calls.length, 0, name); }
+});
+
+test('DNA is unchanged when DIRECTORY_SOURCE is unset: no graph source, no Graph call, the DNA pull still runs', async () => {
+  const t = world(), env = { DATA_MODE: 'production', DNA_PROFILE_URL: 'https://dna.example/people/{email}', DNA_FIELD_MAP: '{"name":"displayName","title":"job.title"}', DNA_API_KEY: 'k', GRAPH_TENANT: TID, GRAPH_CLIENT_ID: 'x', GRAPH_CLIENT_SECRET: 'y', ENTRA_TENANTS: TID };
+  const dna = async url => (String(url).startsWith('https://dna.example/') ? new Response(JSON.stringify({ displayName: 'Alex Martin', job: { title: 'From DNA' } }), { status: 200, headers: { 'content-type': 'application/json' } }) : jsonRes({}, 500));
+  const p = await profile.resolveProfile(t.l, env, ALEX, {}, { fetcher: dna, waitUntil: x => t.pending.push(x) });
+  assert.deepEqual(p.sources.map(s => s.id), ['dna', 'dna_export', 'signin', 'guess']); assert.equal(p.fields.title.value, 'From DNA'); assert.equal(t.pending.length, 0);
+});
+
+test('DIRECTORY_SOURCE=graph: the DNA pull is not called even when its variables are set; DNA and export rows still win per field', async () => {
+  const t = world(), env = { ...GRAPH, DNA_PROFILE_URL: 'https://dna.example/people/{email}', DNA_FIELD_MAP: '{"name":"displayName"}', DNA_API_KEY: 'k' };
+  await t.resolve(env); await t.settle();
+  assert.equal(t.fetch.calls.some(c => c.url.startsWith('https://dna.example/')), false);
+  t.l.housekeeping('dna-cache', () => t.l.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
+      VALUES (?, 'dna', ?, ?, ?, ?, ?, 'pull', ?, ?)`, 'alex.martin@example.com', '', '', 'Pushed title', '', '', NOW, TID));
+  const p = await t.resolve(env);
+  assert.equal(p.fields.title.value, 'Pushed title'); assert.equal(p.fields.title.from, 'dna'); assert.equal(p.fields.managerEmail.from, 'graph', 'a field DNA leaves empty comes from Graph');
+});
+
+test('the manager cannot be the person; values are bounded', async () => {
+  const t = world(c => (c.url.startsWith('https://login.microsoftonline.com/') ? { access_token: 'T', expires_in: 3600 } : c.url.includes('/manager') ? { displayName: 'Alex', mail: 'ALEX.MARTIN@example.com' } : { ...USER, jobTitle: 'x'.repeat(500) }));
+  await t.resolve(); await t.settle();
+  const [row] = stored(t); assert.equal(row.manager_email, ''); assert.equal(row.title.length, 100);
+});
+
+test('daily housekeeping drops graph rows not refreshed for 30 days', async () => {
+  const t = world(); await t.resolve(); await t.settle();
+  t.clock += 29 * DAY; assert.equal(profile.daily(t.l, t.l.now(), SCAN).graphCachePurged, undefined); assert.equal(stored(t).length, 1);
+  t.clock += 2 * DAY; assert.equal(profile.daily(t.l, t.l.now(), SCAN).graphCachePurged, 1); assert.equal(stored(t).length, 0);
+});
