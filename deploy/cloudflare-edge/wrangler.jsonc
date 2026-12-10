@@ -59,4 +59,5 @@
   // DNA push: secret DIRECTORY_PUSH_SECRET, plus an Access bypass on /api/directory/push only (Tony)
   // Teams (connected once all are set; no on switch): TEAMS_APP_ID, TEAMS_TENANT_ID; secret TEAMS_BOT_SECRET (wrangler secret put, by Tony); TEAMS_BOT_APP_ID only if the bot has its own app id (defaults to TEAMS_APP_ID)
   // TEAMS_SERVICE_HOSTS (optional, comma-separated host names added to the Teams connector allow-list beyond smba.trafficmanager.net)
+  // ATL-130 admin AI provider keys (sandbox only): secret AI_KEYS_SECRET (at least 32 characters, wrangler secret put, by Tony); AI_PROCESSORS_APPROVED (comma list, only after a signed processor decision); RL_AI_KEYS_HOUR (optional)
 }

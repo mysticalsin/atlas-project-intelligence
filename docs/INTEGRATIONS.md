@@ -115,6 +115,29 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 - Graph data is directory data only: never evidence, never a customer claim. No batch refresh exists (the DNA pull has none either).
 - Code: `deploy/cloudflare-edge/src/graph.js` (client, config, test plan) and a delimited block in `src/profile.js`.
 
+## Admin AI provider keys (ATL-130 part 1): built, sandbox only
+- An admin of the operator tenant (`ATLAS_SYSTEM_TENANT`; the restore rule: no operator tenant set means nobody, the no-Entra local sandbox is
+  allowed) can enter an OpenAI or Google API key so the Studio sandbox can try their models. OpenAI and Google stay sandbox only, not
+  approved for consultant data (`docs/privacy/PROCESSORS.md`); nothing here puts them in a consultant interview. ElevenLabs stays an env secret.
+- Secret `AI_KEYS_SECRET` (at least 32 characters, `wrangler secret put`, by Tony). Missing or shorter: the vault is `BLOCKED_EXTERNAL` and
+  names `AI_KEYS_SECRET`; a key cannot be saved, and the env secrets `OPENAI_API_KEY` and `GEMINI_API_KEY` keep working.
+- Storage: the Worker encrypts the key (AES-GCM 256, key from HKDF-SHA256 over `AI_KEYS_SECRET` with salt `atlas-ai-keys-v1` and info
+  `provider:<id>`, a fresh 12-byte IV per write, AAD `<tenant>|<provider>`). The operator tenant's LibraryStore keeps the ciphertext in
+  `ai_keys` through the system word `ai-keys`, which no browser request reaches. The key is never returned, logged or written to an audit
+  row; answers and audit rows carry the last four characters at most. Each set, removal and test writes one hash-chained audit row and one
+  `audit_ai_keys` security-log line.
+- Resolution (`providerKey` in `src/ai-keys.js`): the admin key when set and decryptable, else the env secret, else none. An admin key that
+  no longer decrypts (`AI_KEYS_SECRET` rotated) counts as absent, logs `AI_KEYS:DECRYPT_FAILED` and shows `usable: false`.
+- Routes (admin of the operator tenant; Origin and CSRF on writes; PUT, DELETE and the test spend 20 per admin per hour, `RL_AI_KEYS_HOUR`):
+  `GET /api/admin/ai/providers` (vault status, `processorsApproved`, per provider the key source, last4, test result and the sandbox
+  engines with their models and voices), `PUT /api/admin/ai/providers/:id/key` with `{ key }`, `DELETE /api/admin/ai/providers/:id/key`,
+  `POST /api/admin/ai/providers/:id/test` (one `GET` of the provider's model list with the key in a header, 5 s timeout, no redirect
+  followed: `{ok, ms}` or `{ok: false, code}` with `auth`, `rate_limited`, `upstream` or `not_configured`). The OpenAI test proves the
+  key, not GPT-Live entitlement (UNVERIFIED).
+- `AI_PROCESSORS_APPROVED` (comma list, e.g. `openai`): set by the operator only after a signed processor decision. Shown to the admin
+  as each engine's status (`approved` or `sandbox`); no route publishes an engine to consultant interviews yet.
+- Decision note: `handoff/decisions/ATL-130-admin-ai-providers.md`. Nothing has been called against a live provider.
+
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`
   (it answers 302 to `/confirm#<request id>`, also for an external confirmer): no claim text and no client name. The id
