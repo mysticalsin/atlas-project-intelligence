@@ -8,7 +8,7 @@ import { Library, sqlOf } from './hold.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import * as maintenance from '../src/maintenance.js';
 import { PLAN, NOT_COPIED, IMPORT_SQL } from '../src/migration-plan.js';
-import { ensureTables, importRows, restartRun, listRuns } from '../src/tenant-migration.js';
+import { ensureTables, importRows, restartRun, listRuns, frozen } from '../src/tenant-migration.js';
 import { hmacHex } from '../src/audit-chain.js';
 import { namespaceFor } from '../src/vectors.js';
 import { libraryNames, scanNames } from '../src/scrub.js';
@@ -18,7 +18,9 @@ import { ENV, ORIGIN, ns, session } from './security-harness.js';
 
 const A = 'abcdefab-cdef-4abc-8def-0123456789ab', B = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111';
 const KEY = 'migration-test-key', STAMP = '2026-12-09T08:00:00.000Z';
-const routeEnv = { ORIGIN: 'https://atlas.test', CSRF_SECRET: 's', LOG_SALT: KEY };
+const C = 'cccccccc-dddd-4eee-8fff-000011112222'; // the operator tenant in the review tests
+// The operator tenant is A: the migration write routes need ATLAS_MIGRATION_ENABLED=1 and an admin of ATLAS_SYSTEM_TENANT.
+const routeEnv = { ORIGIN: 'https://atlas.test', CSRF_SECRET: 's', LOG_SALT: KEY, ATLAS_MIGRATION_ENABLED: '1', ATLAS_SYSTEM_TENANT: A };
 const admin = (tenant = A) => ({ email: 'admin@mantu.test', role: 'admin', tenant, tenantEnforced: true });
 const ref = title => ({ title, stage: 'Production', sector: 'Insurance', consultant: { name: 'Lee Chen', role: 'Data engineer' }, client: { name: 'Zebracorp', location: 'Lyon', contact: '' },
   details: { projectId: '', country: 'France', consultants: [], technologies: ['Python'], deliverables: [], serviceLines: ['Data & AI'], teamRoles: [], links: [] },
@@ -60,8 +62,8 @@ async function fixture() {
   }
   db.exec("INSERT INTO invitations (id, email, project_id, title, reason, slot, reference_id, status, created_at, source, tenant) VALUES ('inv-blank', 'x@y.test', 'p', 't', 'r', '', '', 'open', ?, 's', '')", STAMP); // blank tenant: stays
   db.exec("INSERT INTO consent_receipts (id, subject, purpose, granted, at, channel) VALUES ('orphan', 'deadbeef', 'memory', 1, ?, 'api')", STAMP); // belongs to no profile
-  for (const v of [1, 2, 3]) db.exec("INSERT INTO interaction_versions (version, data, hash, base_version, author, note, eval, created_at) VALUES (?, '{}', ?, 1, 'x', 'n', '', ?)", v, 'h' + v, STAMP);
-  db.exec("INSERT OR REPLACE INTO interaction_active (id, version, set_by, set_at, reason) VALUES (1, 2, 'x', ?, 'r')", STAMP);
+  for (const v of [1, 2, 3]) db.exec("INSERT INTO interaction_versions (version, data, hash, base_version, author, note, eval, created_at) VALUES (?, '{}', ?, 1, 'carol@b.test', 'secret note by B', '', ?)", v, 'h' + v, STAMP);
+  db.exec("INSERT OR REPLACE INTO interaction_active (id, version, set_by, set_at, reason) VALUES (1, 2, 'carol@b.test', ?, 'because B said so')", STAMP);
   db.exec("INSERT INTO vector_outbox (id, tenant, op, attempts, next_at, dead, enqueued_at) VALUES (?, ?, 'upsert', 0, ?, 0, ?)", ctx.refs[A], A, STAMP, STAMP);
   const env = { LIBRARY, ORIGIN: routeEnv.ORIGIN, CSRF_SECRET: 's', LOG_SALT: KEY, ATLAS_MAINT_ROWS: '50' };
   return { libs, libFor, global, LIBRARY, env, calls, hooks, ctx, db };
@@ -70,11 +72,11 @@ const adminRequest = (path, body, tenant = A, method = 'POST') => new Request('h
   headers: { 'content-type': 'application/json', 'x-atlas-user': 'admin@mantu.test', 'x-atlas-role': 'admin', 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': '1' } });
 const drive = (w, tid = A) => maintenance.drain(w.global, admin(tid), { env: w.env, names: ['tenant-migration'] });
 async function migrate(w, tid = A) {
-  const res = await libraryRoutes(adminRequest('/start', { tenant: tid }, tid), w.global, { env: routeEnv });
+  const res = await libraryRoutes(adminRequest('/start', { tenant: tid }, A), w.global, { env: routeEnv });
   assert.equal(res.status, 200, await res.clone().text());
   const out = await drive(w, tid);
   assert.deepEqual(out.errors, []);
-  return (await (await libraryRoutes(adminRequest('/' + tid, null, tid, 'GET'), w.global, { env: routeEnv })).json());
+  return (await (await libraryRoutes(adminRequest('/' + tid, null, A, 'GET'), w.global, { env: routeEnv })).json());
 }
 const count = (lib, table, where = '1 = 1') => Number(lib.rows(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`)[0].n);
 
@@ -163,6 +165,7 @@ test('the receiving side refuses a page with a row of another tenant, an unknown
   assert.throws(() => importRows(target, sys, { table: 'claims', rows: [Object.fromEntries(PLAN.find(p => p.table === 'claims').cols.map(c => [c, 'x']))] }), /parent/);
   const used = w.libFor('tenant:' + B); await used.upsert({ email: 'o@b.test', role: 'user', tenant: B, tenantEnforced: true }, { localId: 'l', reference: ref('Own story') });
   assert.throws(() => importRows(used, { ...sys, tenant: B }, { table: 'invitations', rows: [] }), /already holds stories/);
+  assert.throws(() => importRows(w.libFor('tenant:' + C), { ...sys, tenant: C }, { table: 'interaction_versions', rows: [Object.fromEntries(PLAN.find(p => p.table === 'interaction_versions').cols.map(c => [c, c === 'version' ? 9 : 'real-author']))] }), /another tenant|redact|author/i);
 });
 
 // ---- idempotent and resumable ----
@@ -225,11 +228,11 @@ test('while moving, the source refuses writes with a clear error and still reads
   assert.equal(w.global.chainVerdict().ok, true);
 });
 
-test('the admin routes: only an admin, only for their own tenant, only while routing is global; the lift needs a reason', async () => {
+test('the admin routes: only an admin of the operator tenant, only while routing is global; the lift needs a reason', async () => {
   const w = await fixture(), post = (path, body, over = {}) => libraryRoutes(new Request('https://atlas.internal/api/library/admin/migration' + path, { method: 'POST', body: JSON.stringify(body),
     headers: { 'content-type': 'application/json', 'x-atlas-user': 'u@x.test', 'x-atlas-role': 'admin', 'x-atlas-tenant': A, 'x-atlas-tenant-enforced': '1', ...over } }), w.global, { env: routeEnv });
   assert.equal((await post('/start', { tenant: A }, { 'x-atlas-role': 'user' })).status, 403);
-  assert.equal((await post('/start', { tenant: B })).status, 403, 'an admin of A cannot move B');
+  assert.equal((await post('/start', { tenant: B }, { 'x-atlas-tenant': C })).status, 403, 'an admin of another tenant than the operator cannot move anything');
   assert.equal((await post('/start', { tenant: 'nope' })).status, 400);
   const tenantMode = await libraryRoutes(adminRequest('/start', { tenant: A }), w.global, { env: { ...routeEnv, LIBRARY_ROUTING: 'tenant' } });
   assert.equal(tenantMode.status, 409); assert.equal((await tenantMode.json()).code, 'MIGRATION_WRONG_ROUTING');
@@ -285,4 +288,131 @@ test('dev/migrate-local.mjs runs the whole move on a fixture and exits 0 with an
   const r = spawnSync(process.execPath, [fileURLToPath(new URL('../dev/migrate-local.mjs', import.meta.url))], { encoding: 'utf8', timeout: 120000 });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /"equal": true/);
+});
+
+
+// ---- review findings (F2 F3 F8 F9) ----
+const asUser = (path, body, { tenant = A, role = 'admin', enforced = '1', method = 'POST', env = routeEnv, w }) => libraryRoutes(new Request('https://atlas.internal/api/library/admin/migration' + path, { method, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}),
+  headers: { 'content-type': 'application/json', 'x-atlas-user': 'u@' + (tenant || 'local').slice(0, 4) + '.test', 'x-atlas-role': role, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': enforced } }), w.global, { env });
+const noKeys = o => !/"(hash|sealedHead|sealedN|sourceDb|sealed)"/.test(JSON.stringify(o));
+
+test('F2a: start, restart and unfreeze are refused unless ATLAS_MIGRATION_ENABLED is exactly 1 (fail closed), and nothing is frozen', async () => {
+  const w = await fixture();
+  for (const v of [undefined, '', '0', 'true', 'yes', '1x', 'on', ' 1 ']) {
+    const env = { ...routeEnv, ATLAS_MIGRATION_ENABLED: v };
+    for (const [path, body] of [['/start', { tenant: A }], ['/restart', { tenant: A }], ['/unfreeze', { reason: 'x' }]]) {
+      const r = await asUser(path, body, { w, env });
+      assert.equal(r.status, 409, `${v} ${path}`); assert.equal((await r.json()).code, 'MIGRATION_DISABLED');
+    }
+  }
+  assert.equal(frozen(w.global), false, 'no refused start froze the shared object');
+  assert.equal((await asUser('/start', { tenant: A }, { w, env: { ...routeEnv, ATLAS_MIGRATION_ENABLED: '1' } })).status, 200, 'exactly 1 switches it on');
+});
+
+test('F2a: the write routes need an admin of the operator tenant; no operator configured means nobody (the no-Entra sandbox is allowed)', async () => {
+  const w = await fixture();
+  const b = await asUser('/start', { tenant: B }, { w, tenant: B });
+  assert.equal(b.status, 403, 'a tenant admin cannot start even their own tenant: the global object is shared'); assert.equal(frozen(w.global), false);
+  assert.equal((await asUser('/start', { tenant: B }, { w, tenant: C })).status, 403, 'operator is A in this env, C is not');
+  const noOp = { ...routeEnv, ATLAS_SYSTEM_TENANT: undefined }, sandbox = { ...noOp, ATLAS_TENANT_ISOLATION: 'local-synthetic' };
+  assert.equal((await asUser('/start', { tenant: A }, { w, env: noOp })).status, 403, 'no operator tenant: nobody');
+  assert.equal(frozen(w.global), false);
+  assert.equal((await asUser('/start', { tenant: A }, { w, env: sandbox, enforced: '0', tenant: '' })).status, 200, 'the no-Entra local sandbox may');
+});
+
+test('F2b: a tenant admin cannot lift the read-only flag after another tenant\'s run; the operator can', async () => {
+  const w = await fixture(); await migrate(w, A);
+  assert.equal(frozen(w.global), true);
+  const lift = await asUser('/unfreeze', { reason: 'let me write' }, { w, tenant: B });
+  assert.equal(lift.status, 403); assert.equal(frozen(w.global), true, 'B did not unfreeze the global object');
+  assert.equal(count(w.global, 'audit', "action = 'chain-unsealed'"), 0);
+  assert.equal((await asUser('/unfreeze', { reason: 'rollback' }, { w })).status, 200);
+});
+
+test('F2c: reads. The operator sees every run; another tenant\'s admin sees only their own run, never another tenant id, seal head or hashes', async () => {
+  const w = await fixture(), env = { ...routeEnv, ATLAS_SYSTEM_TENANT: C }; // an operator tenant that is neither A nor B
+  for (const t of [A, B]) { assert.equal((await asUser('/start', { tenant: t }, { w, tenant: C, env })).status, 200); await drive(w, t); }
+  const opList = await (await asUser('', null, { w, tenant: C, env, method: 'GET' })).json();
+  assert.deepEqual(opList.runs.map(r => r.tenant).sort(), [A, B].sort()); assert.ok(opList.sealed.sealedHead, 'operator sees the seal');
+  const opOne = await (await asUser('/' + A, null, { w, tenant: C, env, method: 'GET' })).json();
+  assert.ok(opOne.report.tables.refs.source.hash, 'operator sees hashes');
+  const bList = await asUser('', null, { w, tenant: B, env, method: 'GET' }), bl = await bList.json();
+  assert.equal(bList.status, 200); assert.deepEqual(bl.runs.map(r => r.tenant), [B]);
+  assert.ok(!JSON.stringify(bl).toLowerCase().includes(A), 'tenant B never sees tenant A id'); assert.ok(noKeys(bl), 'no seal or hashes for a tenant admin');
+  assert.equal((await asUser('/' + A, null, { w, tenant: B, env, method: 'GET' })).status, 404, 'indistinguishable from a tenant with no run');
+  assert.equal((await asUser('/dddddddd-0000-4000-8000-000000000000', null, { w, tenant: B, env, method: 'GET' })).status, 404);
+  const own = await asUser('/' + B, null, { w, tenant: B, env, method: 'GET' }), ob = await own.json();
+  assert.equal(own.status, 200); assert.equal(ob.phase, 'verified'); assert.equal(ob.equal, true); assert.ok(noKeys(ob)); assert.ok(!JSON.stringify(ob).toLowerCase().includes(A));
+  assert.equal(ob.report.tables.refs.source, 2, 'row counts of their own tables are kept'); assert.equal(ob.report.tables.refs.target, 2);
+});
+
+test('F3: unfreeze invalidates a verified run; restart re-freezes and says so; a recopy is needed before verified again', async () => {
+  const w = await fixture(); await migrate(w, A);
+  assert.equal(listRuns(w.global).runs[0].phase, 'verified');
+  assert.equal((await asUser('/unfreeze', { reason: 'rollback check' }, { w })).status, 200);
+  const after = listRuns(w.global);
+  assert.equal(after.readOnly, false); assert.equal(after.runs[0].phase, 'stale', 'verified no longer holds once the source can be written');
+  const re = await asUser('/restart', { tenant: A, from: 'verify' }, { w }), body = await re.json();
+  assert.equal(re.status, 200); assert.equal(body.readOnly, true); assert.equal(frozen(w.global), true, 'the reported flag is the real one');
+  assert.equal(body.run.phase, 'subjects', 'a stale run recopies; from=verify is not enough');
+  const write = await libraryRoutes(new Request('https://atlas.internal/api/library', { method: 'POST', headers: { 'content-type': 'application/json', 'x-atlas-user': `owner@${A.slice(0, 4)}.test`, 'x-atlas-role': 'user', 'x-atlas-tenant': A, 'x-atlas-tenant-enforced': '1' }, body: JSON.stringify({ localId: 'l2', reference: ref('Story l2') }) }), w.global, { env: routeEnv });
+  assert.equal(write.status, 503);
+  assert.equal(count(w.global, 'audit', "action = 'chain-sealed'"), 2, 'the second freeze sealed again');
+  assert.deepEqual((await drive(w)).errors, []); assert.equal(listRuns(w.global).runs[0].phase, 'verified', 'a fresh copy and verify under the new freeze');
+});
+
+test('F3: an unfreeze while a run is copying stops it (stale); the job never advances a run on a writable source', async () => {
+  const w = await fixture();
+  await asUser('/start', { tenant: A }, { w });
+  assert.equal((await asUser('/unfreeze', { reason: 'abort' }, { w })).status, 200);
+  assert.equal(listRuns(w.global).runs[0].phase, 'stale');
+  assert.deepEqual((await drive(w)).errors, []);
+  assert.equal(listRuns(w.global).runs[0].phase, 'stale'); assert.equal(count(w.libFor('tenant:' + A), 'refs'), 0, 'nothing was copied');
+  // a run that is found on a writable source at a step (flag removed by another path) is stopped as well
+  await asUser('/restart', { tenant: A }, { w }); sqlOf(w.global).exec("DELETE FROM migration_state WHERE name = 'read_only'");
+  await drive(w); assert.equal(listRuns(w.global).runs[0].phase, 'stale');
+});
+
+test('F8: a target that holds rows in any copied table (not only stories) refuses the import and nothing is overwritten', async () => {
+  const w = await fixture(), target = w.libFor('tenant:' + A), sys = { role: 'system', tenant: A, tenantEnforced: true, email: 'atlas-migration' };
+  ensureTables(target);
+  sqlOf(target).exec("INSERT INTO invitations (id, email, project_id, title, reason, slot, reference_id, status, created_at, source, tenant) VALUES ('mine', 'x@y.test', 'p', 'newer title', 'r', '', '', 'open', ?, 's', ?)", STAMP, A);
+  const row = Object.fromEntries(PLAN.find(p => p.table === 'invitations').cols.map(c => [c, 'older']));
+  assert.throws(() => importRows(target, sys, { table: 'invitations', rows: [{ ...row, id: 'mine', tenant: A }] }), e => e.code === 'TARGET_NOT_EMPTY' && /invitations/.test(e.message));
+  assert.equal(target.rows("SELECT title FROM invitations WHERE id = 'mine'")[0].title, 'newer title');
+  const t2 = w.libFor('tenant:' + B); ensureTables(t2);
+  sqlOf(t2).exec("INSERT INTO profiles (subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at) VALUES (?, ?, 'p@b.test', '{}', '{}', '{}', ?, ?, ?)", B + ':oid', B, STAMP, STAMP, STAMP);
+  assert.throws(() => importRows(t2, { ...sys, tenant: B }, { table: 'invitations', rows: [] }), e => e.code === 'TARGET_NOT_EMPTY' && /profiles/.test(e.message));
+  assert.equal((await asUser('/start', { tenant: B }, { w })).status, 200);
+  const out = await drive(w, B); assert.equal(out.errors[0].code, 'MIGRATION_TARGET', 'the run fails; it does not reach verified');
+  assert.notEqual(listRuns(w.global).runs.find(r => r.tenant === B).phase, 'verified');
+});
+
+test('F8: after a verified copy, a target that served writes refuses a re-copy (rollback then re-migration would overwrite them with older global rows)', async () => {
+  const w = await fixture(); await migrate(w, A);
+  const target = w.libFor('tenant:' + A), owner = { email: `owner@${A.slice(0, 4)}.test`, role: 'user', tenant: A, tenantEnforced: true };
+  await target.upsert(owner, { localId: 'story-0', reference: ref('Newer title written in the tenant object') });
+  await asUser('/unfreeze', { reason: 'rollback' }, { w }); await asUser('/restart', { tenant: A }, { w });
+  const out = await drive(w); assert.equal(out.errors[0]?.code, 'MIGRATION_TARGET');
+  assert.ok(target.rows("SELECT title FROM refs WHERE local_id = 'story-0'").some(r => /Newer title/.test(r.title)), 'the newer row was not replaced');
+  assert.notEqual(listRuns(w.global).runs[0].phase, 'verified');
+});
+
+test('F8: a target that only holds this migration\'s rows still accepts a re-copy under the same freeze (mismatch repair)', async () => {
+  const w = await fixture(); await migrate(w, A);
+  sqlOf(w.libFor('tenant:' + A)).exec("UPDATE invitations SET title = 'tampered' WHERE rowid = (SELECT MIN(rowid) FROM invitations)");
+  restartRun(w.global, A, 'subjects');
+  assert.deepEqual((await drive(w)).errors, []);
+  assert.equal(listRuns(w.global).runs[0].phase, 'verified');
+});
+
+test('F9: the platform-wide studio version and active row are copied without anyone\'s author, note or reason; verify still equal', async () => {
+  const w = await fixture(), r = await migrate(w, A);
+  assert.equal(r.phase, 'verified'); assert.equal(r.report.equal, true); assert.deepEqual(r.report.differing, []);
+  const a = w.libFor('tenant:' + A), text = JSON.stringify([a.rows('SELECT * FROM interaction_versions'), a.rows('SELECT * FROM interaction_active')]);
+  assert.ok(!/carol@b\.test|secret note|because B/.test(text), 'no foreign author, note or reason in the tenant object');
+  assert.deepEqual(a.rows('SELECT DISTINCT author, note FROM interaction_versions'), [{ author: 'platform', note: '' }]);
+  assert.deepEqual(a.rows('SELECT set_by, reason FROM interaction_active'), [{ set_by: 'platform', reason: '' }]);
+  assert.ok(/carol@b\.test/.test(JSON.stringify(w.global.rows('SELECT author FROM interaction_versions'))), 'the source is untouched');
+  assert.equal(r.report.tables.interaction_versions.source.hash, r.report.tables.interaction_versions.target.hash);
 });

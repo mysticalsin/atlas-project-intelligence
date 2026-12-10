@@ -12,6 +12,11 @@ const REF = "id IN (SELECT id FROM refs WHERE lower(COALESCE(tenant, '')) = ?)";
 //   parent  the row belongs to a parent row (table.column) that is already in the tenant object
 //   subject the row is keyed by a person: a tid-prefixed subject, or the pseudonym of a profile of this tenant
 //   config  Interaction Studio configuration that has no tenant column (see the decision note)
+// redact: columns whose value is replaced by a constant on every read of that table (source copy, source digest and target digest alike, so the content
+//   hashes stay comparable) and which the receiving side refuses to hold any other value in. Rule: a person-entered column of platform-wide configuration
+//   (author, set_by) becomes 'platform' and a free-text column (note, reason) becomes '' : a tenant object never carries another tenant's people or words.
+const REDACT_VERSION = Object.freeze({ author: 'platform', note: '' });
+const REDACT_ACTIVE = Object.freeze({ set_by: 'platform', reason: '' });
 export const PLAN = Object.freeze([
   { table: 'migration_subjects', cols: ['tenant', 'subject_hash'], scope: 'tenant = ?', kind: 'col', by: 'tenant', page: 500 },
   { table: 'profiles', cols: ['subject', 'tenant', 'email', 'edits', 'signin', 'consents', 'created_at', 'updated_at', 'seen_at'], scope: T, kind: 'col', by: 'tenant', page: 100 },
@@ -42,8 +47,8 @@ export const PLAN = Object.freeze([
   { table: 'interaction_drafts', cols: ['id', 'base_version', 'data', 'hash', 'author', 'tenant', 'created_at', 'updated_at', 'eval', 'eval_hash', 'status'], scope: T, kind: 'col', by: 'tenant', page: 20 },
   // The studio configuration is platform wide (one active version, versions are immutable and numbered once). The tenant gets the active version and any
   // version one of its drafts is based on; nothing else, so another tenant's authors and notes never travel.
-  { table: 'interaction_versions', cols: ['version', 'data', 'hash', 'base_version', 'author', 'note', 'eval', 'created_at'], scope: "(version = (SELECT version FROM interaction_active WHERE id = 1) OR version IN (SELECT base_version FROM interaction_drafts WHERE " + T + '))', kind: 'config', page: 20, appendOnly: 'version' },
-  { table: 'interaction_active', cols: ['id', 'version', 'set_by', 'set_at', 'reason'], scope: 'id = 1 AND ? IS NOT NULL', kind: 'config', page: 5 },
+  { table: 'interaction_versions', cols: ['version', 'data', 'hash', 'base_version', 'author', 'note', 'eval', 'created_at'], scope: "(version = (SELECT version FROM interaction_active WHERE id = 1) OR version IN (SELECT base_version FROM interaction_drafts WHERE " + T + '))', kind: 'config', page: 20, appendOnly: 'version', redact: REDACT_VERSION },
+  { table: 'interaction_active', cols: ['id', 'version', 'set_by', 'set_at', 'reason'], scope: 'id = 1 AND ? IS NOT NULL', kind: 'config', page: 5, redact: REDACT_ACTIVE },
 ]);
 export const PLAN_BY_TABLE = Object.freeze(Object.fromEntries(PLAN.map(e => [e.table, e])));
 
