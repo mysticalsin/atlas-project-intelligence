@@ -8,7 +8,7 @@
 //                               "opportunities": { "root": "data.items", "id": "uid", "accountId": "org.uid", ... } }
 //   Only dotted paths ([A-Za-z0-9_$-] segments, at most 8, never __proto__, constructor or prototype). `root` is where the list
 //   sits in a search response (omit it when the response is the list). A get response is read as one record, unwrapped.
-//   accounts keys: id, name (required) domain industry country ownerEmail url. opportunities keys: id, name (required), accountId,
+//   accounts keys: id, name (required) domain industry country ownerEmail url. opportunities keys: id, name (required), accountId, accountName,
 //   stage, status, closeDate, amount, currency, description, url. A status reads won/closed won and lost/closed lost; anything else is open.
 // UNVERIFIED: this is an ATLAS-defined contract (q, limit, accountId query names), not any vendor's; the target API must
 // accept it, or sit behind a thin shim IT provides.
@@ -19,7 +19,7 @@ import { str } from '../util.js';
 const P = 'rest';
 const PATH = /^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+){0,7}$/, UNSAFE = new Set(['__proto__', 'constructor', 'prototype']);
 const ACCOUNT_KEYS = ['root', 'id', 'name', 'domain', 'industry', 'country', 'ownerEmail', 'url'];
-const OPP_KEYS = ['root', 'id', 'accountId', 'name', 'stage', 'status', 'closeDate', 'amount', 'currency', 'description', 'url'];
+const OPP_KEYS = ['root', 'id', 'accountId', 'accountName', 'name', 'stage', 'status', 'closeDate', 'amount', 'currency', 'description', 'url'];
 const HEADER = /^[A-Za-z0-9-]{1,64}$/, HEADER_REFUSED = new Set(['host', 'content-length', 'content-type', 'accept', 'cookie', 'set-cookie', 'transfer-encoding', 'connection', 'upgrade', 'expect', 'te']);
 const REC_ID = /^[A-Za-z0-9._~:-]{1,128}$/;
 
@@ -42,6 +42,7 @@ const statusOf = v => { const s = String(v ?? '').trim().toLowerCase().replace(/
 
 export default {
   id: P, label: 'Generic REST (read only)',
+  validId: id => typeof id === 'string' && REC_ID.test(id) && id !== '.' && id !== '..',
   capabilities: env => ['accounts.read', ...(val(env, 'CRM_REST_OPPORTUNITIES_PATH') ? ['opportunities.read'] : [])], // never notes.write
   needs(env) {
     const opp = val(env, 'CRM_REST_OPPORTUNITIES_PATH'), header = val(env, 'CRM_REST_AUTH_HEADER');
@@ -62,7 +63,7 @@ export default {
     const f = (r, m, k) => (m[k] ? pick(r, m[k]) : undefined);
     const account = r => r && typeof r === 'object' && normaliseAccount(P, { id: f(r, map.accounts, 'id'), name: f(r, map.accounts, 'name'), domain: f(r, map.accounts, 'domain'), industry: f(r, map.accounts, 'industry'),
       country: f(r, map.accounts, 'country'), ownerEmail: f(r, map.accounts, 'ownerEmail'), url: f(r, map.accounts, 'url') });
-    const opportunity = r => { const m = map.opportunities; return r && typeof r === 'object' && normaliseOpportunity(P, { id: f(r, m, 'id'), accountRef: f(r, m, 'accountId'), name: f(r, m, 'name'), stage: f(r, m, 'stage'), status: statusOf(f(r, m, 'status')),
+    const opportunity = r => { const m = map.opportunities; return r && typeof r === 'object' && normaliseOpportunity(P, { id: f(r, m, 'id'), accountRef: f(r, m, 'accountId'), accountName: f(r, m, 'accountName'), name: f(r, m, 'name'), stage: f(r, m, 'stage'), status: statusOf(f(r, m, 'status')),
       closeDate: f(r, m, 'closeDate'), amount: f(r, m, 'amount'), currency: f(r, m, 'currency'), description: f(r, m, 'description'), url: f(r, m, 'url') }); };
     const needId = (id, op) => { if (!REC_ID.test(String(id ?? '')) || id === '.' || id === '..') throw notFound(P, op); return String(id); };
     const needOpps = () => { if (!oppPath) throw notConfigured(P, ['CRM_REST_OPPORTUNITIES_PATH']); };

@@ -21,7 +21,9 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
+import { graphTestPlan } from './graph.js'; // ATL-125b
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
+import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
@@ -35,6 +37,7 @@ import { queuedFrame } from './voice-gate-core.js';
 import { entraDirect, entraMode } from './identity-mode.js';
 import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, sessionIdentity, wantsHtmlPage } from './entra-session.js';
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
+import { deprovisionedSubject, scimRoutes } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
@@ -281,6 +284,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     // disable tenant checks or turn on the local persona switch.
     const demoConflict = productionDemoConflict(env);
     if (demoConflict && url.pathname.startsWith('/api/')) return json(env, demoConflict, 503);
+    // ---- ATL-125b SCIM 2.0 provisioning (begin). Before the identity check: Entra calls it with its own bearer token (Access bypass on /scim/v2/* only).
+    // A 404 unless SCIM_ENABLED=1 in an Entra identity mode. The read-only switch above already refuses its writes (Entra retries).
+    if (url.pathname === '/scim/v2' || url.pathname.startsWith('/scim/v2/')) return scimRoutes(request, { env, slog, now: entra.now });
+    // ---- ATL-125b (end)
     // Project-management system trigger: its own bearer secret (Access bypass on this path only; see docs/INTEGRATIONS.md).
     if (url.pathname === '/api/triggers' && request.method === 'POST') {
       const secret = env.TRIGGER_SECRET || '', given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -316,7 +323,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     }
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
     // /api/teams/* path falls through to the signed-in handling. BLOCKED_EXTERNAL until Teams is connected.
-    if ((url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET')) return teamsRoutes(request, env, { waitUntil });
+    if ((url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET')) return teamsRoutes(request, env, { waitUntil, slog });
     // ATL-124: the read API, the MCP server and the OAuth metadata do their own Entra bearer authentication, in every identity mode, and never read a cookie.
     if (isBearerRoute(url.pathname)) {
       const res = await bearerRoutes(request, { env, deps: entra, subjectKey: sub => subjectPseudonym(env, sub), slog });
@@ -348,6 +355,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     if (subjectKey === null) return json(env, { error: 'This deployment cannot record a subject pseudonym until LOG_SALT is set.', code: 'LOG_SALT' }, 503);
     slog.identify(subjectKey, role);
     if (blockedSubject(env, subjectKey)) { slog.log('subject_blocked', 'BLOCKED', 403); return json(env, { error: BLOCKED_MESSAGE, code: 'BLOCKED' }, 403); }
+    // ---- ATL-125b SCIM lockout (begin): a person Entra deprovisioned (active=false or deleted) gets the same BLOCKED answer as the kill switch.
+    // Cached 60 s per isolate; when the store cannot answer nobody is blocked on that account and an alert line is written (src/scim.js).
+    if (await deprovisionedSubject(env, who.sub, { deps: entra, slog })) { slog.log('subject_blocked', 'SCIM_DEPROVISIONED', 403); return json(env, { error: BLOCKED_MESSAGE, code: 'BLOCKED' }, 403); }
+    // ---- ATL-125b (end)
     if (externalOff(env) && (role === 'external' || url.pathname === '/confirm' || url.pathname.startsWith('/api/library/confirmations'))) {
       slog.log('kill_switch', 'EXTERNAL_OFF', 403); return json(env, { error: EXTERNAL_OFF_MESSAGE, code: 'EXTERNAL_OFF' }, 403);
     }
@@ -564,6 +575,19 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
+    // ATL-125b BEGIN: the Microsoft Graph connection test. Admin only, POST only, origin + CSRF, 10 per hour per admin. One token fetch (never
+    // the cache) and one read of the admin's own record; {ok, ms} or {ok:false, code}. Needs a verified tenant under enforcement.
+    if (url.pathname === '/api/admin/integrations/graph/test') {
+      if (request.method !== 'POST') return json(env, { error: 'Not found.' }, 404);
+      if (role !== 'admin' || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'Integrations are only for a verified admin.' }, 403); }
+      const refused = sessionGuard(); if (refused) return refused;
+      const plan = graphTestPlan(env, who.sub);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = await spend('graph-test', limitOf(env, 'GRAPH_TEST_HOUR')); if (limited) return limited;
+      const out = await plan.run({ tokens: new Map(), log: line => console.log(JSON.stringify(line)) });
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+    }
+    // ATL-125b END
     // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,
     // reviewer and admin. A verified tenant is required under enforcement. Not connected is a 503 BLOCKED_EXTERNAL that costs no
     // rate-limit count; the counter is per person and spent before the single provider call. Normalised items only, never a raw record.
@@ -581,6 +605,81 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const out = await plan.run({ log: line => console.log(JSON.stringify(line)) }); // one metric line per provider call: provider, op, status, ms, retries
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
+    // ---- ATL-122/123 begin: CRM status, the bid's opportunity outcome, and the approved CRM note. -------------------------------------------------
+    // /api/crm/status is config only (no CRM call, no rate-limit count). The two bid routes need the bid, which lives in the library object, so they
+    // read it there with the caller's own verified identity (the library's bid access rules decide, not this Worker). The write is the only place
+    // addOpportunityNote is reached: a signed-in presales, reviewer or admin, origin and CSRF, CRM_WRITE_ENABLED=1, the CRM tenant gate, a digest
+    // that must equal the note the library rebuilds now and must not be the bid's last recorded send, the crm-write bucket, one call, never retried, one
+    // audit line (no note text), and after a success one durable record in the library (system word crm-sent). The read-back and the note are for the
+    // bid author's view only (403 not_author otherwise).
+    // No API or MCP caller, and no tool, has a path here: those ingresses do not route to this block and the sign-in above is a person's.
+    const crmBid = /^\/api\/library\/bids\/([^/]+)\/(crm|crm-note)\/?$/.exec(url.pathname);
+    if (url.pathname === '/api/crm/status' || crmBid) {
+      const writing = crmBid?.[2] === 'crm-note';
+      if (request.method !== (writing ? 'POST' : 'GET')) return json(env, { error: 'Not found.' }, 404);
+      if (!['admin', 'presales', 'reviewer'].includes(role) || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'The CRM is for pre-sales, reviewers and admins.' }, 403); }
+      if (writing) { const refused = sessionGuard(); if (refused) return refused; }
+      if (writing && env.CRM_WRITE_ENABLED !== '1') return json(env, crmWriteOff().body, 503, { 'Cache-Control': 'no-store' });
+      const wrongCrmTenant = crmTenantRefusal(env, tenant);
+      if (wrongCrmTenant) { slog.log('access_denied', 'CRM_TENANT', wrongCrmTenant.status); return json(env, wrongCrmTenant.body, wrongCrmTenant.status, { 'Cache-Control': 'no-store' }); }
+      if (!crmBid) return json(env, crmPublicStatus(env), 200, { 'Cache-Control': 'no-store' });
+      const libraryAs = (path, method, body) => {
+        const h = new Headers({ 'Content-Type': 'application/json' });
+        h.set('x-atlas-user', libraryUser); h.set('x-atlas-role', role); h.set('x-atlas-email', mail); h.set('x-atlas-tenant', tenant); h.set('x-atlas-tenant-enforced', tenantFlag);
+        h.set('x-atlas-idp', toB64url(JSON.stringify(entraDirect(env) ? nameClaims({ name: who.name }) : signinClaims(request))));
+        return libraryFetch(env, tenant, new Request(new URL(path, request.url), { method, headers: h, body }), slog);
+      };
+      const asked = async res => { let b = {}; try { b = await res.json(); } catch { b = {}; } return b; };
+      const relay = async res => { const b = await asked(res); return json(env, { error: typeof b.error === 'string' ? b.error.slice(0, 300) : 'The bid could not be read.', ...(typeof b.code === 'string' && /^[A-Za-z_]{1,40}$/.test(b.code) ? { code: b.code } : {}) }, res.status >= 400 ? res.status : 502, { 'Cache-Control': 'no-store' }); };
+      const bidPath = '/api/library/bids/' + crmBid[1];
+      if (!writing) {
+        const res = await libraryAs(bidPath, 'GET');
+        if (!res.ok) return relay(res);
+        const bid = await asked(res);
+        // Review fix: the opportunity (and so its name) is for the author view only; a reviewer's masked view of someone else's bid stops here.
+        if (bid.view !== 'author') return json(env, { error: 'Only the bid author can read its CRM opportunity.', code: 'not_author' }, 403, { 'Cache-Control': 'no-store' });
+        const ref = bid.opportunityRef;
+        if (!ref || typeof ref.provider !== 'string' || typeof ref.id !== 'string') return json(env, { error: 'This bid has no CRM opportunity.', code: 'no_opportunity' }, 404, { 'Cache-Control': 'no-store' });
+        const plan = crmOutcomePlan(ref, env);
+        if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+        const limited = await spend('crm', limitOf(env, 'CRM_HOUR')); if (limited) return limited;
+        const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
+        return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+      }
+      // The browser sends the digest of the note it was shown and nothing else: the text, the stories and the reference are rebuilt by the library now.
+      const raw = await boundedText(request, 1024);
+      let sent; try { sent = raw == null ? null : JSON.parse(raw); } catch { sent = null; }
+      if (raw == null) return json(env, { error: 'Request too large.' }, 413);
+      const digest = sent && typeof sent === 'object' && !Array.isArray(sent) && typeof sent.digest === 'string' && /^[0-9a-f]{64}$/.test(sent.digest) ? sent.digest : '';
+      if (!digest) return json(env, { error: 'Send the digest of the note you approved.' }, 400);
+      const built = await libraryAs(bidPath + '/crm-note/preview', 'POST', '{}');
+      if (!built.ok) return relay(built);
+      const note = await asked(built), opp = note.opportunity;
+      if (typeof note.text !== 'string' || !note.text || typeof note.digest !== 'string' || !Array.isArray(note.storyIds) || typeof opp?.provider !== 'string' || typeof opp?.id !== 'string')
+        return json(env, { error: 'The note could not be prepared.' }, 502, { 'Cache-Control': 'no-store' });
+      // Review fix: a note the CRM already accepted (its digest is recorded on the bid) is not sent twice. No CRM call, no rate-limit spend.
+      if (note.sent && typeof note.sent === 'object' && note.sent.digest === digest) return json(env, { error: 'This note was already sent to the CRM.', code: 'already_sent' }, 409, { 'Cache-Control': 'no-store' });
+      if (note.digest !== digest) return json(env, { error: 'The shortlist changed after you prepared the note. Prepare it again and check it.', code: 'stale' }, 409, { 'Cache-Control': 'no-store' });
+      const plan = crmNoteSendPlan({ provider: opp.provider, id: opp.id }, note.text, env);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = await spend('crm-write', limitOf(env, 'CRM_WRITE_HOUR')); if (limited) return limited;
+      const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
+      slog.log('audit_crm_write', out.body.ok ? 'CRM_NOTE_SENT' : 'CRM_NOTE_FAILED', out.status, { ref: `${opp.provider}:${opp.id}`, ids: note.storyIds.join(','), digest });
+      // Review fix: the durable record, only after the CRM accepted the note (a failed or timed-out send records nothing, so a person can retry).
+      // A system call to the library word crm-sent: the digest and time on the bid and one hash-chained audit row, never the text. A browser
+      // cannot reach that word (the Worker sets the role of every person's request). If recording fails the note was still sent: say so in the log.
+      if (out.body.ok === true) {
+        let recorded = false;
+        try {
+          const rec = await libraryFetch(env, tenant, new Request(new URL('/api/library/crm-sent', request.url), { method: 'POST', headers: systemForwardHeaders('crm-write', { tenant, flag: tenantFlag }),
+            body: JSON.stringify({ bidId: crmBid[1], digest, provider: opp.provider, storyIds: note.storyIds, by: libraryUser }) }), slog);
+          recorded = rec.ok;
+        } catch { recorded = false; }
+        if (!recorded) slog.log('internal_error', 'CRM:SENT_NOT_RECORDED', 500);
+      }
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
+    }
+    // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
     if (url.pathname === '/api/admin/scale') {

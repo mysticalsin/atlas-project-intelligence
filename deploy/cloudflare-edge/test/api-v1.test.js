@@ -115,15 +115,15 @@ test('a failing limiter refuses the request (fail closed), it does not run it', 
   assert.ok(!(await res.text()).includes('secret-detail'));
 });
 
-test('match: returns Library.recommend output for the caller; brief bounded to 4000; JSON only', async () => {
+test('match: returns Library.recommend output for the caller; brief bounded to 1200 (what the library keeps); JSON only', async () => {
   const tok = await appToken();
   const res = await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 'Insurance claims triage for a regional insurer' } }));
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.ok(Array.isArray(body.results));
   assert.ok(body.results.every(r => ['pub1', 'pub2'].includes(r.id)), 'published, own tenant only');
-  assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 'x'.repeat(4001) } }))).status, 400);
-  assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 'x'.repeat(4000) } }))).status, 200);
+  assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 'x'.repeat(1201) } }))).status, 400);
+  assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 'x'.repeat(1200) } }))).status, 200);
   assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: { brief: 5 } }))).status, 400);
   assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: {} }))).status, 400);
   assert.equal((await run(req('/api/v1/match', { method: 'POST', token: tok, body: '{bad' }))).status, 400);

@@ -13,11 +13,12 @@ export const WORDS = { bids: bids.routes, ask: ask.routes, wins: winloop.routes,
   claims: claims.routes, confirmations: claims.routes, outreach: outreach.routes, staffing: outreach.routes,
   profile: profile.routes, people: profile.routes, directory: profile.routes };
 // `directory`: the DNA push forward (POST directory/import only; the Worker checked the bearer secret).
-export const SYSTEM_WORDS = { 'teams-event': outreach.system, directory: profile.routes };
+// `crm-sent`: the Worker's record of an approved CRM note the CRM accepted (bids.crmSent; never a person's request).
+export const SYSTEM_WORDS = { 'teams-event': outreach.system, directory: profile.routes, 'crm-sent': bids.crmSent };
 export const EXTERNAL_WORDS = new Set(['confirmations']);      // the only word an 'external' role may reach
 export const EMAIL_AUTH_WORDS = new Set(['gaps', 'claims', 'confirmations']); // Access mode only (Q6)
 const MODULE = { bids, ask, wins: winloop, gaps, claims, confirmations: claims, outreach, staffing: outreach, 'teams-event': outreach,
-  profile, people: profile, directory: profile };
+  profile, people: profile, directory: profile, 'crm-sent': bids };
 // D1 (WOW_ZERO_CONFIG §4): spoken Ask is a per-user consent prompt at the moment of use, not a deployment variable.
 // A code constant like READY. Approved by Tony ("it should just work and ask for consent and that's it"): on wherever
 // Ask is on. Every recording still needs the consent prompt's header, and `always` a stored consent (app.js).

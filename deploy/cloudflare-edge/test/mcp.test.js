@@ -51,7 +51,7 @@ test('tools/list is exactly search_stories, get_story, match_customer_brief, all
     assert.ok(!/approve|publish|grant|write_memory|edit|delete|withdraw/i.test(t.name), 'no mutating tool name');
   }
   assert.equal(b.result.tools.find(t => t.name === 'search_stories').inputSchema.properties.limit.maximum, 10);
-  assert.equal(b.result.tools.find(t => t.name === 'match_customer_brief').inputSchema.properties.brief.maxLength, 4000);
+  assert.equal(b.result.tools.find(t => t.name === 'match_customer_brief').inputSchema.properties.brief.maxLength, 1200);
 });
 
 test('search_stories: text content plus structuredContent, same stories as the page for that caller', async () => {

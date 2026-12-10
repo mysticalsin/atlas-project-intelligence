@@ -21,6 +21,13 @@ Routes the Worker answers before its Access or session check, each with its own 
 
 The read-only kill switch (`ATLAS_READ_ONLY`) also answers 503 to `POST /mcp` and `POST /api/v1/match`; `ATLAS_BLOCKED_SUBS` blocks a delegated or app caller by the same pseudonym as the page.
 
+## SCIM 2.0 provisioning (ATL-125b): built, not enabled
+A leaver removed in Microsoft Entra is locked out of ATLAS the same day and their open invitations are closed. `/scim/v2/` is answered before the Access or session check with its own bearer secret (`SCIM_TOKEN`, at least 32 characters; Entra's "secret token"), only when `SCIM_ENABLED=1` and `IDENTITY_SOURCE` is `entra` or `entra-direct` (otherwise 404), for the one tenant in `SCIM_TENANT`.
+- Resources: `GET /ServiceProviderConfig`, `/ResourceTypes`, `/Schemas`; `GET /Users` (filter `userName eq "x"` or `externalId eq "x"` only, anything else 400 `invalidFilter`), `GET|PUT|PATCH|DELETE /Users/{id}`, `POST /Users`; `GET /Groups` is an empty list. Content type `application/scim+json`; bodies at most 64 KB.
+- `externalId` must be the Entra `objectId`; it becomes the ATLAS person key `tid:oid` and never changes for a record. ATLAS stores only: its own id, tenant, objectId, userName, displayName, active, deleted, two timestamps.
+- `active=false` or `DELETE`: that person is refused on every page, session, API and MCP request with the same `BLOCKED` answer as the kill switch, within 60 seconds on any isolate (at once on the one that took the SCIM call), and their open invitations and pending outreach are closed. `active=true` restores access; invitations stay closed.
+- **When Cloudflare Access protects the host, IT must add an Access bypass policy for exactly `/scim/v2/*`.** Setup steps, mappings and the test checklist: `handoff/decisions/ATL-125b-scim.md`.
+
 ## Project-management system → interview invitations
 `POST https://<atlas>/api/triggers` with `Authorization: Bearer <TRIGGER_SECRET>` and JSON:
 ```json
@@ -88,6 +95,21 @@ The read-only kill switch (`ATLAS_READ_ONLY`) also answers 503 to `POST /mcp` an
   Generic REST never writes. Nothing from the CRM becomes evidence or a customer claim.
 - Status: every adapter is tested against recorded-shape fakes only. No live vendor call has been made; UNVERIFIED vendor
   assumptions are listed in each adapter's header comment and in `handoff/BUILD_STATUS.md`.
+
+## Microsoft Graph as the people directory (ATL-125b): built, not connected
+- For estates without the DNA push. `DIRECTORY_SOURCE=graph` makes ATLAS read the signed-in person's name, job title and manager from
+  Microsoft Graph and store them as the same people-directory rows DNA fills (`source = 'graph'`). Unset leaves DNA as it was.
+- Settings: `GRAPH_TENANT` (a GUID also in `ENTRA_TENANTS`), `GRAPH_CLIENT_ID`, secret `GRAPH_CLIENT_SECRET`, optional
+  `GRAPH_REFRESH_HOURS` (default 24). Application permission `User.Read.All` with admin consent (whether `User.ReadBasic.All` is enough
+  for the manager is UNVERIFIED). Production data mode only. Details, data minimisation and the consent steps:
+  `handoff/decisions/ATL-125b-graph.md`.
+- Use: one lookup per person per refresh window, started after the response (`waitUntil`) from the person's own profile read. Two
+  Graph reads with a fixed `$select`; no other property is requested or stored. Errors are codes only (`auth`, `not_found`,
+  `rate_limited`, `upstream`). Precedence: you, DNA, DNA export, Graph, sign-in, guess.
+- Admin: the `graph` row of `GET /api/admin/integrations` (status and setting names). `POST /api/admin/integrations/graph/test`
+  (admin, origin + CSRF, 10 per hour) fetches one token and reads the admin's own record: `{ok, ms}` or `{ok: false, code}`.
+- Graph data is directory data only: never evidence, never a customer claim. No batch refresh exists (the DNA pull has none either).
+- Code: `deploy/cloudflare-edge/src/graph.js` (client, config, test plan) and a delimited block in `src/profile.js`.
 
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`

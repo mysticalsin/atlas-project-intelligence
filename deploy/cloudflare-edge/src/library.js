@@ -5,6 +5,7 @@
 import { reviewReference, forModel, clientScrub, contactLead, READY_SCORE } from './review.js';
 import { searchText, cosine, lexical, TARGET_POLICY, parseTarget, RERANK_POLICY, parseRerankStrict, candidateCard, SLIDES_POLICY, parseSlides, INSIGHTS_POLICY, parseInsights } from './reuse.js';
 import { str, para, list, email, https, obj, fail } from './util.js';
+import { validCrmRef } from './connectors/index.js';
 // Model input from a record goes through recordView (other library clients, contacts and PII masked too); text a
 // user types is pseudonymised and the caller gets their own words back (WOW_SPEC §2.3).
 import { recordView, pseudonymise, forAuthor, nameMatcher } from './scrub.js';
@@ -78,11 +79,16 @@ const HOUSEKEEPING = freezeMap({
     `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
       VALUES (?, 'dna', ?, ?, ?, ?, ?, 'pull', ?, ?)`,
   ],
+  'graph-cache': [ // ATL-125b
+    `INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant, entra_oid)
+      VALUES (?, 'graph', ?, ?, ?, ?, ?, 'pull', ?, ?, ?)`,
+  ],
   'sign-in': [
     'INSERT INTO profiles (subject, tenant, email, edits, signin, consents, created_at, updated_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     'UPDATE profiles SET subject = ?, tenant = ?, email = ?, signin = ?, seen_at = ? WHERE rowid = ?',
   ],
   'profile-daily': [
+    "DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'graph' AND fetched_at < ?", // ATL-125b
     "DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'dna' AND batch = 'pull' AND fetched_at < ?",
     "DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?",
     "UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?",
@@ -358,6 +364,8 @@ const KNOWN_TABLES = Object.freeze([
   'ref_people',
   // ATL-114: client names and contacts the name matcher is built from (derived from refs)
   ...cn.TABLES,
+  // ATL-125b: the SCIM user table (src/scim.js)
+  'scim_users',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -397,6 +405,9 @@ const KNOWN_INDEXES = Object.freeze([
   'refs_t_upd_asc',
   'telemetry_persona',
   'voice_runs_persona',
+  // ATL-125b
+  'scim_users_tenant_oid',
+  'scim_users_name_lc',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -443,9 +454,13 @@ export const MIGRATIONS = freezeMap({
   'gap-tenant': "ALTER TABLE gap_requests ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
   'confirmation-tenant': "ALTER TABLE confirmation_requests ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
   'bids-tenant': "ALTER TABLE bids ADD COLUMN tenant TEXT NOT NULL DEFAULT ''",
+  'bids-opportunity-ref': 'ALTER TABLE bids ADD COLUMN opportunity_ref TEXT', // ATL-122: { provider, id } of the CRM opportunity, nothing else
+  'bids-crm-sent-digest': 'ALTER TABLE bids ADD COLUMN crm_sent_digest TEXT', // ATL-123 review: digest of the last CRM note the CRM accepted
+  'bids-crm-sent-at': 'ALTER TABLE bids ADD COLUMN crm_sent_at TEXT', // ATL-123 review: when it was accepted
   'drop-profiles': 'DROP TABLE profiles',
   'rename-profiles': 'ALTER TABLE profiles_v2 RENAME TO profiles',
   'drop-profiles-v2': 'DROP TABLE profiles_v2',
+  'directory-entra-oid': 'ALTER TABLE directory ADD COLUMN entra_oid TEXT', // review fix: the Entra oid a Graph row was fetched for; own-profile reads bind to it
   'drop-directory': 'DROP TABLE directory',
   'rename-directory': 'ALTER TABLE directory_v2 RENAME TO directory',
   'drop-directory-v2': 'DROP TABLE directory_v2',
@@ -469,6 +484,15 @@ export const STATUSES = ['in_review', 'needs_work', 'changes_requested', 'awaiti
 export const PUBLICATION_CHANGE_REFUSED = 'That publication change is not allowed.';
 const REVIEW_DAYS = 180; // references are due for an update six months after their last change
 
+// ATL-122: the optional link from the client to a CRM account. Lives inside `client`, so every path that masks or drops the client
+// (forModel, anonymise, summary) drops it too. Absent or empty means unlinked and adds no key, so existing stories hash as before.
+function clientRef(raw) {
+  if (raw === undefined || raw === null || raw === '') return {};
+  const ref = validCrmRef(raw);
+  if (!ref) throw fail(400, 'The CRM account link is not valid.');
+  return { ref };
+}
+
 // Server-side bounds for everything a browser may send. Unknown fields are dropped.
 export function cleanReference(raw) {
   raw = obj(raw);
@@ -478,7 +502,7 @@ export function cleanReference(raw) {
   const data = {
     title: str(raw.title, 140), stage: str(raw.stage, 60), sector: str(raw.sector, 100),
     consultant: { name: str(obj(raw.consultant).name, 100), role: str(obj(raw.consultant).role, 100) },
-    client: { name: str(obj(raw.client).name, 120), location: str(obj(raw.client).location, 120), contact: str(obj(raw.client).contact, 120) },
+    client: { name: str(obj(raw.client).name, 120), location: str(obj(raw.client).location, 120), contact: str(obj(raw.client).contact, 120), ...clientRef(obj(raw.client).ref) },
     details: {
       projectId: str(d.projectId, 60), country: str(d.country, 60), start: str(d.start, 20), end: str(d.end, 20), duration: str(d.duration, 40),
       teamSize: Number.isInteger(d.teamSize) && d.teamSize > 0 && d.teamSize <= 10000 ? d.teamSize : null,
@@ -1276,7 +1300,8 @@ export class Library {
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM refs WHERE id = ?)`,
         id, plan.user.email, plan.localId, data.title, status, revision, plan.hash, data.jev?.primary?.key || '', data.sector, data.details.country, data.validation.manager.email, members, plan.at, plan.at, plan.user.email, next, JSON.stringify(data), JSON.stringify(state), keptTenant, id);
       this.exec('INSERT INTO revisions (id, revision, data, author, at) VALUES (?, ?, ?, ?, ?)', id, revision, JSON.stringify(data), plan.user.email, plan.at);
-      this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
+      const linkNote = JSON.stringify(row?.data?.client?.ref || null) === JSON.stringify(data.client.ref || null) ? '' : data.client.ref ? '; CRM account linked (' + data.client.ref.provider + ')' : '; CRM account link removed';
+      this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + linkNote + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
       this.reindex(id);
       this.touchVector(id);
       return { id, unchanged: false };
@@ -1605,7 +1630,7 @@ export class Library {
     return (!f.status || r.status === f.status) && (!f.practice || r.practice === f.practice)
       && (!f.country || (r.country || '').toLowerCase() === String(f.country).toLowerCase()) && (!f.industry || (r.industry || '').toLowerCase() === String(f.industry).toLowerCase())
       && has(r.data.details.serviceLines, f.service) && has(r.data.details.technologies, f.tech) && (!f.mine || r.owner === user.email)
-      && (!q || JSON.stringify(withConsultant(forModel(r.data), r.data)).toLowerCase().includes(q) || (level === 'full' && Object.values(r.data.client).join(' ').toLowerCase().includes(q)));
+      && (!q || JSON.stringify(withConsultant(forModel(r.data), r.data)).toLowerCase().includes(q) || (level === 'full' && [r.data.client.name, r.data.client.location, r.data.client.contact].join(' ').toLowerCase().includes(q)));
   }
 
   // One page, newest first, by keyset cursor. total is exact only when everything fit in this first page.

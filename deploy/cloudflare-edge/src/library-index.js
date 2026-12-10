@@ -48,7 +48,7 @@ function leaves(value, out, depth = 0) {
 // priority: the short structured fields first, then the model view of the story, then the client details.
 export function storyTerms(data, modelView) {
   const d = data || {}, det = d.details || {};
-  const lead = [d.title, d.report?.headline, d.sector, det.country, det.technologies, det.serviceLines, det.deliverables, d.consultant?.name, d.client];
+  const lead = [d.title, d.report?.headline, d.sector, det.country, det.technologies, det.serviceLines, det.deliverables, d.consultant?.name, d.client && [d.client.name, d.client.location, d.client.contact]];
   const seen = new Set();
   for (const text of [...leaves(lead, []), ...leaves(modelView, [])]) {
     for (const w of words(text)) {

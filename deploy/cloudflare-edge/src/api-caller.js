@@ -17,7 +17,8 @@ export const HOUR_MS = 36e5;
 // 120 calls per hour per caller (API and MCP share it). match is model-backed, so it also spends the page's own recommend budget (30 per hour).
 export const LIMIT_ALL = Object.freeze({ bucket: 'api-v1', max: 120, windowMs: HOUR_MS });
 export const LIMIT_MATCH = Object.freeze({ bucket: 'api-match', max: 30, windowMs: HOUR_MS });
-export const BRIEF_MAX = 4000;
+// The library keeps the first 1,200 characters of a brief (Library.recommend); the API refuses more instead of cutting silently.
+export const BRIEF_MAX = 1200;
 
 export function callerFromToken(verified, env = {}) {
   if (!verified || typeof verified !== 'object' || !verified.tid || !verified.oid) return refuse('invalid_caller');

@@ -16,6 +16,8 @@ import { listForBid, ensure as ensureGaps } from './gaps.js';
 import { customerJev } from './customer-jev.js';
 import { scoringConfigured, scoringLabel } from './scoring-backend.js';
 import { winSignals, proofTypeOf } from './winloop.js';
+import { crmStatus, PROVIDERS } from './connectors/index.js';
+import { crmTenantRefusal } from './connectors/routes.js';
 
 export const READY = true;
 
@@ -125,7 +127,7 @@ export function parseOnePager(text, snippetById, reqIds) {
 const DDL = [
   `CREATE TABLE IF NOT EXISTS bids (id TEXT PRIMARY KEY, owner TEXT NOT NULL, owner_mail TEXT, title TEXT, alias TEXT, prospects TEXT, brief TEXT,
     pseudo TEXT, requirements TEXT, customer TEXT, req_method TEXT, match TEXT, status TEXT, outcome TEXT, outcome_note TEXT, decided_at TEXT,
-    decided_by TEXT, purged_at TEXT, created_at TEXT, updated_at TEXT, tenant TEXT NOT NULL DEFAULT '')`,
+    decided_by TEXT, purged_at TEXT, created_at TEXT, updated_at TEXT, tenant TEXT NOT NULL DEFAULT '', opportunity_ref TEXT, crm_sent_digest TEXT, crm_sent_at TEXT)`,
   'CREATE INDEX IF NOT EXISTS bids_owner ON bids(owner)',
   `CREATE TABLE IF NOT EXISTS bid_references (bid_id TEXT, ref_id TEXT, revision INTEGER, proof_type TEXT, used_at TEXT, used_by TEXT,
     PRIMARY KEY (bid_id, ref_id))`,
@@ -137,6 +139,9 @@ export function ensure(lib) {
     for (const q of DDL) lib.exec(q);
     const cols = lib.rows("SELECT name FROM pragma_table_info('bids')").map(r => r.name);
     if (cols.length && !cols.includes('tenant')) Library.migrate(lib, 'bids-tenant');
+    if (cols.length && !cols.includes('opportunity_ref')) Library.migrate(lib, 'bids-opportunity-ref'); // additive: existing rows read as no opportunity
+    if (cols.length && !cols.includes('crm_sent_digest')) Library.migrate(lib, 'bids-crm-sent-digest'); // additive: existing rows read as never sent
+    if (cols.length && !cols.includes('crm_sent_at')) Library.migrate(lib, 'bids-crm-sent-at');
     // After the tenant column exists on every shape of the table.
     lib.exec("CREATE INDEX IF NOT EXISTS bids_tenant_updated ON bids(lower(COALESCE(tenant, '')), updated_at DESC, id)");
     lib.exec('CREATE INDEX IF NOT EXISTS bid_references_ref ON bid_references(ref_id)');
@@ -193,12 +198,96 @@ export function bidView(lib, user, bidId) {
   return viewOf(lib, user, bid);
 }
 
+// ---- ATL-122/123: the CRM opportunity a bid belongs to, and the CRM note built from its shortlist ----
+// A bid stores { provider, id } and nothing else of the opportunity. The provider must be the connected CRM and the id must pass that
+// adapter's own id check, so a stored ref is always something the adapter would accept. Only pre-sales, reviewers and admins have a CRM.
+const CRM_ROLES = ['admin', 'presales', 'reviewer'];
+const refOf = row => { const v = parsed(row.opportunity_ref, null); return v && typeof v.provider === 'string' && typeof v.id === 'string' ? { provider: v.provider, id: v.id } : null; };
+function crmGate(env, user) {
+  if (!CRM_ROLES.includes(user?.role)) throw fail(403, 'The CRM is for pre-sales, reviewers and admins.');
+  const wrong = crmTenantRefusal(env, user.tenant);
+  if (wrong) throw fail(wrong.status, wrong.body.error);
+}
+function validRef(env, user, raw) {
+  crmGate(env, user);
+  const s = crmStatus(env), o = obj(raw);
+  if (s.status !== 'on') throw fail(400, 'The CRM is not connected, so a bid cannot be linked to an opportunity.');
+  if (o.provider !== s.provider || typeof o.id !== 'string' || !PROVIDERS[s.provider].validId(o.id)) throw fail(400, 'That CRM opportunity reference is not valid for the connected CRM.');
+  return { provider: o.provider, id: o.id };
+}
+const sha256 = async text => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(b => b.toString(16).padStart(2, '0')).join('');
+export const NOTE_MAX_STORIES = 5;
+
+// POST /bids/:id/crm-note/preview. Builds the exact note the CRM would receive and the digest that approval binds to. Writes nothing and
+// makes no CRM call. Stories come from the bid's stored shortlist (the last match run) and each is re-read now: only a story that is
+// published at this moment and that the caller can open is listed (drafts, withdrawn stories and anything else never are). Every text goes
+// through the masking a reader outside the story's access gets (other-view), whatever the caller's own access level is, because the
+// CRM's readers are not ATLAS readers. A result without a reason is not listed: a match nobody can explain is not a shortlist entry.
+async function crmNotePreview({ lib, user, env }, row) {
+  crmGate(env, user);
+  if (env?.CRM_WRITE_ENABLED !== '1') throw fail(503, 'CRM write-back is off. The deployment setting CRM_WRITE_ENABLED is not 1.');
+  const s = crmStatus(env);
+  if (s.status !== 'on') throw fail(503, 'The CRM is not connected.');
+  if (!s.capabilities.includes('notes.write')) throw fail(503, 'The connected CRM is read only: ATLAS cannot add a note.');
+  if (row.purged_at) throw fail(409, PURGED);
+  if (viewOf(lib, user, row).view !== 'author') throw notAuthor(); // review fix: a reviewer's masked view never writes someone else's note
+  const ref = refOf(row);
+  if (!ref) throw fail(409, 'This bid has no CRM opportunity.');
+  if (ref.provider !== s.provider) throw fail(409, 'This bid points at a different CRM than the connected one.');
+  const origin = String(env.ORIGIN || '').replace(/\/+$/, '');
+  if (!origin) throw fail(503, 'ORIGIN is not set, so the note cannot link to ATLAS.');
+  const mask = recordMask(lib), other = v => forOthers(mask(v)), line = v => str(other(String(v ?? '')), 300);
+  const entries = [];
+  for (const x of obj(parsed(row.match, null)).results || []) {
+    if (entries.length === NOTE_MAX_STORIES) break;
+    const id = typeof obj(x).id === 'string' ? x.id : '', story = id ? lib.row(id) : null;
+    if (!story || story.status !== 'published' || !lib.access(story, user) || !line(x.why)) continue;
+    if (entries.some(e => e.id === id)) continue;
+    entries.push({ id, title: str(forOthers(maskedTitle(lib, story.data)), 200) || 'Untitled story', why: line(x.why) });
+  }
+  if (!entries.length) throw fail(409, 'No published story on the shortlist can be written to the CRM. Run the match first.');
+  const text = ['ATLAS shortlist for this opportunity (published stories, client names masked):', '',
+    ...entries.flatMap((e, i) => [`${i + 1}. ${e.title}`, `   ${origin}/#library/${e.id}`, `   Why it matches: ${e.why}`, '']),
+    MATCH_LABEL].join('\n');
+  const storyIds = entries.map(e => e.id);
+  // `name` is empty on purpose: a bid stores only the reference and a preview makes no CRM call. The page has the name from the read-back.
+  // `sent`: the last note recorded as sent for this bid (review fix 5). The Worker refuses a send whose digest equals it (409 already_sent).
+  return { text, storyIds, opportunity: { provider: ref.provider, id: ref.id, name: '' }, digest: await sha256(JSON.stringify([text, storyIds, ref.provider, ref.id])),
+    sent: row.crm_sent_digest ? { digest: row.crm_sent_digest, at: row.crm_sent_at || '' } : null };
+}
+const notAuthor = () => Object.assign(fail(403, 'Only the bid author can use its CRM opportunity.'), { code: 'not_author' });
+
+// System word `crm-sent` (review fix 5). The Worker calls it with role `system` after the CRM accepted an approved note, and only then; a person's
+// request never carries that role (the Worker overwrites it), so a browser cannot reach this. One recorded write: the digest and time on the bid
+// and one hash-chained audit row naming the provider, the story ids and the digest. Never the note text.
+const SENT_DIGEST = /^[0-9a-f]{64}$/, SENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export async function crmSent({ lib, user, method, parts, body }) {
+  if (method !== 'POST' || parts.length !== 1) throw fail(404, 'Not found.');
+  demandBidTenant(user);
+  ensure(lib);
+  const b = obj(body), digest = typeof b.digest === 'string' && SENT_DIGEST.test(b.digest) ? b.digest : '', by = str(b.by, 200);
+  const ids = Array.isArray(b.storyIds) && b.storyIds.length >= 1 && b.storyIds.length <= NOTE_MAX_STORIES && b.storyIds.every(x => typeof x === 'string' && SENT_ID.test(x)) ? b.storyIds : null;
+  if (!digest || !ids || !by || typeof b.provider !== 'string') throw fail(400, 'A CRM send record needs the digest, the provider, the story ids and who approved it.');
+  const row = lib.rows('SELECT id, tenant, purged_at, opportunity_ref FROM bids WHERE id = ?', String(b.bidId ?? ''))[0];
+  if (!row || !inBidTenant(row, user)) throw fail(404, 'Bid not found.');
+  if (row.purged_at) throw fail(409, PURGED);
+  const ref = refOf(row);
+  if (!ref || ref.provider !== b.provider) throw fail(409, 'This bid points at a different CRM than the one the note was sent to.');
+  const at = lib.now();
+  lib.recorded(() => {
+    lib.exec('UPDATE bids SET crm_sent_digest = ?, crm_sent_at = ? WHERE id = ?', digest, at, row.id);
+    lib.log(row.id, by, 'bid crm note sent', `provider ${ref.provider}; stories ${ids.join(',')}; digest ${digest}`);
+  });
+  return { body: { recorded: true, at } };
+}
+
 // ---- Routes (§F1.2). The registry has already refused the external role; `load` answers 404 to anyone who is not
 // the owner, a reviewer or an admin. ----
 export async function routes(ctx) {
   const { method, parts, user, lib } = ctx, [, id, action, extra] = parts;
   demandBidTenant(user);
   ensure(lib);
+  if (id && action === 'crm-note' && extra === 'preview' && method === 'POST' && parts.length === 4) return { body: await crmNotePreview(ctx, load(lib, user, id)) };
   if (extra === undefined) {
     if (!id && method === 'POST') return { status: 201, body: await create(ctx) };
     if (!id && method === 'GET') return { body: listBids(lib, user, ctx.url?.searchParams) };
@@ -243,7 +332,7 @@ function keywordRequirements(text) {
   return out;
 }
 
-async function create({ lib, user, body }) {
+async function create({ lib, user, body, env }) {
   const b = obj(body), title = str(b.title, 1000), alias = str(b.alias, 1000), brief = para(b.briefText, 70000), declared = b.prospectNames ?? [];
   if (title.length < 3 || title.length > 140) throw fail(400, 'Give the bid a title of 3 to 140 characters.');
   if (alias.length < 3 || alias.length > 80) throw fail(400, 'Give the bid a code name of 3 to 80 characters.');
@@ -254,6 +343,7 @@ async function create({ lib, user, body }) {
   // Checked against the owner's own declared names only, so the refusal reveals nothing about the library.
   if (prospects.some(p => names(alias, p))) throw fail(400, 'The alias must not name the prospect.');
   demandBidTenant(user);
+  const opportunityRef = b.opportunityRef === undefined || b.opportunityRef === null ? null : validRef(env, user, b.opportunityRef);
   const tenant = bidTenant(user);
   if (!rateLimit(lib, 'bid-create:' + tenant + ':' + user.email, 30, 864e5)) throw fail(429, 'You have created 30 bids today. Try again tomorrow.');
   const a = pseudonymise(lib, alias, { prospects }), p = pseudonymise(lib, brief, { prospects, map: a.map });
@@ -271,9 +361,9 @@ async function create({ lib, user, body }) {
   const used = usedKeys([a.text, JSON.stringify(reqs), JSON.stringify(customer)]), pseudo = Object.fromEntries(Object.entries(p.map).filter(([k]) => used.has(k)));
   const id = lib.newId(), at = lib.now();
   lib.recorded(() => {
-    lib.exec(`INSERT INTO bids (id, owner, owner_mail, title, alias, prospects, brief, pseudo, requirements, customer, req_method, match, status, outcome, created_at, updated_at, tenant)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'open', 'pending', ?, ?, ?)`, id, user.email, user.mail || '', title, a.text, JSON.stringify(prospects), brief,
-    JSON.stringify(pseudo), JSON.stringify(reqs), JSON.stringify(customer), method, at, at, tenant);
+    lib.exec(`INSERT INTO bids (id, owner, owner_mail, title, alias, prospects, brief, pseudo, requirements, customer, req_method, match, status, outcome, created_at, updated_at, tenant, opportunity_ref)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'open', 'pending', ?, ?, ?, ?)`, id, user.email, user.mail || '', title, a.text, JSON.stringify(prospects), brief,
+    JSON.stringify(pseudo), JSON.stringify(reqs), JSON.stringify(customer), method, at, at, tenant, opportunityRef && JSON.stringify(opportunityRef));
     lib.log(id, user.email, 'bid created', `${reqs.length} requirements, ${method}`);
   });
   return bidOut(lib, user, load(lib, user, id));
@@ -550,7 +640,7 @@ function bidOut(lib, user, row) {
   const run = row.match ? parsed(row.match, null) : null;
   return { id: row.id, view: render.view, ...(author ? { title: row.title || '' } : {}), alias: render(row.alias || ''), status: row.status, outcome: row.outcome,
     ...(author ? { prospectNames: prospects, briefChars: (row.brief || '').length, maskedPreview: maskedPreview(row.brief || '', prospects).slice(0, 4000) } : {}),
-    requirements: requirementsOf(row).map(r => ({ ...r, text: render(r.text) })), reqMethod: row.req_method, customer: render(customerOf(row)),
+    ...(author ? { opportunityRef: refOf(row) } : {}), requirements: requirementsOf(row).map(r => ({ ...r, text: render(r.text) })), reqMethod: row.req_method, customer: render(customerOf(row)),
     match: run ? matchOut(lib, user, run, render) : null, used: usedOf(lib, user, row.id), gaps: listForBid(lib, user, row.id), purged,
     createdAt: row.created_at, updatedAt: row.updated_at,
     permissions: { edit: isAuthor(row, user) && !purged, decide: true, delete: isAuthor(row, user) && !purged } };

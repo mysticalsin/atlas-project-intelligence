@@ -13,6 +13,8 @@ import { baseSecurityHeaders } from './security-headers.js';
 import { htmlCsp, inlineScriptHashes } from './csp.js';
 import { auditKey } from './audit-chain.js';
 import { libraryStub } from './library-stub.js';
+import { deprovisionedSubject } from './scim.js';
+import { BLOCKED_MESSAGE } from './kill-switches.js';
 
 const MAX_BODY = 262144;
 const BASE = baseSecurityHeaders();
@@ -25,7 +27,8 @@ const NEEDS = ['TEAMS_APP_ID', 'TEAMS_TENANT_ID', 'TEAMS_BOT_SECRET (Worker secr
   'Cloudflare Access bypass for /api/teams/messages and /teams/tab', 'Azure Bot resource (F0, single tenant) with the Teams channel on', 'Teams admin approval of the app package'];
 const configured = env => teamsStatus(env) === 'connected';
 
-export async function teamsRoutes(request, env = {}, { waitUntil = p => p } = {}, { fetcher = (...a) => fetch(...a), teamsJs = TEAMS_JS } = {}) {
+const noLog = { log() {} };
+export async function teamsRoutes(request, env = {}, { waitUntil = p => p, slog = noLog } = {}, { fetcher = (...a) => fetch(...a), teamsJs = TEAMS_JS } = {}) {
   void waitUntil; // nothing runs after the response: the invoke answer is part of it
   if (!configured(env)) return json({ error: 'Teams is not connected.', status: 'BLOCKED_EXTERNAL',
     reason: 'Teams is not connected: tenant app, bot credentials and TEAMS_* settings are missing.', needs: NEEDS }, 503);
@@ -33,7 +36,7 @@ export async function teamsRoutes(request, env = {}, { waitUntil = p => p } = {}
   if (String(env.LIBRARY_ROUTING ?? '').trim().toLowerCase() === 'tenant' && teamsTenantMismatch(env)) return json({ error: TEAMS_TENANT_MISMATCH, code: 'TEAMS_TENANT_MISMATCH' }, 503);
   const url = new URL(request.url);
   if (url.pathname === '/teams/tab' && request.method === 'GET') return await tab(env, teamsJs);
-  if (url.pathname === '/api/teams/messages' && request.method === 'POST') return messages(request, env, fetcher);
+  if (url.pathname === '/api/teams/messages' && request.method === 'POST') return messages(request, env, fetcher, slog);
   return json({ error: 'Not found.' }, 404);
 }
 
@@ -76,7 +79,7 @@ async function boundedText(request, max) {
 }
 
 // Served before Access: no bearer token, nothing is read; otherwise the body is read up to MAX_BODY only, then verified.
-async function messages(request, env, fetcher) {
+async function messages(request, env, fetcher, slog) {
   if (Number(request.headers.get('Content-Length') || 0) > MAX_BODY) return json({ error: 'Request too large.' }, 413);
   if (!/^Bearer\s+\S/.test(request.headers.get('Authorization') || '')) return json({ error: 'A Bot Framework bearer token is required.' }, 401);
   const text = await boundedText(request, MAX_BODY);
@@ -85,6 +88,10 @@ async function messages(request, env, fetcher) {
   if (!v.ok) return json({ error: v.error }, v.status);
   const event = eventOf(v.activity, env);
   if (!event) return json({}, 200);
+  // ATL-125b review fix: the SCIM lockout covers this pre-Access path too. The actor (directory tenant : aadObjectId) gets the page's answer when
+  // the SCIM store says deprovisioned; nothing is forwarded or recorded. The same check and fail mode as the page (src/scim.js). The log line
+  // carries the reason only: this path has no signed-in subject, and the actor's ids are not logged.
+  if (await deprovisionedSubject(env, event.subject, { slog })) { slog.log('subject_blocked', 'SCIM_DEPROVISIONED', 403); return json({ error: BLOCKED_MESSAGE, code: 'BLOCKED' }, 403); }
   if (!env.LIBRARY) return json({ error: 'The reference library is not configured on this deployment.' }, 503);
   if (auditKey(env) == null) return json({ error: 'LOG_SALT is not set.', code: 'LOG_SALT' }, 503);
   if (event.kind === 'install') { // routing email from the member lookup, only when the outbound client exists (connected)
