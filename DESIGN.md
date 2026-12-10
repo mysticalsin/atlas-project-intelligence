@@ -94,3 +94,54 @@ Scope: the admin tabs, the Studio, Voice health and the shared confirm dialog. T
 - History and health rows stagger 26 to 208 ms, first eight only.
 - `prefers-reduced-motion: reduce` turns all movement off; the red border and the message stay. There is no theme toggle, so no theme-switching rule.
 - Tables and metrics use tabular numerals. Status lines reserve their space so nothing jumps.
+
+## Admin → Integrations, and Bids → Start from an opportunity (ATL-120 to ATL-125)
+
+Decision record: `handoff/decisions/ATL-120-enterprise-integrations.md`. Same primitives as the other admin tabs
+(`h()`, `.panel`, `.btn`, `.banner`, `.metric-grid`); no new framework; the orb is untouched.
+
+### Admin → Integrations tab
+
+- A fifth tab after Scale: **Integrations**, deep link `#admin/integrations`, intro line "What ATLAS is connected to, and
+  what IT still has to provide. Names only; secrets are never shown."
+- Reads `GET /api/admin/integrations` once on first show (admin only). One row per connector, in this order:
+  Sign-in (Entra via Access, or direct Entra), Teams, CRM (the selected provider), Microsoft Graph, Provisioning (SCIM),
+  API and MCP callers.
+
+```
+┌ Sign-in ───────── Entra via Cloudflare Access ──────────── ● On ───────────────────────────────┐
+├ Teams ─────────── Bot and tab ──────────────────────────── ○ Needs IT ─ TEAMS_APP_ID, TEAMS_BOT_SECRET ┤
+├ CRM ───────────── Dynamics 365 (Dataverse) ─ read ─ write off ─ ● On ─ [Test connection]  last: ok 212 ms ┤
+├ Graph ─────────── Manager lookup ───────────────────────── — Off (not selected) ─────────────────┤
+└ API and MCP ───── Entra app callers ──────────────────────── ○ Needs IT ─ ATLAS_API_AUDIENCE ─────┘
+```
+
+- Status words, never colour alone: **On**, **Off**, **Needs IT** (lists the missing setting NAMES, monospace), **Error**
+  (the short code only, e.g. `auth`, `rate_limited`). No values, no URLs with secrets, no response bodies.
+- "Test connection" (CRM only in the first build): one button per row, disabled while running, shows `ok · 212 ms` or
+  the error code; never retried automatically. Keyboard reachable, `aria-live="polite"` on the result.
+- Write-back shows as a plain label "write off" or "write on, approval per note". It is not a toggle here: it is a
+  deployment setting (`CRM_WRITE_ENABLED`) so turning it on goes through IT and the deploy gate.
+- Mobile: rows stack, the setting names wrap; the test button goes full width.
+
+### Bids → Start from an opportunity
+
+- On the new-bid form, above the customer brief: a secondary button **Start from a CRM opportunity** shown only when the
+  CRM row is On and the user is presales, reviewer or admin.
+- It opens an inline panel (not a modal): a search box (debounced 300 ms, min 2 characters, max 100), results list of
+  `Opportunity name · Account · stage · close date`, at most 10, keyboard navigable (arrow keys, Enter selects).
+- Selecting fills the brief's customer problem (from the description), prospect (account name) and dates; every field
+  stays editable and a small banner says "Prefilled from Dynamics 365 opportunity <name>. Check before saving." The
+  bid stores only the opportunity reference, never the raw record.
+- Errors: "CRM is not reachable right now (rate_limited). Type the brief instead." The form always works without the CRM.
+
+### Bids → Write the shortlist back (approval per note)
+
+- Shown only when the bid has an opportunity reference and write-back is on. Button: **Prepare CRM note**.
+- It shows the exact note text (published stories only, masked as for an outside reader) in a read-only box, with
+  **Approve and send** and **Cancel**. Approve is a separate click by a reviewer or presales user; the result line says
+  "Note added to opportunity <name> at 14:05" or the error code. Nothing is sent without that click.
+
+### State machine (CRM test and opportunity search)
+
+`idle → loading → (ok | error) → idle`; a second click while loading is ignored; navigating away aborts the fetch.
