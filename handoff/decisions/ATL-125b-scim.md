@@ -1,6 +1,6 @@
 # ATL-125b part 1: SCIM 2.0 provisioning (leaver lockout)
 
-Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests). Provider verified: NO. Nothing here has run against a real Entra tenant.
+Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests; follow-ups in `test/scim-followups.test.js`, 18 tests). Provider verified: NO. Nothing here has run against a real Entra tenant.
 Code: `deploy/cloudflare-edge/src/scim.js` (endpoint, lockout check, tenant store), wired in `app.js` (two delimited blocks), `api-wiring.js`,
 `library-routes.js`, `library.js` (table and index names) and `connectors/routes.js` (the `provisioning` row).
 
@@ -64,19 +64,61 @@ token the way `src/api-caller.js` does). Not built.
 - **Read-only switch.** `ATLAS_READ_ONLY=1` refuses SCIM writes with 503 like every mutation; Entra retries. `ATLAS_INBOUND_OFF=1` answers 503 before the token is checked.
 - **Data minimisation.** `scim_users` holds: ATLAS id, tenant, objectId, userName, displayName, active, deleted, created and updated time. No email list, name parts,
   phone, manager or group. The audit chain gets one line per change: operation, ATLAS id, the subject pseudonym (same as the security log's `subj`), and a
-  closed-invitation count; never a name or address. The tombstone (objectId and flags) is kept after DELETE because the lockout needs it; it is not yet part of
-  the subject-rights export or erasure (open item).
+  closed-invitation count; never a name or address. The tombstone (objectId and flags) is kept after DELETE because the lockout needs it. Since the
+  2026-12-10 follow-ups the record is in the subject-rights export and erasure (below).
 
 ## Not covered (open)
 
-- An interview WebSocket already connected keeps running until it ends (at most the session limit); only new connections are refused.
+- An interview WebSocket already connected is stopped at a client message (follow-up 4 below). A socket that sends nothing keeps running until the
+  session limit, and nothing reaches the person on it until they speak.
 - Teams tab: a static launcher with no data; it opens the signed-in page, which is checked. The Teams bot is checked since the 2026-12-10 review fix: an event
   whose actor (directory tenant : aadObjectId) is deprovisioned gets the same 403 `BLOCKED` answer, is not forwarded to `teams-event`, and is logged as
   `subject_blocked` / `SCIM_DEPROVISIONED` with no subject. Same fail mode as the page (`SCIM:CHECK_UNAVAILABLE`, nobody blocked).
-- Invitations created later for a leaver (the daily scan from staffing rows) are not suppressed; a reviewer approves every send, and the person cannot sign in.
+- Invitations created later for a leaver: suppressed by the daily jobs since follow-up 1, except for an address that is neither the userName nor the
+  profile sign-in address, and except after an erasure removed both keys (follow-up 2). A reviewer still approves every send, and the person cannot sign in.
 - Groups are not provisioned (`GET /Groups` is an empty list). Roles still come from app roles in the token.
-- No rate limit on failed SCIM authentication (a 32+ character secret compared by digest); put a Cloudflare rate-limiting rule on `/scim/v2/*` if wanted.
+- Failed SCIM authentication is throttled per client address since follow-up 3. A Cloudflare rate-limiting rule on `/scim/v2/*` is still possible as an outer layer.
+- A deprovisioned person is refused on `/api/me/export` and `/api/me/erase` like everywhere else, so a leaver cannot run their own export or erasure. Their
+  request goes to the DPO; ATLAS has no admin route that runs another person's export or erasure (open, not built here).
 - No live Entra test. `LIBRARY_ROUTING=tenant` is exercised only against a fake namespace.
+
+## Follow-ups (2026-12-10)
+
+Code: `src/scim.js` (`invitationSuppressor`, `scimRecordFor`, `eraseScimRecordFor`, the bearer throttle, `lockoutWatch`), `src/maintenance.js`,
+`src/library.js` (`scanStaleSlice` skip), `src/outreach.js` (`daily` skip), `src/subject-rights.js`, `src/operate.js`, `src/ratelimit.js` (peek, the new
+limit), `src/worker.js` (the Interview object), `src/voice-runs.js` (end reason `subject_blocked`). Tests: `test/scim-followups.test.js`.
+
+1. **Daily scan suppression.** The six-month update scan and the staffing due dates skip a person whose SCIM record in `SCIM_TENANT` is deactivated or
+   deleted, matched by the same two keys the close uses: the userName, and the address of the profile row of their `tid:oid` (after DELETE erased the
+   names this is the only key). No invitation and no outreach row is written; the outreach daily result counts `scimSuppressed`. Only while SCIM is on
+   and only for invitations of `SCIM_TENANT`; other tenants and global routing (invitations without a tenant) are unchanged, like the close. This also
+   stops the six-month scan from re-creating, the next day, the invitations the deactivation dismissed (its duplicate check looks at open ones only).
+2. **Subject rights: tombstone, not deletion (decision to review).** The record (ATLAS id, objectId, userName, displayName, active, deleted, two times)
+   is the `scim` section of the export (`/api/me/export`, and the library privacy export). Erasure (`/api/me/erase` and the library privacy delete) erases
+   userName and displayName and keeps id, objectId, active, deleted and the times, whatever the state. Why not delete:
+   - a deprovisioned person: deleting the row un-blocks them (the check finds nothing). Keeping a pseudonymous objectId with a flag is necessary to
+     keep a leaver out, which is a security purpose the erasure right yields to; it holds no name or address.
+   - an active person: deleting the row would make Entra's later `PATCH active=false` on the id it holds a 404, so the leaver would never be locked out.
+     Their names are erased as expected.
+   Limits: while the person stays assigned in Entra, a later provisioning cycle can send the userName again (Entra is the employer's system; removing
+   the assignment stops it). After an erasure the daily suppression has no key left for that person (no name, no profile row). The SCIM audit lines keep
+   their keyed `subj=` pseudonym, as other audit lines keep ids.
+3. **Failed bearer throttle.** Each failed bearer (missing, wrong, malformed) counts in the INTERVIEW object named `scim:<salted hash of
+   CF-Connecting-IP>` (`ipHash`, LOG_SALT), fixed window of one clock hour, `RL_SCIM_BEARER_FAIL_HOUR` (default 20). Before the token is compared the
+   counter is only read (a new `peek` on `/api/limit`); at the limit the answer is 429 `Retry-After` with the SCIM error body and a `RATE:SCIM_BEARER`
+   log line, even for the right token from that address. A success is never counted. **Fail mode: open.** When the limiter cannot answer (no binding,
+   an error, any other status) the request goes on to the token check and `SCIM:LIMIT_UNAVAILABLE` is logged: the 32+ character secret is the control,
+   and blocking valid provisioning during a limiter outage would delay leaver lockouts. Risk to review: Entra's provisioning service shares source
+   addresses, so someone failing from a shared address could make Entra's own calls wait until the hour ends (Entra retries). Raise the limit or add a
+   Cloudflare rule if that is seen.
+4. **Running interview.** Built, because it needed no new signalling. The Interview object already knows the verified `tid:oid` of the socket and
+   already calls the tenant Library object. On each client message it pokes a watch that, at most once a minute (the first after one minute, because
+   the Worker checked the person at connect), runs the page's lockout check (same 60 s cache, same fail mode: a check that cannot run blocks nobody and
+   logs `SCIM:CHECK_UNAVAILABLE`). When the person is deprovisioned the session fails once with the `BLOCKED` message (code `voice-contract`, end reason
+   `subject_blocked`), which closes the socket; nothing is approved. Worst case after the store records the change: about two minutes, at the next
+   client message. A silent socket is not checked (no timer was added); it ends at the session limit. Pushing the change from the SCIM write to the
+   open socket would need the SCIM tenant object to find and signal every Interview object of that person, which is new cross-object signalling and was
+   not built.
 
 ## Test checklist (before enabling)
 
@@ -85,4 +127,6 @@ token the way `src/api-caller.js` does). Not built.
 3. The test person signs in: allowed. Remove them from the assignment and provision on demand: the next request is 403 `BLOCKED`, `/api/v1` and `/mcp` calls are refused, the audit shows `scim deactivate closed=N`.
 4. Re-assign, provision on demand: allowed again within 60 s.
 5. Delete the Entra account: `GET /scim/v2/Users/{id}` is 404 and the person is still refused.
-6. Check the Worker log for `SCIM:CHECK_UNAVAILABLE` (should be absent) and that no name or address appears in any `atlas_sec` line.
+6. Check the Worker log for `SCIM:CHECK_UNAVAILABLE` and `SCIM:LIMIT_UNAVAILABLE` (should be absent) and that no name or address appears in any `atlas_sec` line.
+7. With an interview running, remove the test person and provision on demand: the interview stops with the `BLOCKED` message within about two minutes of speaking.
+8. Send three wrong tokens with `RL_SCIM_BEARER_FAIL_HOUR=3` from one address: the fourth call is 429; Entra's own calls from other addresses still work.
