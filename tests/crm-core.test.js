@@ -198,3 +198,27 @@ test('probe outcome: how the page learns CRM status without admin rights', () =>
   assert.equal(C.probeStatus(502, { code: 'auth' }), 'on'); // configured but failing; the panel shows the code
   assert.equal(C.probeStatus(0, null), 'unknown');
 });
+
+// ATL-122: "Link to CRM account" next to the story's client field.
+const acct = (i, extra = {}) => ({ ref: { provider: 'hubspot', id: String(100 + i) }, name: 'Zebracorp ' + i, domain: 'zebra.example', industry: 'Insurance', country: 'France', ownerEmail: 'o@x.example', url: 'https://crm.example/' + i, ...extra });
+test('client link: shown only for roles that may read the CRM and only when it is on', () => {
+  assert.equal(C.showClientLink('presales', 'on'), true); assert.equal(C.showClientLink('reviewer', 'on'), true); assert.equal(C.showClientLink('admin', 'on'), true);
+  assert.equal(C.showClientLink('user', 'on'), false); assert.equal(C.showClientLink('external', 'on'), false);
+  assert.equal(C.showClientLink('presales', 'off'), false); assert.equal(C.showClientLink('presales', 'unknown'), false);
+});
+test('client link: results are bounded to 10, need a ref and a name, and show name · industry · country only', () => {
+  const body = { items: [...Array.from({ length: 14 }, (_, i) => acct(i)), { name: 'no ref' }, { ref: { provider: 'hubspot', id: '' }, name: 'empty id' }] };
+  assert.equal(C.cleanAccounts(body).length, 10);
+  assert.deepEqual(C.cleanAccounts({ items: [acct(1), { ref: { provider: 'x', id: '1' }, name: '' }] }).map(a => a.name), ['Zebracorp 1']);
+  assert.deepEqual(C.cleanAccounts(null), []); assert.deepEqual(C.cleanAccounts({ items: 'x' }), []);
+  assert.equal(C.accountLine(acct(1)), 'Zebracorp 1 · Insurance · France');
+  assert.equal(C.accountLine(acct(1, { industry: '', country: '' })), 'Zebracorp 1');
+  assert.doesNotMatch(C.accountLine(acct(1)), /crm\.example|o@x|zebra\.example|101/);
+});
+test('client link: choosing keeps only {provider,id}; the name is a suggestion for the editable field, empty field only', () => {
+  assert.deepEqual(C.linkFromAccount(acct(1), ''), { ref: { provider: 'hubspot', id: '101' }, name: 'Zebracorp 1', prefillName: 'Zebracorp 1', label: 'Linked to HubSpot account Zebracorp 1' });
+  assert.equal(C.linkFromAccount(acct(1), 'My own spelling').prefillName, '', 'a name the person typed is never replaced');
+  assert.equal(C.linkFromAccount(acct(1), '   ').prefillName, 'Zebracorp 1');
+  assert.equal(C.linkFromAccount({ name: 'x' }, ''), null); assert.equal(C.linkFromAccount(null, ''), null);
+  assert.equal(C.linkLabel({ provider: 'odoo', id: '5' }, ''), 'Linked to Odoo account'); assert.equal(C.linkLabel(null, 'x'), '');
+});

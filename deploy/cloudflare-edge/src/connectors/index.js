@@ -7,6 +7,7 @@ import hubspot from './hubspot.js';
 import odoo from './odoo.js';
 import rest from './rest.js';
 import { ConnectorError, notConfigured, val, withDefaults } from './http.js';
+import { GUID, SF_ID, NUMERIC_ID } from './model.js';
 
 export const PROVIDERS = Object.freeze({ dynamics, salesforce, hubspot, odoo, rest });
 const NAMES = Object.keys(PROVIDERS).join(', ');
@@ -34,6 +35,17 @@ export function crmClient(env = {}, deps = {}) {
   const s = crmStatus(env);
   if (s.status !== 'on') throw notConfigured(s.provider, s.needs);
   return PROVIDERS[s.provider].client(env, withDefaults(deps));
+}
+
+// ATL-122: a stored CRM account reference ({ provider, id }) is checked against the adapter's own id shape, so a crafted id never
+// reaches a later URL or query. Pure: no settings, no network, and a provider that is not the selected one is still known. The
+// generic REST adapter has no fixed id shape; it takes the same bounded printable text the normalised model keeps.
+const ID_SHAPE = { dynamics: v => GUID.test(v), salesforce: v => SF_ID.test(v), hubspot: v => NUMERIC_ID.test(v), odoo: v => NUMERIC_ID.test(v),
+  rest: v => v.length >= 1 && v.length <= 128 && !/[\u0000-\u001f\u007f]/.test(v) && v === v.trim() };
+export function validCrmRef(ref) {
+  if (!ref || typeof ref !== 'object' || Array.isArray(ref) || typeof ref.provider !== 'string' || typeof ref.id !== 'string') return null;
+  if (!Object.hasOwn(PROVIDERS, ref.provider) || !ID_SHAPE[ref.provider](ref.id)) return null;
+  return { provider: ref.provider, id: ref.id };
 }
 
 export { ConnectorError };

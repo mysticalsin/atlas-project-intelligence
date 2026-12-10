@@ -121,3 +121,8 @@ test('roleFrom survives validateState and importBackup',()=>{const p=filled();p.
  const out=E.validateState(JSON.parse(JSON.stringify(s)));assert.deepEqual(out.profiles[0].projects.map(x=>x.roleFrom),['profile','you']);
  const u=E.importBackup({format:'atlas-workspace',schema:4,profile:{name:'Imported',projects:JSON.parse(JSON.stringify([p,q]))}});assert.deepEqual(u.projects.map(x=>x.roleFrom),['profile','you']);
  const bad=JSON.parse(JSON.stringify(p));bad.roleFrom='<script>';assert.equal(E.cleanProject(bad).roleFrom,'');});
+
+test('ATL-122: a client CRM account ref survives cleaning only as a bounded {provider,id}; none adds no key',()=>{const p=filled();
+ p.client={name:'Zebracorp',location:'',contact:'',ref:{provider:'hubspot',id:'101',name:'x',url:'https://crm.example'}};assert.deepEqual(E.cleanProject(JSON.parse(JSON.stringify(p))).client,{name:'Zebracorp',location:'',contact:'',ref:{provider:'hubspot',id:'101'}});
+ for(const bad of [null,'x',[],{provider:'hubspot'},{provider:'',id:'1'},{provider:'hubspot',id:5}]){p.client={name:'Z',location:'',contact:'',ref:bad};assert.ok(!('ref' in E.cleanProject(JSON.parse(JSON.stringify(p))).client),JSON.stringify(bad));}
+ p.client={name:'Z',location:'',contact:''};assert.ok(!('ref' in E.cleanProject(JSON.parse(JSON.stringify(p))).client));});
