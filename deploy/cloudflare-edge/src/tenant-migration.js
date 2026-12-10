@@ -8,7 +8,9 @@
 //   copy       page by page, table by table (PLAN order), by internal fetches to the tenant object (system role, same Worker); cursor = last rowid
 //   finish     target side: rebuild the derived index, reset the vector backfill, write the chain-provenance row
 //   verify     per table: row count and an order-free content hash on both sides, plus both chains; the report says which tables differ
-// Rollback = set LIBRARY_ROUTING back to global and lift the read-only flag (unfreeze, admin, audited). The source is never deleted or emptied.
+// Rollback = set LIBRARY_ROUTING back to global and lift the read-only flag (unfreeze, operator admin, audited). The source is never deleted or emptied.
+// A run is valid only while the source stayed read-only: unfreeze turns running and verified runs into 'stale', restart freezes again and recopies.
+// The write routes need ATLAS_MIGRATION_ENABLED=1 and an admin of the operator tenant (migration-routes.js).
 import { PLAN, PLAN_BY_TABLE, NOT_COPIED, IMPORT_SQL, SQL, frozen, sealOf } from './migration-plan.js';
 import { sha256Hex, hmacHex, auditKey } from './audit-chain.js';
 import { TENANT_ID } from './authz.js';
@@ -43,7 +45,8 @@ function readPage(lib, entry, tid, after, limit, scoped = true) {
   if (!tableExists(lib, entry.table)) return { rows: [], last: after };
   const where = scoped ? ' AND (' + entry.scope + ')' : '';
   const params = scoped ? [after, tid, limit] : [after, limit];
-  const rows = lib.rows('SELECT rowid AS _rid, ' + entry.cols.join(', ') + ' FROM ' + entry.table + ' WHERE rowid > ?' + where + ' ORDER BY rowid LIMIT ?', ...params);
+  let rows = lib.rows('SELECT rowid AS _rid, ' + entry.cols.join(', ') + ' FROM ' + entry.table + ' WHERE rowid > ?' + where + ' ORDER BY rowid LIMIT ?', ...params);
+  if (entry.redact) rows = rows.map(r => ({ ...r, ...entry.redact })); // copied and hashed in the redacted form, on both sides
   return { rows, last: rows.length ? Number(rows[rows.length - 1]._rid) : after };
 }
 const stripRid = (entry, r) => Object.fromEntries(entry.cols.map(c => [c, r[c] ?? null]));
@@ -60,6 +63,10 @@ const addHex = (a, b) => ((BigInt('0x' + (a || '0')) + BigInt('0x' + (b || '0'))
 // ---- the target side (system role, inside the tenant object) ----
 const markerOf = lib => lib.rows("SELECT value FROM migration_state WHERE name = 'source'")[0]?.value ?? null;
 const refsCount = lib => Number(lib.rows('SELECT COUNT(*) AS n FROM refs')[0].n);
+const stateOf = (lib, name) => lib.rows('SELECT value FROM migration_state WHERE name = ?', name)[0]?.value ?? null;
+const auditCount = lib => Number(lib.rows('SELECT COUNT(*) AS n FROM audit')[0].n);
+// The first copied table (PLAN order) that holds any row, or null: one LIMIT 1 probe per table, so the check is bounded by the table count (30), never by data.
+const firstFilled = lib => { for (const e of PLAN) if (tableExists(lib, e.table) && lib.rows('SELECT 1 AS x FROM ' + e.table + ' LIMIT 1').length) return e.table; return null; };
 
 // body: { table, rows, sourceDb }. Refuses the whole page when any row does not belong to the tenant (the forwarded, verified tenant of this call).
 export function importRows(lib, user, body) {
@@ -69,8 +76,15 @@ export function importRows(lib, user, body) {
   if (!Array.isArray(b.rows) || b.rows.length > 500) throw fail(400, 'A page is at most 500 rows.');
   ensureTables(lib);
   const marker = markerOf(lib), source = String(b.sourceDb || 'global');
-  if (marker == null && refsCount(lib) > 0) throw codeError(409, 'TARGET_NOT_EMPTY', 'The tenant object already holds stories that are not from this migration. Nothing was written.');
+  if (marker == null) {
+    // Empty means every copied table is empty: INSERT OR REPLACE would otherwise overwrite same-key rows of a live tenant (profiles, bids, journey...) with older global ones.
+    const filled = firstFilled(lib);
+    if (filled) throw codeError(409, 'TARGET_NOT_EMPTY', `The tenant object already holds ${filled === 'refs' ? 'stories' : 'rows in ' + filled} that are not from this migration. Nothing was written.`);
+  }
   if (marker != null && marker !== source) throw codeError(409, 'TARGET_OTHER_SOURCE', 'The tenant object was filled from another source. Nothing was written.');
+  // A finished copy that has since served writes (any audit row after the finish) must not be overwritten by a re-copy of older global rows (rollback, then migrate again).
+  if (marker != null && stateOf(lib, 'finished') === '1' && auditCount(lib) > (Number(stateOf(lib, 'finished_n')) || 0)) throw codeError(409, 'TARGET_WRITTEN', 'The tenant object has been written to since its copy finished. Nothing was written; empty the tenant object first.');
+  if (entry.redact && b.rows.some(r => Object.entries(entry.redact).some(([c, v]) => obj(r)[c] !== v))) throw codeError(400, 'MIGRATION_REDACT', 'A row carries an author, note or reason that must be redacted. Nothing was written.');
   const rows = b.rows.map(r => obj(r));
   for (const r of rows) {
     const keys = Object.keys(r);
@@ -112,7 +126,7 @@ export function targetStatus(lib) {
   ensureTables(lib);
   const idx = tableExists(lib, 'ref_index') ? Number(lib.rows('SELECT COUNT(*) AS n FROM ref_index')[0].n) : 0;
   let chainOk = false; try { chainOk = lib.chainVerdict().ok === true; } catch { chainOk = false; }
-  return { source: markerOf(lib), empty: refsCount(lib) === 0 && markerOf(lib) == null, refs: refsCount(lib), refIndex: idx,
+  return { source: markerOf(lib), empty: firstFilled(lib) == null && markerOf(lib) == null, refs: refsCount(lib), refIndex: idx,
     finished: lib.rows("SELECT value FROM migration_state WHERE name = 'finished'")[0]?.value === '1', chainOk };
 }
 
@@ -138,7 +152,7 @@ export function finishTarget(lib, user, body) {
     const detail = JSON.stringify({ sourceDb: String(seal.sourceDb || 'global').slice(0, 64), sealedN: Number(seal.sealedN) || 0, sealedHead: String(seal.sealedHead || '').slice(0, 64), tenant: tid });
     lib.recorded(() => lib.log('library', 'atlas-migration', 'chain-provenance', detail));
   }
-  lib.housekeeping('migration', () => lib.exec(SQL.statePut, 'finished', '1'));
+  lib.housekeeping('migration', () => { lib.exec(SQL.statePut, 'finished', '1'); if (stateOf(lib, 'finished_n') == null) lib.exec(SQL.statePut, 'finished_n', String(auditCount(lib))); });
   return { complete: true };
 }
 
@@ -161,6 +175,8 @@ export function unfreeze(lib, user, reason) {
   if (!frozen(lib)) throw fail(409, 'The library is not read-only.');
   lib.recorded(() => lib.log('library', user.email, 'chain-unsealed', text));
   lib.housekeeping('migration', () => lib.exec(SQL.stateDel, 'read_only'));
+  // Once the source can be written, no copy or verification of it holds any more: running and verified runs become 'stale' (a new freeze, copy and verify are needed).
+  for (const r of lib.rows('SELECT tenant FROM migration_runs WHERE phase IN (' + [...ACTIVE, 'verified'].map(p => `'${p}'`).join(', ') + ')')) save(lib, r.tenant, 'stale', {}, '', STALE_NOTE);
   return { readOnly: false };
 }
 
@@ -168,6 +184,7 @@ const runRow = (lib, tid) => lib.rows('SELECT * FROM migration_runs WHERE tenant
 const view = r => r && ({ tenant: r.tenant, phase: r.phase, startedAt: r.started_at, updatedAt: r.updated_at, error: r.error || '', equal: parse(r.report, {}).equal ?? null });
 const save = (lib, tid, phase, cursor, report = '', error = '') => lib.housekeeping('migration', () => lib.exec(SQL.runSet, phase, JSON.stringify(cursor), lib.now(), report, error, tid));
 const ACTIVE = ['subjects', 'copy', 'finish', 'verify'];
+const STALE_NOTE ='The source was made writable after this run began; restart it (it freezes again and copies and verifies afresh).';
 
 export function listRuns(lib) {
   return { readOnly: frozen(lib), sealed: sealOf(lib), runs: lib.rows('SELECT * FROM migration_runs ORDER BY started_at, tenant').map(view) };
@@ -190,11 +207,14 @@ export function startRun(lib, user, tenant) {
 }
 // Puts a finished or failed run back to the start of the copy (idempotent: REPLACE by key). Used after a mismatch.
 // from 'verify': only the comparison runs again (after a repair); anything else starts over at the copy.
-export function restartRun(lib, tenant, from = 'subjects') {
+// A restart always freezes the source again (a no-op while it still is frozen), so the flag the caller reports is true; a 'stale' run (the source was
+// unfrozen) always recopies, because a comparison alone does not cover what the writable source did meanwhile.
+export function restartRun(lib, tenant, from = 'subjects', user = null) {
   const tid = lc(tenant), have = runRow(lib, tid);
   if (!have) throw fail(404, 'No migration for that tenant.');
   if (ACTIVE.includes(have.phase)) throw fail(409, 'That migration is still running.');
-  if (from === 'verify') save(lib, tid, 'verify', { i: 0, side: 's', after: 0, n: 0, sum: '0', tables: {} });
+  freeze(lib, user || { email: 'atlas-migration' });
+  if (from === 'verify' && have.phase !== 'stale') save(lib, tid, 'verify', { i: 0, side: 's', after: 0, n: 0, sum: '0', tables: {} });
   else lib.housekeeping('migration', () => { lib.exec(SQL.subjectsClear, tid); save(lib, tid, 'subjects', { after: 0 }); });
   return view(runRow(lib, tid));
 }
@@ -215,6 +235,7 @@ export async function migrationStep({ lib, env, budget }) {
   const run = lib.rows(`SELECT * FROM migration_runs WHERE phase IN ('subjects', 'copy', 'finish', 'verify') ORDER BY started_at, tenant LIMIT 1`)[0];
   if (!run) return { done: true, rows: 1, cursor: {}, out: { idle: true } };
   const tid = run.tenant, started = Date.now(), cur = parse(run.cursor, {}), seal = sealOf(lib) || {};
+  if (!frozen(lib)) { save(lib, tid, 'stale', {}, '', STALE_NOTE); return { done: lib.rows(`SELECT COUNT(*) AS n FROM migration_runs WHERE phase IN ('subjects', 'copy', 'finish', 'verify')`)[0].n === 0, rows: 1, cursor: {}, out: { tenant: tid, phase: 'stale' } }; } // never copy or verify a writable source
   let spent = 0;
   const room = () => spent < budget.rows && Date.now() - started < 8000;
   let phase = run.phase;

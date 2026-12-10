@@ -11,7 +11,8 @@ import { hmacHex } from '../src/audit-chain.js';
 import { memorySql } from '../test/sqlite.js';
 
 const A = 'abcdefab-cdef-4abc-8def-0123456789ab', B = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111', KEY = 'local-migration-key', STAMP = '2026-12-09T08:00:00.000Z';
-const routeEnv = { ORIGIN: 'https://atlas.local', CSRF_SECRET: 'local', LOG_SALT: KEY };
+// the switch and the operator tenant (A here) the migration write routes need
+const routeEnv = { ORIGIN: 'https://atlas.local', CSRF_SECRET: 'local', LOG_SALT: KEY, ATLAS_MIGRATION_ENABLED: '1', ATLAS_SYSTEM_TENANT: A };
 const rollback = process.argv.includes('--rollback');
 const story = title => ({ title, stage: 'Production', sector: 'Insurance', consultant: { name: 'Lee Chen', role: 'Data engineer' }, client: { name: 'Zebracorp', location: 'Lyon', contact: '' },
   details: { projectId: '', country: 'France', consultants: [], technologies: ['Python'], deliverables: [], serviceLines: ['Data & AI'], teamRoles: [], links: [] },
