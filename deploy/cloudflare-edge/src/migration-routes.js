@@ -13,6 +13,7 @@ import { deny } from './operate.js';
 import { libraryRouting } from './library-stub.js';
 import { touchRegistry } from './tenant-registry.js';
 import { TENANT_ID } from './authz.js';
+import { teamsTenantMismatch, TEAMS_TENANT_MISMATCH } from './teams.js';
 import { fail, obj } from './util.js';
 
 const lc = v => String(v ?? '').trim().toLowerCase();
@@ -50,6 +51,8 @@ export async function migrationAdminRoutes({ lib, method, parts, body, user, env
   if (!operator) throw codeError(403, 'MIGRATION_SCOPE', 'This deployment keeps every tenant in one library object and a migration freezes it for all of them. Only an admin of the operator tenant can run it.');
   if (!migrationEnabled(env)) throw codeError(409, 'MIGRATION_DISABLED', 'The migration is switched off on this deployment (ATLAS_MIGRATION_ENABLED is not 1).');
   if (rest[0] === 'unfreeze') return { body: migration.unfreeze(lib, user, b.reason) };
+  // F7 enforced: the move to tenant routing is refused while Teams points at another directory than the operator tenant.
+  if (teamsTenantMismatch(env)) throw codeError(409, 'TEAMS_TENANT_MISMATCH', TEAMS_TENANT_MISMATCH);
   if (libraryRouting(env) !== 'global') throw Object.assign(fail(409, 'Start the migration while LIBRARY_ROUTING is global: this object is the source.'), { code: 'MIGRATION_WRONG_ROUTING' });
   const tenant = lc(b.tenant);
   if (!TENANT_ID.test(tenant)) throw fail(400, 'A tenant id is required.');

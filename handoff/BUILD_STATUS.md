@@ -2064,3 +2064,9 @@ winloop.js:68 1
 - GitHub CI failed on `ccfae91` (two runs): `voice-stops.test.js` tests for the hung synthesis, the missing first token and the stalled talker. Cause: the test helper `until` waited a fixed number of event-loop turns (4000), while the code under test uses real 25 ms timers. On the CI runner the turns finished in about 20 ms, before the timer fired (CI durations 20.6 ms and 35 ms; local 24.8 ms and 50 ms).
 - Fix (tests only, no product change): `until` in `voice-stops.test.js`, `voice-observability.test.js` and `session.test.js` keeps its turn budget and also waits at least 1 s of wall time. Same idea as `untilReal` in `voice-stops-review.test.js`.
 - Evidence: shrinking the budget to 1500 turns reproduced the three CI failures locally (0 pass, 3 fail); with the fix the same emulation passes 3 of 3. Full edge suite: 1,780 tests, 1,776 pass, 0 fail, 4 skipped.
+
+## 2026-12-10: F7 residual enforced (Teams tenant must equal the operator tenant)
+- Decision by Tony: Atlas refuses Teams under tenant routing when `TEAMS_TENANT_ID` differs from `ATLAS_SYSTEM_TENANT`.
+- `src/teams.js`: `teamsTenantMismatch(env)` and the refusal text. `src/teams-routes.js`: in tenant routing, a mismatch answers 503 `TEAMS_TENANT_MISMATCH` on `/api/teams/messages` and `/teams/tab` before the body is read or any object opened; no id is echoed. `src/migration-routes.js`: with `TEAMS_TENANT_ID` set and different, `start` and `restart` answer 409 `TEAMS_TENANT_MISMATCH` and freeze nothing; `unfreeze` is unaffected. Global routing unchanged.
+- Tests (fail-first, 2 failing before the code): `test/teams.test.js` (the F7 test now uses equal ids; new mismatch test), `test/tenant-migration.test.js` (two new tests). Edge 1,783 tests, 1,779 pass, 0 fail, 4 skip; `dev/migrate-local.mjs` equal; `dev/restore-drill.mjs` 15 of 15.
+- Docs: `handoff/CONFIGURATION.md` Teams row, `handoff/decisions/ATL-107-108-tenant-stores.md` F7 section. Nothing deployed.

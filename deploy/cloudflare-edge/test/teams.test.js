@@ -322,11 +322,11 @@ test('vendored TeamsJS: @microsoft/teams-js 2.57.0 embedded byte for byte (pinne
 
 // Review finding F7 (checked, not reproduced as stated): in tenant routing the ingress writes to the ATLAS_SYSTEM_TENANT object by design. A
 // verified activity can only come from the ONE directory TEAMS_TENANT_ID (check 8), so no other tenant's Teams event can reach a wrong object:
-// it is refused before any store is opened.
+// it is refused before any store is opened. Since 2026-12-10 (Tony) tenant routing also requires TEAMS_TENANT_ID == ATLAS_SYSTEM_TENANT.
 test('F7: in tenant routing a Teams event from any directory other than TEAMS_TENANT_ID is refused before a store is opened; the configured directory reaches the system tenant object', async () => {
   resetBotKeyCache();
   const names = [];
-  const { env, seen } = stack({ ...ON, LIBRARY_ROUTING: 'tenant' });
+  const { env, seen } = stack({ ...ON, ATLAS_SYSTEM_TENANT: TID, LIBRARY_ROUTING: 'tenant' });
   const inner = env.LIBRARY;
   env.LIBRARY = { idFromName: n => n, get: name => { names.push(name); return inner.get(name); } };
   const OTHER = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111';
@@ -336,6 +336,29 @@ test('F7: in tenant routing a Teams event from any directory other than TEAMS_TE
   assert.deepEqual(names, [], 'no object was opened');
   const ok = await post(env, activity({ type: 'installationUpdate', action: 'add', id: 'own-1', text: undefined }));
   assert.equal(ok.status, 200);
-  assert.deepEqual(names, ['tenant:' + ATLAS_TENANT]);
-  assert.equal(seen[0].tenant, ATLAS_TENANT);
+  assert.deepEqual(names, ['tenant:' + TID]);
+  assert.equal(seen[0].tenant, TID);
+});
+
+// F7 residual, decided by Tony 2026-12-10: the ingress writes tenant:<ATLAS_SYSTEM_TENANT> and the migration moves teams_conversations
+// to tenant:<TEAMS_TENANT_ID>, one object only when the ids are equal. In tenant routing a mismatch stops the whole Teams surface.
+test('F7 enforced: in tenant routing, TEAMS_TENANT_ID different from ATLAS_SYSTEM_TENANT is a 503 TEAMS_TENANT_MISMATCH before verification or any object', async () => {
+  resetBotKeyCache();
+  const names = [];
+  const { env, seen } = stack({ ...ON, LIBRARY_ROUTING: 'tenant' }); // ON: TEAMS_TENANT_ID is TID, ATLAS_SYSTEM_TENANT is ATLAS_TENANT
+  const inner = env.LIBRARY;
+  env.LIBRARY = { idFromName: n => n, get: name => { names.push(name); return inner.get(name); } };
+  const r = await post(env, activity({ type: 'installationUpdate', action: 'add', id: 'own-2', text: undefined }));
+  assert.equal(r.status, 503);
+  const body = await r.json();
+  assert.equal(body.code, 'TEAMS_TENANT_MISMATCH');
+  assert.doesNotMatch(JSON.stringify(body), new RegExp(TID + '|' + ATLAS_TENANT), 'neither tenant id is echoed');
+  assert.deepEqual(names, [], 'no object was opened'); assert.equal(seen.length, 0);
+  const tab = await teamsRoutes(new Request(ORIGIN + '/teams/tab'), env, {}, { teamsJs: 'x' });
+  assert.equal(tab.status, 503); assert.equal((await tab.json()).code, 'TEAMS_TENANT_MISMATCH');
+  // Case and spaces do not count as a difference; global routing keeps one object, so a difference is allowed there.
+  for (const e of [{ ...ON, LIBRARY_ROUTING: 'tenant', ATLAS_SYSTEM_TENANT: ' ' + TID.toUpperCase() + ' ' }, { ...ON }, { ...ON, LIBRARY_ROUTING: 'global' }]) {
+    const t = await teamsRoutes(new Request(ORIGIN + '/teams/tab'), e, {}, { teamsJs: 'x' });
+    assert.equal(t.status, 200, JSON.stringify(e.LIBRARY_ROUTING));
+  }
 });

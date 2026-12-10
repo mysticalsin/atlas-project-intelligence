@@ -309,6 +309,23 @@ test('F2a: start, restart and unfreeze are refused unless ATLAS_MIGRATION_ENABLE
   assert.equal((await asUser('/start', { tenant: A }, { w, env: { ...routeEnv, ATLAS_MIGRATION_ENABLED: '1' } })).status, 200, 'exactly 1 switches it on');
 });
 
+test('F7 enforced: with Teams configured, start and restart are refused 409 TEAMS_TENANT_MISMATCH unless TEAMS_TENANT_ID equals ATLAS_SYSTEM_TENANT, and nothing is frozen', async () => {
+  const w = await fixture();
+  const other = { ...routeEnv, TEAMS_TENANT_ID: B };
+  for (const path of ['/start', '/restart']) {
+    const r = await asUser(path, { tenant: A }, { w, env: other });
+    assert.equal(r.status, 409, path); assert.equal((await r.json()).code, 'TEAMS_TENANT_MISMATCH');
+  }
+  assert.equal(frozen(w.global), false, 'a refused start froze nothing');
+  assert.notEqual((await (await asUser('/unfreeze', { reason: 'x' }, { w, env: other })).json()).code, 'TEAMS_TENANT_MISMATCH', 'unfreeze is never blocked by this check');
+  assert.equal((await asUser('/start', { tenant: A }, { w, env: { ...routeEnv, TEAMS_TENANT_ID: ' ' + A.toUpperCase() } })).status, 200, 'equal ids (case and spaces ignored) start');
+});
+
+test('F7 enforced: without Teams (no TEAMS_TENANT_ID) the migration starts as before', async () => {
+  const w = await fixture();
+  assert.equal((await asUser('/start', { tenant: A }, { w })).status, 200);
+});
+
 test('F2a: the write routes need an admin of the operator tenant; no operator configured means nobody (the no-Entra sandbox is allowed)', async () => {
   const w = await fixture();
   const b = await asUser('/start', { tenant: B }, { w, tenant: B });

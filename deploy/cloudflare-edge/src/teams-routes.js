@@ -5,7 +5,7 @@
 // BLOCKED_EXTERNAL; no other Worker response depends on any TEAMS_* var.
 // The bot never sends on its own: events are verified (teams.js), forwarded to the LibraryStore system word
 // `teams-event` (which dedupes and applies them), and a card action is answered in the HTTP 200 invoke response.
-import { verifyBotActivity, teamsClient, messageCard, teamsStatus, botAppId } from './teams.js';
+import { verifyBotActivity, teamsClient, messageCard, teamsStatus, botAppId, teamsTenantMismatch, TEAMS_TENANT_MISMATCH } from './teams.js';
 import { str } from './util.js';
 import { TENANT_ID, tenantEnforced } from './authz.js';
 import { TEAMS_JS } from '../teams/vendor/teams-js.mjs';
@@ -29,6 +29,8 @@ export async function teamsRoutes(request, env = {}, { waitUntil = p => p } = {}
   void waitUntil; // nothing runs after the response: the invoke answer is part of it
   if (!configured(env)) return json({ error: 'Teams is not connected.', status: 'BLOCKED_EXTERNAL',
     reason: 'Teams is not connected: tenant app, bot credentials and TEAMS_* settings are missing.', needs: NEEDS }, 503);
+  // F7 enforced: in tenant routing the whole Teams surface stops on a tenant mismatch, before any body is read or object opened.
+  if (String(env.LIBRARY_ROUTING ?? '').trim().toLowerCase() === 'tenant' && teamsTenantMismatch(env)) return json({ error: TEAMS_TENANT_MISMATCH, code: 'TEAMS_TENANT_MISMATCH' }, 503);
   const url = new URL(request.url);
   if (url.pathname === '/teams/tab' && request.method === 'GET') return await tab(env, teamsJs);
   if (url.pathname === '/api/teams/messages' && request.method === 'POST') return messages(request, env, fetcher);
