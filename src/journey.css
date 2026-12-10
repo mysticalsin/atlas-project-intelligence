@@ -65,7 +65,23 @@ option.muted{color:var(--g5)}
 .studio-history li{border-top:1px solid var(--line, #2a2a36);padding:8px 0}
 .studio-test-banner{margin:0 0 12px;padding:8px 14px;border:2px solid var(--y);border-radius:12px;font-weight:700;letter-spacing:.04em;display:flex;gap:12px;align-items:center;justify-content:space-between}
 .spark{height:28px;width:120px;margin:0;gap:2px}
-@media(max-width:800px){.studio-work,.studio-grid{grid-template-columns:1fr}.studio-top{display:block}}
+/* Personality and skills (ATL-115). Segmented radio groups (native radios, visually a row of pills) and a skills list. No new colours or animation. */
+.studio-seg{border:0;padding:0;margin:0 0 10px;min-width:0}
+.studio-seg legend{font-weight:600;padding:0;margin:0 0 4px}
+.studio-seg-opts{display:flex;flex-wrap:wrap;gap:6px}
+.studio-seg-opt{position:relative;display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border:1px solid var(--line, #2a2a36);border-radius:999px;cursor:pointer}
+.studio-seg-opt input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.studio-seg-opt:has(input:checked){border-color:var(--p);box-shadow:inset 0 0 0 1px var(--p);font-weight:600}
+.studio-seg-opt:has(input:focus-visible){outline:2px solid var(--p);outline-offset:2px}
+.studio-skills{list-style:none;padding:0;margin:8px 0}
+.studio-skill{border-top:1px solid var(--line, #2a2a36);padding:10px 0}
+.studio-skill-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.studio-skill-head .studio-radio{flex:1 1 220px;min-height:40px;font-weight:600}
+.studio-skill-actions{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}
+.studio-skill-actions .btn,#studioAddSkill,#studioPersonalityOn,#studioPersonalityOff{min-height:40px}
+.studio-skill-edit{border-left:2px solid var(--p);padding-left:12px;margin:8px 0}
+#studioSkillCount{margin:14px 0 4px;font-size:14px}
+@media(max-width:800px){.studio-work,.studio-grid{grid-template-columns:1fr}.studio-top{display:block}.studio-skill-actions .btn{flex:1 1 auto}}
 
 /* Admin motion tokens and interaction polish (ATL-78). Admin views and the shared confirm dialog only: the orb, the sculpture and the voice view are untouched.
    Only transform and opacity animate (the details height is the one progressive-enhancement exception). The global prefers-reduced-motion rule in styles.css

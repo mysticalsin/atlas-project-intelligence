@@ -59,6 +59,8 @@ A config is one JSON document (schema 1, at most 32 KiB). Version 0 is derived f
 | `talker.model`, `talker.temperature`, `talker.maxTokens` | Talker | allowlist; 0.2–0.9; 120–400 |
 | `language.mode` | Follow the consultant's language, or stay in the session language | `follow` \| `stay` |
 | `turnEngine` | Turn detection | `classic` \| `flux-en` (after ATL-73) |
+| `personality` (optional, ATL-115) | Five dials the server renders into fixed sentences, in a PERSONALITY block after CHALLENGE | `challenge` gentle\|balanced\|firm\|rigorous, `warmth` low\|medium\|high, `directness` soft\|clear\|blunt, `pace` relaxed\|steady\|brisk, `humour` none\|light; no free text; absent = today's prompt |
+| `skills` (optional, ATL-115) | Interview techniques (never actions), in a SKILLS block after PERSONALITY; built-ins are references, custom rows hold text | ≤ 12 rows; `name` ≤ 40, `when` ≤ 200, `instructions` ≤ 600, one line each; enabled skills ≤ 3,600 prompt characters; see `ATL-115-personality-skills.md` |
 
 **Locked guardrails.** These are assembled server-side, always placed after the editable text, and never stored in a config:
 

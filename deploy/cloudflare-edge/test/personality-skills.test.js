@@ -308,6 +308,7 @@ test('API: the overview carries the library (built-ins, dials with sentences, pr
   assert.ok(r.body.library.dials.challenge.every(d => typeof d.label === 'string'));
   assert.deepEqual(r.body.library.presets.map(p => p.id), ['challenging']);
   assert.equal(r.body.library.limits.skills, 12);
+  assert.deepEqual(r.body.library.scenarios, { base: 8, personality: 3 });
 });
 
 test('API: a preset creates an open DRAFT (never published) on the active version; an unknown preset is 400; a non-admin is refused', async () => {

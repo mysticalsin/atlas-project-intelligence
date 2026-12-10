@@ -11,7 +11,7 @@ import { sameTenant } from './authz.js';
 import { aiOff, aiOffError } from './kill-switches.js';
 import { normalize, languageNote } from './languages.js';
 import { talkerMessages } from './session.js';
-import { SCENARIOS, scenariosFor, checkReply } from './studio-scenarios.js';
+import { SCENARIOS, PERSONALITY_SCENARIOS, scenariosFor, checkReply } from './studio-scenarios.js';
 import { assertTalkerCanCarry } from './talker-capacity.js';
 import { DEFAULT_V0, MAX_CONFIG_BYTES, VOICE_ALLOWLIST, TALKER_ALLOWLIST, TURN_ENGINES, validate, hashConfig, canonical, assembleParts, assembleOpeningParts, assemble, applyPreset, library, PRESETS } from './interaction.js';
 
@@ -104,7 +104,7 @@ async function overview(lib, user) {
   const active = activeOf(lib);
   const cfg = await configOf(lib, active.version);
   return { active: { ...active, hash: cfg ? cfg.hash : await defaultHash() }, v0Hash: await defaultHash(), versions, drafts: rows.map(listView),
-    allowlists: { voices: VOICE_ALLOWLIST, talkers: TALKER_ALLOWLIST, turnEngines: TURN_ENGINES }, library: library() };
+    allowlists: { voices: VOICE_ALLOWLIST, talkers: TALKER_ALLOWLIST, turnEngines: TURN_ENGINES }, library: { ...library(), scenarios: { base: SCENARIOS.length, personality: PERSONALITY_SCENARIOS.length } } };
 }
 async function versionView(lib, raw) {
   if (!/^\d+$/.test(raw)) throw fail(400, 'A version is a whole number.');
