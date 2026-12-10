@@ -37,7 +37,7 @@ test('integrationsReport: a graph row with a status and setting NAMES only; the 
   assert.deepEqual(integrationsReport({ DIRECTORY_SOURCE: 'graph' }).graph, { status: 'BLOCKED_EXTERNAL', needs: ['GRAPH_TENANT', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET'] });
   assert.deepEqual(integrationsReport(GRAPH).graph, { status: 'on', needs: [] });
   assert.equal(JSON.stringify(integrationsReport(GRAPH)).includes('GRAPH-SECRET-VALUE'), false);
-  assert.deepEqual(Object.keys(integrationsReport({})), ['crm', 'teams', 'directory', 'graph']);
+  assert.deepEqual(Object.keys(integrationsReport({})), ['crm', 'teams', 'directory', 'graph', 'provisioning']); // provisioning: the SCIM row (ATL-125b part 1)
 });
 
 test('GET /api/admin/integrations carries the graph row and makes no network call', async () => {
