@@ -1,6 +1,6 @@
 # ATL-125b part 1: SCIM 2.0 provisioning (leaver lockout)
 
-Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests; follow-ups in `test/scim-followups.test.js`, 18 tests). Provider verified: NO. Nothing here has run against a real Entra tenant.
+Status: built and locally verified (`deploy/cloudflare-edge/test/scim.test.js`, 42 tests; follow-ups and review fixes in `test/scim-followups.test.js`, 25 tests). Provider verified: NO. Nothing here has run against a real Entra tenant.
 Code: `deploy/cloudflare-edge/src/scim.js` (endpoint, lockout check, tenant store), wired in `app.js` (two delimited blocks), `api-wiring.js`,
 `library-routes.js`, `library.js` (table and index names) and `connectors/routes.js` (the `provisioning` row).
 
@@ -85,7 +85,7 @@ token the way `src/api-caller.js` does). Not built.
 ## Follow-ups (2026-12-10)
 
 Code: `src/scim.js` (`invitationSuppressor`, `scimRecordFor`, `eraseScimRecordFor`, the bearer throttle, `lockoutWatch`), `src/maintenance.js`,
-`src/library.js` (`scanStaleSlice` skip), `src/outreach.js` (`daily` skip), `src/subject-rights.js`, `src/operate.js`, `src/ratelimit.js` (peek, the new
+`src/library.js` (`scanStaleSlice` skip), `src/outreach.js` (`daily` skip), `src/subject-rights.js`, `src/operate.js`, `src/ratelimit.js` (the new
 limit), `src/worker.js` (the Interview object), `src/voice-runs.js` (end reason `subject_blocked`). Tests: `test/scim-followups.test.js`.
 
 1. **Daily scan suppression.** The six-month update scan and the staffing due dates skip a person whose SCIM record in `SCIM_TENANT` is deactivated or
@@ -93,28 +93,35 @@ limit), `src/worker.js` (the Interview object), `src/voice-runs.js` (end reason 
    names this is the only key). No invitation and no outreach row is written; the outreach daily result counts `scimSuppressed`. Only while SCIM is on
    and only for invitations of `SCIM_TENANT`; other tenants and global routing (invitations without a tenant) are unchanged, like the close. This also
    stops the six-month scan from re-creating, the next day, the invitations the deactivation dismissed (its duplicate check looks at open ones only).
+   Review fix (2026-12-10): the keys are read once per job step into a Set (two statements whatever the number of candidates, using the profile
+   index expressions; past 20,000 keys per statement each candidate is an indexed lookup instead). The staffing CSV import and the webhook trigger
+   use the same suppressor (the webhook then answers 200 `{ invited: false, scimSuppressed: 1 }` and still records staffing). A key that an active,
+   non-deleted record holds as its userName (a rehire, a recycled UPN) is never suppressed.
 2. **Subject rights: tombstone, not deletion (decision to review).** The record (ATLAS id, objectId, userName, displayName, active, deleted, two times)
-   is the `scim` section of the export (`/api/me/export`, and the library privacy export). Erasure (`/api/me/erase` and the library privacy delete) erases
-   userName and displayName and keeps id, objectId, active, deleted and the times, whatever the state. Why not delete:
+   is the `scim` section of the export (`/api/me/export`, and the library privacy export). Erasure (`/api/me/erase` and the library privacy delete) keeps
+   id, objectId, active, deleted and the times and erases the displayName. Review fix (2026-12-10): while the record is active and not deleted the
+   userName is kept too. Entra finds the record with `userName eq` before it patches; with no match it POSTs a create, which is a 409 on the existing
+   objectId, so the deactivation would never land. Keeping it is necessary for the lockout (a security purpose). Once deprovisioned or deleted, an
+   erasure erases the userName as well, and a `userName eq ""` filter matches nothing. Why not delete:
    - a deprovisioned person: deleting the row un-blocks them (the check finds nothing). Keeping a pseudonymous objectId with a flag is necessary to
      keep a leaver out, which is a security purpose the erasure right yields to; it holds no name or address.
    - an active person: deleting the row would make Entra's later `PATCH active=false` on the id it holds a 404, so the leaver would never be locked out.
-     Their names are erased as expected.
+     Their displayName is erased; the userName stays while they are active (above).
    Limits: while the person stays assigned in Entra, a later provisioning cycle can send the userName again (Entra is the employer's system; removing
-   the assignment stops it). After an erasure the daily suppression has no key left for that person (no name, no profile row). The SCIM audit lines keep
+   the assignment stops it). After the erasure of a deprovisioned person the suppression has no key left for them (no name, no profile row). The SCIM audit lines keep
    their keyed `subj=` pseudonym, as other audit lines keep ids.
 3. **Failed bearer throttle.** Each failed bearer (missing, wrong, malformed) counts in the INTERVIEW object named `scim:<salted hash of
-   CF-Connecting-IP>` (`ipHash`, LOG_SALT), fixed window of one clock hour, `RL_SCIM_BEARER_FAIL_HOUR` (default 20). Before the token is compared the
-   counter is only read (a new `peek` on `/api/limit`); at the limit the answer is 429 `Retry-After` with the SCIM error body and a `RATE:SCIM_BEARER`
-   log line, even for the right token from that address. A success is never counted. **Fail mode: open.** When the limiter cannot answer (no binding,
-   an error, any other status) the request goes on to the token check and `SCIM:LIMIT_UNAVAILABLE` is logged: the 32+ character secret is the control,
-   and blocking valid provisioning during a limiter outage would delay leaver lockouts. Risk to review: Entra's provisioning service shares source
-   addresses, so someone failing from a shared address could make Entra's own calls wait until the hour ends (Entra retries). Raise the limit or add a
-   Cloudflare rule if that is seen.
+   CF-Connecting-IP>` (`ipHash`, LOG_SALT), fixed window of one clock hour, `RL_SCIM_BEARER_FAIL_HOUR` (default 20). Review fix (2026-12-10): the token
+   is compared first. A valid bearer is never throttled and never reaches the limiter, because Entra's provisioning service shares source addresses
+   and failures by anyone else must not delay leaver lockouts. A failed bearer consumes the limiter; over the limit it gets 429 `Retry-After` with the
+   SCIM error body and a `RATE:SCIM_BEARER` line instead of 401. A success is never counted. The shared limiter is unchanged (the earlier `peek` was
+   removed). **Fail mode: open.** When the limiter cannot answer (no binding, an error, any other status) a failed bearer gets 401 and
+   `SCIM:LIMIT_UNAVAILABLE` is logged: the 32+ character secret is the control, and the throttle only reduces noise.
 4. **Running interview.** Built, because it needed no new signalling. The Interview object already knows the verified `tid:oid` of the socket and
    already calls the tenant Library object. On each client message it pokes a watch that, at most once a minute (the first after one minute, because
    the Worker checked the person at connect), runs the page's lockout check (same 60 s cache, same fail mode: a check that cannot run blocks nobody and
-   logs `SCIM:CHECK_UNAVAILABLE`). When the person is deprovisioned the session fails once with the `BLOCKED` message (code `voice-contract`, end reason
+   logs `SCIM:CHECK_UNAVAILABLE`). Review fix (2026-12-10): a check with no answer within 5 s (`WATCH_TIMEOUT_MS`) counts as one that could not run,
+   and the watch always frees itself for the next check. When the person is deprovisioned the session fails once with the `BLOCKED` message (code `voice-contract`, end reason
    `subject_blocked`), which closes the socket; nothing is approved. Worst case after the store records the change: about two minutes, at the next
    client message. A silent socket is not checked (no timer was added); it ends at the session limit. Pushing the change from the SCIM write to the
    open socket would need the SCIM tenant object to find and signal every Interview object of that person, which is new cross-object signalling and was
@@ -129,4 +136,4 @@ limit), `src/worker.js` (the Interview object), `src/voice-runs.js` (end reason 
 5. Delete the Entra account: `GET /scim/v2/Users/{id}` is 404 and the person is still refused.
 6. Check the Worker log for `SCIM:CHECK_UNAVAILABLE` and `SCIM:LIMIT_UNAVAILABLE` (should be absent) and that no name or address appears in any `atlas_sec` line.
 7. With an interview running, remove the test person and provision on demand: the interview stops with the `BLOCKED` message within about two minutes of speaking.
-8. Send three wrong tokens with `RL_SCIM_BEARER_FAIL_HOUR=3` from one address: the fourth call is 429; Entra's own calls from other addresses still work.
+8. Send three wrong tokens with `RL_SCIM_BEARER_FAIL_HOUR=3` from one address: the fourth wrong call is 429; the right token from that address and Entra's own calls still work.
