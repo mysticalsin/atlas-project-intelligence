@@ -161,7 +161,7 @@ function createStudio(){
   const sec=(title,...kids)=>h('section',{class:'studio-sec'},[h('h3',{text:title}),...kids]);
   form.append(
    sec('Persona and tone',textBox('persona.style','How Atlas speaks',{max:1500,rows:6}),textBox('persona.challenge','Probing style',{max:1200,rows:5}),textBox('persona.situations','Extra situations (one per line, before the locked ones)',{max:800,rows:3})),
-   sec('Interview phases',textBox('phases.order','Order of the interview (use {interview_minutes} for the length)',{max:1500,rows:6})),
+   personalitySec(),sec('Interview phases',textBox('phases.order','Order of the interview (use {interview_minutes} for the length)',{max:1500,rows:6})),
    sec('Opening',textBox('opening.invitation','Opening invitation',{max:600,rows:4}),
     h('details',{open:'open'},[h('summary',{text:'Greetings, one per language'}),...LANGS.map(l=>textBox('greetings.'+l,'Greeting ('+l+')',{max:160,line:true}))]),
     h('details',{open:'open'},[h('summary',{text:'Welcome back, one per language'}),...LANGS.map(l=>textBox('welcomeBack.'+l,'Welcome back ('+l+')',{max:160,line:true}))])));
@@ -181,6 +181,89 @@ function createStudio(){
   form.disabled=!!frozen();
   return form;
  }
+
+  /* -- personality and skills (ATL-115): dials as segmented radio groups, skills as interview techniques that switch on and off. Built-ins are read-only (copy to customise);
+        custom skills edit in place on the draft paths, so counters and the server's inline errors work like every other field. A skill is never an action. -- */
+ const lib=()=>(ov&&ov.library)||{skills:[],dials:{},presets:[],limits:{skills:12},scenarios:{base:8,personality:3}};
+ const DIAL_LABELS=[['challenge','Challenge'],['warmth','Warmth'],['directness','Directness'],['pace','Pace'],['humour','Humour']];
+ const DIAL_START={challenge:'balanced',warmth:'medium',directness:'clear',pace:'steady',humour:'none'};
+ const openSkills=new Set();
+ const skillRows=()=>Array.isArray(draft&&draft.data.skills)?draft.data.skills:[];
+ const builtinOf=id=>lib().skills.find(x=>x.id===id);
+ const evalCount=()=>{const n=lib().scenarios||{base:8,personality:3};return n.base+(draft&&(draft.data.personality||skillRows().some(x=>x&&x.enabled===true))?n.personality:0);};
+ function freeId(){const used=new Set(skillRows().map(x=>x&&x.id));let n=1;while(used.has('custom-'+n))n++;return 'custom-'+n;}
+ function dialGroup(key,label){
+  const path='personality.'+key,opts=lib().dials[key]||[],err=h('div',{class:'studio-issue'});slots.set(path,err);
+  const wrap=h('fieldset',{class:'studio-seg field','data-dial':key},[h('legend',{text:label})]),row=h('div',{class:'studio-seg-opts'}),help=h('p',{class:'tiny muted','data-dial-help':key});
+  const upd=()=>{const o=opts.find(x=>x.value===getp(draft.data,path));help.textContent=o?o.help:'';};
+  for(const o of opts){const r=h('input',{type:'radio',name:idOf(path),value:o.value,'data-path':path});r.checked=getp(draft.data,path)===o.value;
+   r.addEventListener('change',()=>{if(r.checked){setp(draft.data,path,o.value);upd();edited();}});row.append(h('label',{class:'studio-seg-opt'},[r,h('span',{text:o.label})]));}
+  upd();wrap.append(row,help,err);return wrap;
+ }
+ function skillItem(x,i,real){
+  const b=real&&x.builtin===true?builtinOf(x.id):null,src=real?(b||x):x,name=src.name||'(unnamed skill)',custom=real&&!b;
+  const li=h('li',{class:'studio-skill','data-skill':real?x.id:x.id}),box=h('input',{type:'checkbox','data-path':'skills.'+i+'.enabled','aria-label':'Use the skill '+name});
+  box.checked=real&&x.enabled===true;
+  box.addEventListener('change',()=>{
+   if(real){x.enabled=box.checked;edited();paintSkillCount();return;}
+   if(box.checked){draft.data.skills=skillRows().concat([{id:x.id,builtin:true,enabled:true}]);edited();paintPersonality();}
+  });
+  const head=h('div',{class:'studio-skill-head'},[h('label',{class:'studio-radio'},[box,h('span',{text:' '+name})]),h('span',{class:'pill',text:custom?'Custom':'Built in'})]);
+  const rowErr=h('div',{class:'studio-issue'});if(real)slots.set('skills.'+i,rowErr);
+  const kids=[head,h('p',{class:'tiny muted',text:'Use when: '+(src.when||'')})];
+  if(!custom){
+   kids.push(h('details',{},[h('summary',{text:'View the instructions'}),h('pre',{class:'studio-json',text:src.instructions})]));
+   if(real){const copy=h('button',{type:'button',class:'btn',text:'Copy to customise','aria-label':'Copy the skill '+name+' to customise it'});
+    copy.addEventListener('click',()=>{
+     if(skillRows().length>=(lib().limits.skills||12)){msg('There is no room for another skill.','error');return;}
+     const used=new Set(skillRows().map(r=>r&&r.id)),names=new Set(skillRows().map(r=>String((r&&(r.name||(builtinOf(r.id)||{}).name))||'').toLowerCase()));
+     let id=x.id+'-copy',n=2;while(used.has(id))id=x.id+'-copy-'+(n++);
+     let nm=(b.name+' (copy)').slice(0,40);for(let k=2;names.has(nm.toLowerCase());k++)nm=(b.name.slice(0,30)+' (copy '+k+')').slice(0,40);
+     const row={id,name:nm,when:b.when,instructions:b.instructions,enabled:true};
+     x.enabled=false;skillRows().splice(i+1,0,row);openSkills.add(id);edited();paintPersonality(sf('skills.'+(i+1)+'.name'));
+     msg('Copied. The built-in is switched off so the copy replaces it.');
+    });
+    kids.push(h('div',{class:'studio-skill-actions'},[copy]));}
+  }else{
+   const edit=h('button',{type:'button',class:'btn','aria-expanded':openSkills.has(x.id)?'true':'false',text:openSkills.has(x.id)?'Done':'Edit','aria-label':(openSkills.has(x.id)?'Close the editor for ':'Edit the skill ')+name});
+   const del=h('button',{type:'button',class:'btn',text:'Delete','aria-label':'Delete the skill '+name});
+   edit.addEventListener('click',()=>{if(openSkills.has(x.id))openSkills.delete(x.id);else openSkills.add(x.id);paintPersonality();});
+   del.addEventListener('click',()=>ask({get isConnected(){return !!el.addSkill&&el.addSkill.isConnected;},focus(){if(el.addSkill)el.addSkill.focus();}},'Delete this skill?','"'+name+'" is removed from this draft. Published versions are not affected.',()=>{
+    skillRows().splice(i,1);openSkills.delete(x.id);if(!skillRows().length)delete draft.data.skills;edited();paintPersonality();if(el.addSkill)el.addSkill.focus();}));
+   kids.push(h('div',{class:'studio-skill-actions'},[edit,del]));
+   if(openSkills.has(x.id))kids.push(h('div',{class:'studio-skill-edit'},[textBox('skills.'+i+'.name','Name',{max:40,line:true}),textBox('skills.'+i+'.when','When to use it',{max:200,rows:2}),textBox('skills.'+i+'.instructions','Instructions',{max:600,rows:4})]));
+  }
+  kids.push(rowErr);li.append(...kids);return li;
+ }
+ const sf=path=>'#'+idOf(path);
+ function paintSkillCount(){if(el.skillCount){const on=skillRows().filter(x=>x&&x.enabled===true).length;el.skillCount.textContent='Skills ('+on+' on, '+skillRows().length+' of '+(lib().limits.skills||12)+' used)';}if(el.evaluate)el.evaluate.textContent='Run evaluation · '+evalCount()+' scenarios';}
+ function paintPersonality(focusSel){
+  for(const k of [...slots.keys()])if(k==='personality'||k==='skills'||k.startsWith('personality.')||k.startsWith('skills.'))slots.delete(k);
+  const L=lib(),max=L.limits.skills||12,have=draft.data.personality&&typeof draft.data.personality==='object';
+  const kids=[h('h3',{text:'Personality and skills'}),h('p',{class:'tiny muted',text:'How firmly and warmly Atlas interviews, and the interview techniques she uses. None of this gives her new powers: she still cannot record, publish, approve or grant access, and she never pressures anyone to share what they cannot.'})];
+  const perr=h('div',{class:'studio-issue'});slots.set('personality',perr);
+  if(have){
+   const wrap=h('div',{id:'studioDials'});for(const [k,label] of DIAL_LABELS)wrap.append(dialGroup(k,label));
+   const off=h('button',{type:'button',class:'btn',id:'studioPersonalityOff',text:'Remove personality (back to today)'});
+   off.addEventListener('click',()=>{delete draft.data.personality;edited();paintPersonality();if(el.personalityOn)el.personalityOn.focus();});
+   kids.push(wrap,off,perr);
+  }else{
+   const on=h('button',{type:'button',class:'btn',id:'studioPersonalityOn',text:'Set a personality'});el.personalityOn=on;
+   on.addEventListener('click',()=>{draft.data.personality=clone(DIAL_START);edited();paintPersonality('input[name="'+idOf('personality.challenge')+'"]:checked');});
+   kids.push(h('p',{class:'tiny'},[document.createTextNode('No personality set: Atlas behaves exactly as today. ')]),on,perr);
+  }
+  el.skillCount=h('h4',{id:'studioSkillCount',role:'status'});
+  const list=h('ul',{class:'studio-skills',id:'studioSkills'}),have2=new Set(skillRows().map(x=>x&&x.id));
+  skillRows().forEach((x,i)=>{if(x&&typeof x==='object')list.append(skillItem(x,i,true));});
+  for(const b of L.skills)if(!have2.has(b.id))list.append(skillItem({id:b.id,name:b.name,when:b.when,instructions:b.instructions,builtinRef:true},skillRows().length,false));
+  const serr=h('div',{class:'studio-issue'});slots.set('skills',serr);
+  el.addSkill=h('button',{type:'button',class:'btn',id:'studioAddSkill',text:'Add a skill'});el.addSkill.disabled=skillRows().length>=max;
+  el.addSkill.addEventListener('click',()=>{if(skillRows().length>=max)return;const id=freeId();draft.data.skills=skillRows().concat([{id,name:'',when:'',instructions:'',enabled:true}]);openSkills.add(id);edited();paintPersonality(sf('skills.'+(skillRows().length-1)+'.name'));});
+  kids.push(el.skillCount,h('p',{class:'tiny muted',text:'Interview techniques only. Built-in skills are read-only: copy one to change it. Switch a skill off to leave it out of the prompt.'}),list,serr,el.addSkill);
+  el.pbox.replaceChildren(...kids);paintSkillCount();paintIssues();
+  if(focusSel){const t=el.pbox.querySelector(focusSel);if(t)t.focus();}
+ }
+ function personalitySec(){el.pbox=h('section',{class:'studio-sec',id:'studioPersonality'});paintPersonality();return el.pbox;}
 
   /* -- preview, simulate, evaluation -- */
  function parts(list){
@@ -229,12 +312,13 @@ function createStudio(){
  function sync(){
   const st=view.status,has=!!draft,off=!!frozen(),isBusy=busy();
   if(el.form)el.form.disabled=off||isBusy||st==='published';
-  if(el.newBtn)el.newBtn.disabled=off||isBusy;if(el.openBtn)el.openBtn.disabled=off||isBusy;
+  if(el.newBtn)el.newBtn.disabled=off||isBusy;if(el.openBtn)el.openBtn.disabled=off||isBusy;for(const b of (el.presetBtns||[]))b.disabled=off||isBusy;
   if(!el.save)return;
   if(el.status)el.status.textContent=has?'Draft '+dname(draft.id)+' (from v'+draft.baseVersion+') · '+statusText():'No draft open.';
   el.save.disabled=off||st!=='dirty';
   el.validate.disabled=off||!has||!['dirty','idle','saved','validated','evaluated','publishable'].includes(st);
   el.evaluate.disabled=off||!['validated','evaluated','publishable'].includes(st);
+  el.evaluate.textContent='Run evaluation · '+evalCount()+' scenarios';
   el.publish.disabled=off||!canPublish(view)||modelBlocked()||publishIssues.length>0;
   el.discard.disabled=off||!has||isBusy||st==='published'||st==='loading';
   el.tryLive.textContent=sandboxSupported?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
@@ -317,11 +401,11 @@ function createStudio(){
   preview=null;evalRes=null;publishIssues=[];issues={errors:[],warnings:view0.warnings||[]};simEarlier=[];
   step({type:'loaded'});paintAll();paintIssues();
  }
- async function newDraft(){
+ async function newDraft(preset){
   if(busy())return;
   if(unsaved()){msg('Save or discard the open draft first. Unsaved edits would be lost.','error');return;}
   const d=draft;el.newBtn.disabled=true;
-  try{const r=await api('/admin/studio/drafts',{method:'POST',body:{baseVersion:ov.active.version}});if(draft!==d)return;await openDraft(r);}
+  try{const r=await api('/admin/studio/drafts',{method:'POST',body:preset?{baseVersion:ov.active.version,preset:preset.id}:{baseVersion:ov.active.version}});if(draft!==d)return;await openDraft(r);if(preset)msg('Draft created from the '+preset.label+' preset. Validate and run the evaluation before publishing.');}
   catch(e){msg(e.message||'The draft could not be created.','error');}
   sync();
  }
@@ -339,6 +423,8 @@ function createStudio(){
   for(const v of [...ov.versions.map(x=>x.version),0])if(v!==a.version)sel.append(h('option',{value:String(v),text:v===0?'v0 (built-in default)':'v'+v}));
   el.rbGo.disabled=!!frozen()||!sel.options.length;
   el.newBtn.textContent='Create draft from v'+a.version;el.newBtn.disabled=!!frozen()||busy();
+  el.presets.replaceChildren(...((ov.library&&ov.library.presets)||[]).map(pr=>{const b=h('button',{type:'button',class:'btn',id:'studioPreset-'+pr.id,'aria-label':'Start a draft from preset: '+pr.label+'. '+pr.description,text:'Start a draft from preset: '+pr.label});b.addEventListener('click',()=>newDraft(pr));return b;}));
+  el.presetBtns=[...el.presets.children];for(const b of el.presetBtns)b.disabled=!!frozen()||busy();
   const open=(ov.drafts||[]).filter(d=>d.status==='open');
   el.resume.replaceChildren(...(open.length?[h('label',{for:'studioOpen',class:'tiny',text:'Open drafts'}),(()=>{const s=h('select',{id:'studioOpen'},open.map(d=>h('option',{value:d.id,text:dname(d.id)+' (from v'+d.baseVersion+')'})));return s;})(),(()=>{const b=h('button',{type:'button',class:'btn',id:'studioResume',text:'Open draft'});el.openBtn=b;b.disabled=!!frozen()||busy();b.addEventListener('click',()=>resume(document.getElementById('studioOpen').value));return b;})()]:[]));
  }
@@ -375,8 +461,8 @@ function createStudio(){
  function skeleton(){
   el.banner=h('p',{id:'studioBanner',class:'studio-banner',role:'status'});
   el.frozenBox=h('div',{id:'studioFrozen',role:'status'});
-  el.newBtn=h('button',{type:'button',class:'btn primary',id:'studioNew',text:'Create draft'});el.newBtn.addEventListener('click',newDraft);
-  el.resume=h('span',{class:'studio-resume'});
+  el.newBtn=h('button',{type:'button',class:'btn primary',id:'studioNew',text:'Create draft'});el.newBtn.addEventListener('click',()=>newDraft());
+  el.resume=h('span',{class:'studio-resume'});el.presets=h('span',{class:'studio-row'});
   el.rbVersion=h('select',{id:'studioRollbackVersion','aria-label':'Version to roll back to'});el.rbReason=h('input',{type:'text',id:'studioRollbackReason','aria-label':'Reason for the rollback (required)',placeholder:'Reason (required, up to 200 characters)'});
   el.rbGo=h('button',{type:'button',class:'btn',id:'studioRollbackGo',text:'Roll back…'});el.rbGo.addEventListener('click',rollbackGo);el.rbMsg=h('p',{class:'tiny',role:'status'});
   el.rb=h('details',{id:'studioRollback',class:'studio-rollback'},[h('summary',{text:'Roll back ▾'}),h('p',{class:'tiny muted',text:'Takes effect on the next interview; interviews in progress keep their version.'}),el.rbVersion,el.rbReason,el.rbGo,el.rbMsg]);
@@ -391,7 +477,7 @@ function createStudio(){
   el.actions=h('div',{class:'panel studio-actions',hidden:'hidden'},[h('div',{class:'studio-row'},[el.save,el.validate,el.evaluate,el.tryLive,h('label',{class:'tiny'},[el.consult,document.createTextNode(' consultant experience')]),el.discard]),
    h('div',{class:'studio-row'},[el.note,el.publish]),el.gate,el.evalOut,el.issues,el.error,el.msg]);
   el.history=h('section',{class:'panel',id:'studioHistory'});
-  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.resume,el.rb])]),el.work,el.actions,el.history);
+  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.presets,el.resume,el.rb])]),el.work,el.actions,el.history);
  }
  skeleton();
  return {el:root,async show(b){

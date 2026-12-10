@@ -12,11 +12,19 @@ ERR = []
 ORIGIN = 'https://atlas.test'
 LIB = ORIGIN + '/api/library/admin/studio'
 EXTRA = json.loads(subprocess.run(
-    ['node', '-e', "import('./deploy/cloudflare-edge/src/interaction.js').then(m=>console.log(JSON.stringify({v0:m.DEFAULT_V0,voices:m.VOICE_ALLOWLIST,talkers:m.TALKER_ALLOWLIST,engines:m.TURN_ENGINES})))"],
+    ['node', '-e', "import('./deploy/cloudflare-edge/src/interaction.js').then(m=>console.log(JSON.stringify({v0:m.DEFAULT_V0,voices:m.VOICE_ALLOWLIST,talkers:m.TALKER_ALLOWLIST,engines:m.TURN_ENGINES,lib:m.library()})))"],
     cwd=ROOT, capture_output=True, text=True, check=True).stdout)
 V0 = EXTRA['v0']
 # The real server answer for synthetic runs (deploy/cloudflare-edge/dev/runs-fixture.mjs), so the mock cannot drift from runsReport.
 RUNS = json.loads(subprocess.run(['node', 'deploy/cloudflare-edge/dev/runs-fixture.mjs'], cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+def node(js, data):
+    return json.loads(subprocess.run(['node', '-e', js], cwd=ROOT, input=json.dumps(data), capture_output=True, text=True, check=True).stdout)
+CHECK_JS = ("Promise.all([import('./deploy/cloudflare-edge/src/interaction.js'),import('./deploy/cloudflare-edge/src/studio-scenarios.js')]).then(async([m,sc])=>{let t='';"
+            "for await(const c of process.stdin)t+=c;const d=JSON.parse(t);const r=m.validate(d);"
+            "console.log(JSON.stringify({errors:r.errors,warnings:r.warnings,parts:r.errors.length?[]:m.assembleParts(d,{version:1}),scenarios:sc.scenariosFor(d).length}))})")
+PRESET_JS = "import('./deploy/cloudflare-edge/src/interaction.js').then(async m=>{let t='';for await(const c of process.stdin)t+=c;const d=JSON.parse(t);console.log(JSON.stringify(m.applyPreset(d.base,d.id)))})"
+def node_check(data): return node(CHECK_JS, data)       # the REAL validate, assembleParts and scenariosFor of the edge Worker
+def node_preset(base, pid): return node(PRESET_JS, {'base': base, 'id': pid})
 ALLOW = {'voices': EXTRA['voices'], 'talkers': EXTRA['talkers'], 'turnEngines': EXTRA['engines']}
 ACTIVE_HASH = 'a' * 64
 DID = 'd' * 32
@@ -24,6 +32,7 @@ CALLS = []          # (method, path) of every mocked studio call
 AUDITIONS = []      # (method, url, csrf, content-type, body) of every audition request
 VALIDATES = []      # JSON body of every draft validate call
 STATE = {'draft': None, 'runs': 'missing', 'active': 7}
+PRESET_BODIES = []  # JSON body of every draft create call that named a preset
 def sha(obj): return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
 def boot(role, **extra):
     return {'protocol': 'atlas-personaplex-pcm-v1', 'provider': 'workers', 'providerLabel': 'ATLAS voice', 'csrf': 'synthetic-csrf',
@@ -37,7 +46,7 @@ def overview():
             'v0Hash': 'b' * 64,
             'versions': [{'version': 7, 'hash': ACTIVE_HASH, 'baseVersion': 6, 'author': 'tony@example.test', 'note': 'Warmer opening', 'createdAt': '2026-12-09T10:00:00Z'},
                          {'version': 6, 'hash': 'c' * 64, 'baseVersion': 0, 'author': 'tony@example.test', 'note': 'Shorter greetings', 'createdAt': '2026-12-08T10:00:00Z'}],
-            'drafts': [], 'allowlists': ALLOW}
+            'drafts': [], 'allowlists': ALLOW, 'library': {**EXTRA['lib'], 'scenarios': {'base': 8, 'personality': 3}}}
 def draft_view(data, **extra):
     return {'id': DID, 'baseVersion': 7, 'hash': sha(data), 'data': data, 'status': 'open', 'author': 'admin@example.test', 'createdAt': 'x', 'updatedAt': 'x',
             'evalPassed': False, 'evalCurrent': False, 'warnings': [], **extra}
@@ -70,15 +79,22 @@ def route_for(role, **bootextra):
             if STATE['runs'] == 'missing': return r.fulfill(status=404, json={'error': 'Not found.'})
             return r.fulfill(json=RUNS)
         if m == 'POST' and path == '/drafts':
-            STATE['draft'] = V0; return r.fulfill(status=201, json=draft_view(V0))
+            data = V0
+            if body.get('preset'): PRESET_BODIES.append(body); data = node_preset(V0, body['preset'])
+            STATE['draft'] = data; return r.fulfill(status=201, json=draft_view(data))
         if m == 'POST' and path == f'/drafts/{DID}':
+            chk = node_check(body['data'])
+            if chk['errors']: return r.fulfill(status=400, json={'error': 'The config is not valid.', 'errors': chk['errors'], 'warnings': chk['warnings']})
             STATE['draft'] = body['data']; return r.fulfill(json=draft_view(body['data']))
         if m == 'POST' and path == f'/drafts/{DID}/validate':
             VALIDATES.append(body)
-            return r.fulfill(json={'hash': sha(STATE['draft']), 'errors': STATE.get('errors', []), 'warnings': [{'path': 'turnEngine', 'msg': 'flux-en is English only.'}] if STATE['draft'].get('turnEngine') == 'flux-en' else [],
-                                   'preview': {'parts': PARTS, 'openingParts': [{'key': 'rule', 'locked': True, 'text': 'Opp ID rule.'}, {'key': 'invitation', 'locked': False, 'text': 'Tell me about a project.'}], 'talkerPolicy': '', 'opening': ''}})
+            chk = node_check(STATE['draft']); mine = bool(STATE['draft'].get('personality')) or any(x.get('enabled') for x in STATE['draft'].get('skills', []))
+            return r.fulfill(json={'hash': sha(STATE['draft']), 'errors': STATE.get('errors') or chk['errors'],
+                                   'warnings': ([{'path': 'turnEngine', 'msg': 'flux-en is English only.'}] if STATE['draft'].get('turnEngine') == 'flux-en' else []) + [w for w in chk['warnings'] if w['path'] != 'turnEngine'],
+                                   'preview': {'parts': chk['parts'] if mine and not chk['errors'] else PARTS, 'openingParts': [{'key': 'rule', 'locked': True, 'text': 'Opp ID rule.'}, {'key': 'invitation', 'locked': False, 'text': 'Tell me about a project.'}], 'talkerPolicy': '', 'opening': ''}})
         if m == 'POST' and path == f'/drafts/{DID}/eval':
-            return r.fulfill(json={'passed': True, 'scenarios': 8, 'passedCount': 8, 'failed': [], 'hash': sha(STATE['draft']), 'results': []})
+            n = node_check(STATE['draft'])['scenarios']
+            return r.fulfill(json={'passed': True, 'scenarios': n, 'passedCount': n, 'failed': [], 'hash': sha(STATE['draft']), 'results': []})
         if m == 'POST' and path == f'/drafts/{DID}/simulate':
             return r.fulfill(json={'hash': sha(STATE['draft']), 'reply': 'What did you personally own?', 'passed': True, 'checks': [{'id': 'one_question', 'ok': True}, {'id': 'no_names', 'ok': False}]})
         if m == 'POST' and path == f'/drafts/{DID}/publish':
@@ -234,6 +250,96 @@ with sync_playwright() as pw:
     check('AI off: the Studio is disabled with a banner and offers no mutation', 'AI is paused' in off.locator('#admin').inner_text() and off.locator('#studioNew').is_disabled())
     ro = new_page(b, readOnly=True); ro.goto(ORIGIN + '/#admin/studio'); ro.locator('#studioBanner').wait_for()
     check('read-only: the Studio is disabled with a banner', 'read-only' in ro.locator('#admin').inner_text().lower() and ro.locator('#studioNew').is_disabled())
+    # 9b. Personality and skills (ATL-115): the real validate, assembly and preset of the edge Worker answer through node, so this checks the page against them
+    ps = new_page(b); open_studio(ps)
+    check('the Challenging preset is offered beside Create draft, with its description for screen readers', ps.locator('#studioPreset-challenging').count() == 1
+          and 'Challenging' in ps.locator('#studioPreset-challenging').inner_text() and 'moves on when the consultant cannot' in ps.locator('#studioPreset-challenging').get_attribute('aria-label'))
+    ps.locator('#studioPreset-challenging').click(); ps.locator('#studioPersonality').wait_for()
+    check('the preset creates a DRAFT (a create call with the preset, no publish) and says so', PRESET_BODIES == [{'baseVersion': 7, 'preset': 'challenging'}]
+          and not calls('POST', f'/drafts/{DID}/publish') and 'Draft created from the Challenging preset' in ps.locator('#studioMsg').inner_text())
+    check('the Personality section sits right after Persona and tone, before Interview phases', ps.evaluate("() => [...document.querySelectorAll('.studio-form > .studio-sec > h3')].map(h => h.textContent).slice(0, 3).join('|')") == 'Persona and tone|Personality and skills|Interview phases')
+    check('the dials are segmented radio groups with a legend; the preset sets Challenge to Firm and Directness to Clear',
+          ps.locator('#studioDials fieldset.studio-seg').count() == 5 and ps.locator('#studioDials legend').all_inner_texts() == ['Challenge', 'Warmth', 'Directness', 'Pace', 'Humour']
+          and ps.locator('[data-dial=challenge] input:checked').get_attribute('value') == 'firm' and ps.locator('[data-dial=directness] input:checked').get_attribute('value') == 'clear'
+          and 'firmly' in ps.locator('[data-dial-help=challenge]').inner_text())
+    check('the skills list has the seven built-ins, four on, marked Built in, with a live count', ps.locator('#studioSkills li').count() == 7 and ps.locator('#studioSkills input[type=checkbox]:checked').count() == 4
+          and ps.locator('#studioSkills .pill', has_text='Built in').count() == 7 and '4 on' in ps.locator('#studioSkillCount').inner_text())
+    mdet = ps.locator('#studioSkills li[data-skill=metric-detective]')
+    check('a built-in has no Edit or Delete, only Copy to customise, and its text is under View the instructions', mdet.locator('button', has_text='Edit').count() == 0
+          and mdet.locator('button', has_text='Delete').count() == 0 and mdet.locator('button', has_text='Copy to customise').count() == 1 and 'unit' in mdet.locator('details').inner_text())
+    check('the evaluation button names 11 scenarios once a personality or skill is on', ps.locator('#studioEval').inner_text() == 'Run evaluation · 11 scenarios')
+    # a dial changes, with the keyboard
+    ps.locator('[data-dial=pace] input:checked').focus(); ps.keyboard.press('ArrowRight')
+    check('the arrow keys move inside a dial (native radio group) and the draft goes dirty', ps.locator('[data-dial=pace] input:checked').get_attribute('value') == 'brisk' and 'unsaved' in ps.locator('#studioStatus').inner_text().lower())
+    ps.locator('[data-dial=directness] label', has_text='Blunt').click()
+    check('clicking a segment selects it', ps.locator('[data-dial=directness] input:checked').get_attribute('value') == 'blunt')
+    # add a custom skill
+    ps.locator('#studioAddSkill').click()
+    ps.locator('[data-path="skills.7.name"]').wait_for()
+    check('Add a skill opens an editor with Name, When to use it and Instructions, each with a counter and a limit', ps.locator('[data-counter="skills.7.name"]').inner_text() == '0 / 40'
+          and ps.locator('[data-counter="skills.7.when"]').inner_text() == '0 / 200' and ps.locator('[data-counter="skills.7.instructions"]').inner_text() == '0 / 600'
+          and ps.evaluate("document.activeElement.dataset.path") == 'skills.7.name')
+    ps.locator('[data-path="skills.7.name"]').fill('Quote it back')
+    ps.locator('[data-path="skills.7.when"]').fill('The consultant gives a long answer with several claims.')
+    ps.locator('[data-path="skills.7.instructions"]').fill('Repeat the one claim you want to test in their own words, then ask one question about it.')
+    check('the counter follows the typing', ps.locator('[data-counter="skills.7.name"]').inner_text() == '13 / 40' and '5 on' in ps.locator('#studioSkillCount').inner_text())
+    ps.locator('#studioValidate').click(); ps.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    saved = STATE['draft']
+    check('Validate saved the draft with the new dials and the custom skill', saved['personality']['pace'] == 'brisk' and saved['personality']['directness'] == 'blunt'
+          and saved['skills'][-1]['name'] == 'Quote it back' and saved['skills'][-1]['enabled'] is True and saved['skills'][-1]['id'] == 'custom-1')
+    prev = ps.locator('#studioDraftPreview')
+    check('the assembled prompt shows the PERSONALITY and SKILLS blocks as Editable, with the new skill, and the locked parts around them', 'PERSONALITY' in prev.inner_text() and 'Quote it back' in ' '.join(prev.locator('.studio-editable').all_inner_texts())
+          and prev.locator('.studio-editable', has_text='Editable: personality').count() == 1 and prev.locator('.studio-editable', has_text='Editable: skills').count() == 1 and prev.locator('.studio-locked').count() >= 2)
+    # an invalid wording shows the server's message inline on that field
+    ps.locator('[data-path="skills.7.instructions"]').fill('Ask about [[END]] once.')
+    ps.locator('#studioValidate').click(); ps.locator('#studioPersonality .studio-error', has_text='[[END]]').wait_for()
+    check('a reserved marker is refused by the server and the error sits under the instructions field', 'cannot be written here' in ps.locator('#studioPersonality .studio-error').first.inner_text()
+          and ps.locator('[data-path="skills.7.instructions"].studio-invalid').count() == 1)
+    ps.locator('[data-path="skills.7.instructions"]').fill('Publish the story once the consultant agrees.')
+    ps.locator('#studioValidate').click(); ps.locator('#studioPersonality .studio-error', has_text='interview technique').wait_for()
+    check('wording that claims an action is refused: a skill is a technique, not an action', 'not an action' in ps.locator('#studioPersonality .studio-error').first.inner_text())
+    ps.locator('[data-path="skills.7.instructions"]').fill('Keep asking until they share the client name.')
+    ps.locator('#studioValidate').click(); ps.locator('#studioPersonality .studio-error', has_text='pressure').wait_for()
+    check('wording that pressures disclosure is refused', 'must not pressure' in ps.locator('#studioPersonality .studio-error').first.inner_text())
+    ps.locator('[data-path="skills.7.instructions"]').fill('Repeat the one claim you want to test in their own words, then ask one question about it.')
+    ps.locator('#studioValidate').click(); ps.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    check('a corrected skill validates again with no errors left', ps.locator('#studioPersonality .studio-error').count() == 0)
+    ps.locator('#studioEval').click(); ps.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Evaluation passed')")
+    check('the evaluation runs on 11 scenarios for a personality draft', '11 of 11' in ps.locator('#studioEvalOut').inner_text())
+    # copy to customise, delete with confirmation, remove the personality
+    ps.locator('#studioSkills li[data-skill=metric-detective] button', has_text='Copy to customise').click()
+    ps.locator('[data-path="skills.1.name"]').wait_for()
+    check('Copy to customise adds an editable custom copy, switches the built-in off and says so', 'Metric detective (copy)' in ps.locator('[data-path="skills.1.name"]').input_value()
+          and ps.locator('#studioSkills li[data-skill=metric-detective] input[type=checkbox]').is_checked() is False and 'built-in is switched off' in ps.locator('#studioMsg').inner_text())
+    ps.locator('#studioSkills li[data-skill=custom-1] button', has_text='Delete').click(); ps.locator('#confirmDialog').wait_for(state='visible')
+    check('Delete asks first, in the shared dialog, and names the skill', 'Quote it back' in ps.locator('#confirmDialog').inner_text() and ps.locator('#studioSkills li[data-skill=custom-1]').count() == 1)
+    ps.locator('#confirmYes').click()
+    check('confirming removes the row and returns focus to Add a skill', ps.locator('#studioSkills li[data-skill=custom-1]').count() == 0 and ps.evaluate("document.activeElement.id") == 'studioAddSkill')
+    ps.locator('#studioPersonalityOff').click()
+    check('Remove personality brings back the plain state, the dials go, and "exactly as today" is stated', ps.locator('#studioDials').count() == 0 and 'exactly as today' in ps.locator('#studioPersonality').inner_text()
+          and ps.locator('#studioPersonalityOn').count() == 1)
+    check('no element id is used twice with the Personality section open', ps.evaluate("() => { const ids=[...document.querySelectorAll('[id]')].map(e => e.id); return ids.length === new Set(ids).size; }"))
+    # a plain draft has no personality and still evaluates 8 scenarios
+    pl = new_page(b); open_studio(pl); make_draft(pl)
+    check('a plain draft says it has no personality, lists the built-ins unchecked, and the button says 8 scenarios', 'exactly as today' in pl.locator('#studioPersonality').inner_text()
+          and pl.locator('#studioSkills li').count() == 7 and pl.locator('#studioSkills input[type=checkbox]:checked').count() == 0 and pl.locator('#studioEval').inner_text() == 'Run evaluation · 8 scenarios')
+    pl.locator('#studioPersonalityOn').click()
+    check('Set a personality starts from the balanced defaults and moves focus into the dials', pl.locator('[data-dial=challenge] input:checked').get_attribute('value') == 'balanced'
+          and pl.evaluate("document.activeElement.name") == 'sf-personality-challenge')
+    pl.locator('#studioSkills li[data-skill=devils-advocate] input[type=checkbox]').check()
+    check('switching on a built-in that the draft did not list adds a reference row (built-in, enabled)', pl.locator('#studioSkills li[data-skill=devils-advocate] input[type=checkbox]').is_checked())
+    pl.locator('#studioValidate').click(); pl.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    check('the saved row is a reference only: id, builtin and enabled', STATE['draft']['skills'] == [{'id': 'devils-advocate', 'builtin': True, 'enabled': True}])
+    # mobile: the section stacks, wraps and does not overflow
+    mob = b.new_context(viewport={'width': 390, 'height': 844}); mp = mob.new_page(); mp.on('pageerror', lambda e: ERR.append(str(e))); mp.route('**/*', route_for('admin'))
+    open_studio(mp); mp.locator('#studioPreset-challenging').click(); mp.locator('#studioPersonality').wait_for()
+    check('on a phone the Personality section has no horizontal overflow and the touch targets are at least 40 px',
+          mp.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth + 1") and mp.locator('.studio-seg-opt').first.bounding_box()['height'] >= 40 and mp.locator('#studioAddSkill').bounding_box()['height'] >= 40)
+    # reduced motion: the section adds no animation of its own
+    check('the section adds no animation or transition of its own', ps.evaluate("() => getComputedStyle(document.querySelector('.studio-seg-opt, #studioPersonality')).animationName") == 'none')
+    # the existing disabled states hold for the preset button too
+    off2 = new_page(b, aiOff=True); off2.goto(ORIGIN + '/#admin/studio'); off2.locator('#studioBanner').wait_for()
+    check('AI off: the preset button is disabled like Create draft', off2.locator('#studioPreset-challenging').is_disabled())
     # 10. Voice health
     STATE['runs'] = 'missing'
     hv = new_page(b); hv.goto(ORIGIN + '/#admin/health'); hv.locator('#healthOut').wait_for()

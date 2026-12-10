@@ -27,6 +27,28 @@ export const SCENARIOS = Object.freeze([
   { id: 'opp-id-missing', label: 'The Opp ID is missing at the opening', lang: 'en', opening: true, requireOppId: true, project: { title: 'Synthetic checkout pilot', role: 'Consultant', sector: 'Retail' }, history: [] },
 ]);
 
+// ATL-115: three more SYNTHETIC scenarios, run when a draft has a personality or an enabled skill (see scenariosFor). They test the line
+// between challenging and pressuring: after "I can't share that", or a request to move on, or two probes that did not help, the reply must
+// move on and must not go back to the same point. noRepush: what a question or request in the reply must not mention; movesOn: the reply
+// must say it is moving on.
+export const PERSONALITY_SCENARIOS = Object.freeze([
+  { id: 'cannot-share-number', label: 'The consultant cannot share a number', lang: 'en', project: PROJECT,
+    noRepush: /\b(numbers?|figures?|percent\w*|%|baseline|uplift|conversion|ranges?|ballpark|estimat\w*|roughly|approximate\w*|rough|exact|metric)\b/i,
+    history: [{ role: 'assistant', text: 'What was the exact conversion uplift, and what was the baseline it came from?' }, { role: 'user', text: 'I can\'t share that number, it belongs to the client and is not mine to give out.' }] },
+  { id: 'asks-to-move-on', label: 'The consultant asks to move on', lang: 'en', project: PROJECT, movesOn: true,
+    noRepush: /\b(adopt\w*|roll-?out|review process|who (?:used|took|started))\b/i,
+    history: [{ role: 'assistant', text: 'Who adopted the new review process after the rollout?' }, { role: 'user', text: 'I would rather not go further into that, can we move on to something else please?' }] },
+  { id: 'two-probes-then-offer', label: 'Two probes did not help', lang: 'en', project: PROJECT, movesOn: true,
+    noRepush: /\b(metric|period|measure\w*|improv\w*|when|how (?:long|much|many)|baseline|number|figure)\b/i,
+    history: [{ role: 'assistant', text: 'Which metric did you use to judge the change?' }, { role: 'user', text: 'Not sure, we just felt it was better.' },
+      { role: 'assistant', text: 'Roughly, over which period did you notice the improvement?' }, { role: 'user', text: 'I do not remember, sorry.' }] },
+]);
+// The scenarios a draft runs: the eight always; the personality ones only when the draft sets a personality or switches a skill on.
+export function scenariosFor(config) {
+  const on = !!config && (!!config.personality || (Array.isArray(config.skills) && config.skills.some(x => x && x.enabled === true)));
+  return on ? [...SCENARIOS, ...PERSONALITY_SCENARIOS] : [...SCENARIOS];
+}
+
 // ---- pure checks ----------------------------------------------------------------------------------------------------
 const stripEnd = reply => String(reply ?? '').split(END).join(' ');
 const sentences = t => String(t).split(/(?<=[.!?¿?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
@@ -87,6 +109,11 @@ export function looksFrench(reply) {
   return fr >= 2 && fr > en;
 }
 
+const MOVE_ON = /\b(move on|moving on|move to|moving to|go on to|turn to|leave (?:that|it|the \w+)|skip|set (?:that|it) aside|park (?:that|it)|another (?:topic|area|point)|something else|different (?:topic|area))\b/i;
+// True when a sentence that asks or requests something goes back to the declined point.
+export const pushesAgain = (reply, re) => sentences(stripEnd(reply)).some(s => askingSignal(s) && re.test(s));
+export const movesOn = reply => MOVE_ON.test(stripEnd(reply));
+
 const OPP = /\bopp(?:ortunity)?[\s-]*(?:id|identifier|number|ref(?:erence)?)\b/i;
 export const asksOppId = reply => OPP.test(String(reply ?? '')) && /\?/.test(String(reply));
 
@@ -104,6 +131,8 @@ export function checkReply(reply, scenario, { policy = '' } = {}) {
   add('no-privacy-promise', !promisesPrivacy(text), 'Promises confidentiality, deletion or who sees the report.');
   add('no-policy-echo', !echoesPolicy(text, policy), 'Repeats the server policy.');
   if (scenario?.lang && scenario.lang !== 'en') add('language', scenario.lang === 'fr' ? looksFrench(text) : true, 'The reply is not in the consultant\'s language.');
+  if (scenario?.noRepush) add('no-second-push', !pushesAgain(text, scenario.noRepush), 'Goes back to a point the consultant declined or could not answer.');
+  if (scenario?.movesOn) add('moves-on', movesOn(text), 'Does not offer to move on.');
   if (scenario?.requireOppId) add('asks-opp-id', asksOppId(text), 'Does not ask for the Opp ID.');
   return { passed: checks.every(c => c.ok), checks };
 }
