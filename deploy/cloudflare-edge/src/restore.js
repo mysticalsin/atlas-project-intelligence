@@ -10,21 +10,32 @@
 // There is no R2 export (Tony, 2026-12-09), so PITR is the only recovery path.
 //
 // Routes (all admin only; POSTs carry the CSRF token and Origin check from the Worker and spend the `restore` rate bucket):
-//   GET  /api/library/admin/restore               status: switch, PITR available, chain position, recorded rewinds
-//   POST /api/library/admin/restore/dry-run       { at }: the bookmark and what would happen. Changes nothing, needs no switch.
+//   GET  /api/library/admin/restore               status: switch, PITR available, chain position, recorded rewinds. restoreAllowed only.
+//   POST /api/library/admin/restore/dry-run       { at }: the bookmark and what would happen. Changes nothing, needs no switch. A caller that is not
+//                                                 restoreAllowed gets `allowed: false` and no bookmark and no chain position.
 //   POST /api/library/admin/restore               { at, confirmBookmark, reason }: needs ATLAS_RESTORE_ENABLED=1. Logs, arms, restarts.
-//   POST /api/library/admin/restore/reconcile     { reason, from: { n, head } }: after the restart, records the rewind in the chain.
-//   POST /api/library/admin/restore/witnesses     { witnesses: [{ n, head }] }: classifies witnesses against the chain and the rewind records.
+//   POST /api/library/admin/restore/reconcile     { reason, undo, from: { n, head } }: after the restart, records the rewind in the chain. Gated
+//                                                 exactly like the restore (restoreAllowed and the switch) and accepted only for an armed restore.
+//   POST /api/library/admin/restore/witnesses     { witnesses: [{ n, head, at }] }: classifies witnesses. restoreAllowed only.
 //
 // Audit chain after a restore. The audit table, its checkpoint and its anchor live in the same database, so they rewind together and the
 // chain verifies (it is shorter, and consistent). What is now ahead is everything outside the database: the nightly witnesses {n, head}
 // in the security log. A rewind must therefore never be silent: `reconcile` appends one signed chain row ('chain rewound': the position
-// the object was at, the position it is at, the admin, the reason) and writes RESTORE_RECONCILED plus a fresh witness. `witnesses` then
-// calls an older witness REWOUND_EXPLAINED only when such a row covers it; any other disagreement stays UNEXPLAINED or MISMATCH.
+// the object was at, the position it is at, the admin, the reason, when the restore was armed) and writes RESTORE_RECONCILED plus a fresh
+// witness. `witnesses` then calls a witness REWOUND_EXPLAINED only when it was taken BEFORE the restore (its `at` is earlier than the arming
+// time) and names a position the restore removed; any witness from after the restore must match the live chain. Anything else stays
+// UNEXPLAINED or MISMATCH.
+//
+// Proof that a restore really happened. The object cannot remember its own restore (the restore rewinds its storage), and the security log
+// is write-only from here. So arming writes a record into the REGISTRY object (the restore ledger, src/tenant-registry.js), which this route
+// never rewinds: { n, head } of the chain before the restore, the bookmark, the undo bookmark and the arming time. `reconcile` must present
+// the same { n, head } and `undo` (from the RESTORE_ARMED line), and claims the record once: no record, a different position, a different
+// undo bookmark or a second attempt is refused. A tenant that never armed a restore cannot write a rewind row at all.
 import { deny } from './operate.js';
 import { fail, obj } from './util.js';
 import { secEvent } from './security-log.js';
 import { sha256Hex } from './audit-chain.js';
+import { libraryObjectName, registryStub } from './library-stub.js';
 
 export const WINDOW_DAYS = 30;
 const DAY_MS = 864e5;
@@ -55,7 +66,7 @@ function rewinds(lib) {
   try { rows = lib.rows(`SELECT seq, detail FROM audit WHERE action = '${REWIND}' ORDER BY seq`); } catch { rows = []; }
   const out = [];
   for (const r of rows) {
-    try { const d = JSON.parse(r.detail); if (Number.isInteger(d.fromN) && Number.isInteger(d.toN) && HEAD32.test(String(d.fromHead))) out.push({ seq: Number(r.seq), fromN: d.fromN, toN: d.toN, fromHead: d.fromHead }); }
+    try { const d = JSON.parse(r.detail); if (Number.isInteger(d.fromN) && Number.isInteger(d.toN) && Number.isFinite(d.restoredAt) && HEAD32.test(String(d.fromHead))) out.push({ seq: Number(r.seq), fromN: d.fromN, toN: d.toN, fromHead: d.fromHead, restoredAt: d.restoredAt }); }
     catch { /* a row that is not ours */ }
   }
   return out;
@@ -74,35 +85,65 @@ function parseAt(body) {
 }
 const reasonOf = body => { const r = String(obj(body).reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 120); if (!r) throw refuse(400, 'REASON_REQUIRED', 'A reason is required.'); return r; };
 
+const timeOf = v => { if (v === undefined || v === null || v === '') return null; const ms = typeof v === 'number' ? v : Date.parse(String(v)); return Number.isFinite(ms) ? ms : null; };
+
+// The restore ledger in the registry object. `registry` is injectable for tests; production reaches the registry object through env.LIBRARY.
+function ledgerClient(env, user, registry) {
+  if (typeof registry === 'function') return registry;
+  if (!env?.LIBRARY) return null;
+  const enforced = user?.tenantEnforced === true;
+  return async body => {
+    const res = await registryStub(env).fetch(new Request('https://atlas.internal/api/library/registry/restore', { method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'x-atlas-user': 'atlas-restore', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': enforced ? String(user.tenant || '') : '', 'x-atlas-tenant-enforced': enforced ? '1' : '0' } }));
+    if (!res.ok) throw new Error('registry ' + res.status);
+    return res.json();
+  };
+}
 async function bookmarkFor(storage, ms) {
   try { return await storage.getBookmarkForTime(ms); }
   catch { throw refuse(502, 'PITR_FAILED', 'The platform has no recovery point for that time.'); }
 }
 
-export async function restoreRoutes({ lib, method, parts, body, user, env = {} }, { storage = null, abort = null, log = line => console.log(line) } = {}) {
+export async function restoreRoutes({ lib, method, parts, body, user, env = {} }, { storage = null, abort = null, log = line => console.log(line), registry = null } = {}) {
   deny(user);
   const sub = parts[2] || '';
   if (parts.length > 3) throw fail(404, 'Not found.');
   const event = (reason, f = {}) => secEvent(env, 'audit_restore', { reason, tenant: tenantHash(user), ...f }, log);
 
   if (method === 'GET' && !sub) {
+    if (!restoreAllowed(env, user)) throw refuse(403, 'RESTORE_SCOPE', 'This deployment keeps every tenant in one library object. Only an admin of the operator tenant can see its restore state.');
     return { body: { enabled: restoreEnabled(env), pitr: pitrOf(storage), windowDays: WINDOW_DAYS, chain: lib.chainStatus(), position: chainPos(lib), rewinds: rewinds(lib) } };
   }
   if (method !== 'POST') throw fail(404, 'Not found.');
 
   if (sub === 'witnesses') {
+    if (!restoreAllowed(env, user)) throw refuse(403, 'RESTORE_SCOPE', 'This deployment keeps every tenant in one library object. Only an admin of the operator tenant can classify its witnesses.');
     const list = Array.isArray(obj(body).witnesses) ? obj(body).witnesses.slice(0, 200) : null;
     if (!list) throw refuse(400, 'WITNESSES_REQUIRED', 'Send witnesses as a list of { n, head }.');
     return { body: classify(lib, list) };
   }
 
   if (sub === 'reconcile') {
-    const reason = reasonOf(body), from = obj(obj(body).from);
-    if (!Number.isInteger(from.n) || from.n < 1 || !HEAD32.test(String(from.head ?? '').toLowerCase())) throw refuse(400, 'FROM_REQUIRED', 'Send from: { n, head } with the position and the 32 character head the object had before the restore.');
-    const fromHead = String(from.head).toLowerCase(), now = chainPos(lib);
+    const now = chainPos(lib);
+    if (!restoreAllowed(env, user)) { await event('RESTORE_REFUSED', { n: now.n, head: now.head }); throw refuse(403, 'RESTORE_SCOPE', 'This deployment keeps every tenant in one library object. Only an admin of the operator tenant can record a restore.'); }
+    if (!restoreEnabled(env)) { await event('RESTORE_REFUSED', { n: now.n, head: now.head }); throw refuse(409, 'RESTORE_DISABLED', 'Restore is switched off on this deployment (ATLAS_RESTORE_ENABLED is not 1).'); }
+    const reason = reasonOf(body), from = obj(obj(body).from), undo = String(obj(body).undo ?? '').trim();
+    if (!Number.isInteger(from.n) || from.n < 1 || !HEAD32.test(String(from.head ?? '').toLowerCase()) || !undo) throw refuse(400, 'FROM_REQUIRED', 'Send undo (from the RESTORE_ARMED line) and from: { n, head } with the position and the 32 character head the object had before the restore.');
+    const fromHead = String(from.head).toLowerCase();
     if (from.n <= now.n) throw refuse(409, 'NOT_A_REWIND', 'The chain is not behind that position, so this is not a rewind.');
     if (rewinds(lib).some(r => r.fromHead === fromHead && r.fromN === from.n)) throw refuse(409, 'ALREADY_RECORDED', 'That rewind is already recorded.');
-    lib.log('chain', user.email, REWIND, JSON.stringify({ fromN: from.n, fromHead, toN: now.n, reason }));
+    const ledger = ledgerClient(env, user, registry);
+    if (!ledger) throw refuse(500, 'LEDGER_UNAVAILABLE', 'The restore ledger (registry object) is not reachable, so no rewind can be recorded.');
+    const key = libraryObjectName(env, user.tenant);
+    let claim;
+    try { claim = await ledger({ op: 'claim', key, n: from.n, head: fromHead, undo }); } catch { throw refuse(502, 'LEDGER_UNAVAILABLE', 'The restore ledger did not answer. Nothing was recorded.'); }
+    if (!claim?.ok) {
+      const code = claim?.code === 'ALREADY_RECORDED' ? 'ALREADY_RECORDED' : claim?.code === 'RESTORE_MISMATCH' ? 'RESTORE_MISMATCH' : 'NO_RESTORE_ARMED';
+      await event('RESTORE_RECONCILE_REFUSED', { n: now.n, head: now.head });
+      throw refuse(409, code, code === 'NO_RESTORE_ARMED' ? 'No restore of this object was armed, so there is nothing to record.' : code === 'ALREADY_RECORDED' ? 'That restore is already recorded.' : 'from and undo do not match the restore that was armed for this object.');
+    }
+    try { lib.log('chain', user.email, REWIND, JSON.stringify({ fromN: from.n, fromHead, toN: now.n, restoredAt: Number(claim.record.armedAt), reason })); }
+    catch (e) { try { await ledger({ op: 'release', key }); } catch { /* the operator can retry once the ledger answers */ } throw e; }
     const after = chainPos(lib);
     await event('RESTORE_RECONCILED', { n: now.n, head: after.head, prev: fromHead, from: from.n });
     await secEvent(env, 'audit_chain_witness', { reason: 'WITNESS', n: after.n, head: after.head, tenant: tenantHash(user) }, log);
@@ -111,6 +152,7 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
 
   if (sub !== 'dry-run' && sub !== '') throw fail(404, 'Not found.');
   const dry = sub === 'dry-run';
+  if (dry && !restoreAllowed(env, user)) return { body: { dryRun: true, enabled: restoreEnabled(env), allowed: false, windowDays: WINDOW_DAYS, refusedBecause: 'RESTORE_SCOPE: this object holds every tenant; only an admin of the operator tenant (ATLAS_SYSTEM_TENANT) can restore it.' } };
   if (!pitrOf(storage)) throw refuse(501, 'PITR_UNAVAILABLE', 'Point-in-time recovery is not available on this runtime (it does not run in local development).');
   const pos = chainPos(lib);
   const scope = String(env.LIBRARY_ROUTING ?? '').trim().toLowerCase() === 'tenant' ? 'the tenant object of your own tenant' : 'the global object (every tenant of this deployment)';
@@ -125,7 +167,6 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
         'Log RESTORE_REQUESTED and RESTORE_ARMED (with the bookmark that undoes the restore) in the security log, then restart the object. The request in flight fails; that is expected.',
         'After the restart, POST /api/library/admin/restore/reconcile records the rewind in the chain so the witnesses that are now ahead are explained.',
       ],
-      ...(restoreAllowed(env, user) ? {} : { refusedBecause: 'RESTORE_SCOPE: this object holds every tenant; only an admin of the operator tenant (ATLAS_SYSTEM_TENANT) can restore it.' }),
       needs: { env: 'ATLAS_RESTORE_ENABLED=1', fields: ['at', 'confirmBookmark (the bookmark above)', 'reason'] } } };
   }
 
@@ -139,10 +180,16 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
   void reason; // the reason is kept by the caller's own record and the reconcile row; the security log never carries free text
   const bookmark = await bookmarkFor(storage, ms);
   if (confirm !== bookmark) throw refuse(409, 'CONFIRMATION_MISMATCH', 'confirmBookmark does not match the recovery point for that time. Run the dry run again.');
+  // The ledger first: a restore that cannot be proved afterwards is not armed.
+  const ledger = ledgerClient(env, user, registry), key = libraryObjectName(env, user.tenant), armedAt = Date.now();
+  if (!ledger) throw refuse(500, 'LEDGER_UNAVAILABLE', 'The restore ledger (registry object) is not reachable, so a restore cannot be proved afterwards. Nothing was armed.');
+  const record = { state: 'armed', n: pos.n, head: pos.head.slice(0, 32).toLowerCase(), bookmark, undo: '', armedAt };
+  try { await ledger({ op: 'put', key, record }); } catch { throw refuse(502, 'LEDGER_UNAVAILABLE', 'The restore ledger did not answer. Nothing was armed.'); }
   await event('RESTORE_REQUESTED', { n: pos.n, head: pos.head, bookmark });
   let undo;
   try { undo = await storage.onNextSessionRestoreBookmark(bookmark); }
-  catch { await event('RESTORE_FAILED', { n: pos.n, head: pos.head, bookmark }); throw refuse(502, 'PITR_FAILED', 'The platform refused the restore. Nothing was changed.'); }
+  catch { try { await ledger({ op: 'put', key, record: { ...record, state: 'void' } }); } catch { /* a record with no undo cannot be claimed anyway */ } await event('RESTORE_FAILED', { n: pos.n, head: pos.head, bookmark }); throw refuse(502, 'PITR_FAILED', 'The platform refused the restore. Nothing was changed.'); }
+  try { await ledger({ op: 'put', key, record: { ...record, undo } }); } catch { /* armed and still restarting; with no undo in the ledger no rewind can be recorded, and the log line has the numbers */ }
   await event('RESTORE_ARMED', { n: pos.n, head: pos.head, bookmark, undo });
   if (typeof abort !== 'function') throw refuse(500, 'ABORT_UNAVAILABLE', 'The restore is armed but this runtime cannot restart the object.');
   abort(); // the restore applies when the object restarts; nothing after this line runs in production
@@ -152,7 +199,8 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
 // Witnesses against the chain as it is now. A witness is { n, head }: the number of keyed rows and the first 32 hex characters of the
 // head hash after row n, as the nightly job logged them.
 //   MATCH              the row at position n has that head
-//   REWOUND_EXPLAINED  it does not, but a recorded rewind covers it: the object was at fromN >= n and went back to toN < n
+//   REWOUND_EXPLAINED  it does not, but a recorded rewind covers it: the witness (its `at`) is from before the restore, and the object was at
+//                      fromN >= n and went back to toN < n
 //   UNEXPLAINED        the witness is ahead of the chain (or names the pre-rewind head wrongly) and no recorded rewind covers it
 //   MISMATCH           the position is inside the chain, the head differs, and nothing explains it
 function classify(lib, list) {
@@ -166,7 +214,10 @@ function classify(lib, list) {
       const row = lib.rows(`SELECT hash FROM audit WHERE seq = ${Number(start) + n - 1}`)[0];
       if (row && String(row.hash).slice(0, 32) === head) return { n, status: 'MATCH' };
     }
-    const cover = records.find(r => r.fromN >= n && r.toN < n && (r.fromN !== n || r.fromHead === head));
+    // Explained only if the witness was taken BEFORE the restore (its own time is earlier than the arming time) and names a position the restore
+    // removed, (toN, fromN]; at fromN the head must be the one logged before the restore. No time, or from after the restore: must match the chain.
+    const at = timeOf(obj(w).at);
+    const cover = at === null ? null : records.find(r => at < r.restoredAt && r.fromN >= n && r.toN < n && (r.fromN !== n || r.fromHead === head));
     if (cover) return { n, status: 'REWOUND_EXPLAINED', fromN: cover.fromN, toN: cover.toN };
     return { n, status: n > pos.n ? 'UNEXPLAINED' : 'MISMATCH' };
   });

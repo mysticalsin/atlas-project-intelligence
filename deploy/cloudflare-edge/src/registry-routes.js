@@ -19,6 +19,15 @@ export async function registryRoutes({ lib, method, parts, body, user, env }, { 
     else await maintenance.drain(lib, user, { env, names: ['registry-walk'] }); // no alarms (Node tests, dev/local-edge.mjs): the walk runs now, slice by slice
     return { body: { queued: true, tenants: registry.count(lib), jobs: maintenance.status(lib) } };
   }
+  // ATL-112: the restore ledger (system role only, reached from the object being restored). The name is the object's own name, chosen by the caller.
+  if (method === 'POST' && action === 'restore' && parts.length === 2) {
+    const b = obj(body), key = String(b.key ?? '');
+    if (!key) throw fail(400, 'key is required.');
+    if (b.op === 'put') return { body: registry.ledgerPut(lib, key, obj(b.record)) };
+    if (b.op === 'claim') return { body: registry.ledgerClaim(lib, key, obj(b)) };
+    if (b.op === 'release') return { body: registry.ledgerRelease(lib, key) };
+    throw fail(400, 'op must be put, claim or release.');
+  }
   if (method === 'GET' && !action) return { body: { tenants: registry.count(lib), items: registry.page(lib, '', 50) } };
   throw fail(404, 'Not found.');
 }

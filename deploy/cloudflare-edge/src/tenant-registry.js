@@ -16,6 +16,9 @@ export const TABLES = Object.freeze(['tenant_registry']);
 export const SQL = Object.freeze({
   add: 'INSERT OR IGNORE INTO tenant_registry (tenant, first_seen, last_seen) VALUES (?, ?, ?)',
   seen: 'UPDATE tenant_registry SET last_seen = ? WHERE tenant = ? AND last_seen < ?',
+  // ATL-112 restore ledger: one name/value row per library object ('restore:<object name>'), kept in the registry object's vector_state table
+  // (a name/value table the registry object does not otherwise use; no new table, so the migration plan is untouched).
+  ledger: 'INSERT OR REPLACE INTO vector_state (name, value) VALUES (?, ?)',
 });
 export const HOUSEKEEPING = Object.freeze(Object.values(SQL));
 
@@ -37,6 +40,28 @@ export function page(lib, after = '', limit = SLICE_DEFAULT) {
   return lib.rows('SELECT tenant, first_seen, last_seen FROM tenant_registry WHERE tenant > ? ORDER BY tenant LIMIT ?', String(after || ''), Math.max(1, Math.min(SLICE_MAX, Math.trunc(limit) || SLICE_DEFAULT)));
 }
 export const count = lib => Number(lib.rows('SELECT COUNT(*) AS n FROM tenant_registry')[0].n);
+
+// ATL-112 restore ledger. A point-in-time restore rewinds the object that is restored, so a record of "this object was armed for a restore"
+// cannot live in it. It lives here, in the registry object, which the restore route never rewinds. One record per object name:
+//   { state: 'armed' | 'claimed' | 'void', n, head, bookmark, undo, armedAt }   (n and head: the chain position BEFORE the restore)
+// reconcile claims the record (compare and set, synchronous, so atomic in this object): a rewind can be recorded in the chain once per armed restore.
+const LEDGER = 'restore:';
+const ledgerKey = key => LEDGER + String(key ?? '').slice(0, 200);
+export function ledgerGet(lib, key) {
+  const row = lib.rows('SELECT value FROM vector_state WHERE name = ?', ledgerKey(key))[0];
+  try { return row ? JSON.parse(row.value) : null; } catch { return null; }
+}
+export function ledgerPut(lib, key, record) { lib.housekeeping('tenant-registry', () => lib.exec(SQL.ledger, ledgerKey(key), JSON.stringify(record))); return { ok: true }; }
+// Claim: the record must exist, be 'armed', and name exactly this position and undo bookmark. Returns { ok, record } or { ok: false, code }.
+export function ledgerClaim(lib, key, { n, head, undo }) {
+  const rec = ledgerGet(lib, key);
+  if (!rec || rec.state === 'void') return { ok: false, code: 'NO_RESTORE_ARMED' };
+  if (rec.state === 'claimed') return { ok: false, code: 'ALREADY_RECORDED' };
+  if (rec.state !== 'armed' || !rec.undo || rec.undo !== String(undo ?? '') || rec.n !== n || rec.head !== String(head ?? '').toLowerCase()) return { ok: false, code: 'RESTORE_MISMATCH' };
+  ledgerPut(lib, key, { ...rec, state: 'claimed' });
+  return { ok: true, record: rec };
+}
+export function ledgerRelease(lib, key) { const rec = ledgerGet(lib, key); if (rec?.state === 'claimed') ledgerPut(lib, key, { ...rec, state: 'armed' }); return { ok: true }; }
 
 const sliceSize = env => { const n = Math.trunc(Number(env?.ATLAS_REGISTRY_SLICE)); return Number.isFinite(n) && n >= 1 && n <= SLICE_MAX ? n : SLICE_DEFAULT; };
 
