@@ -267,7 +267,7 @@ test('erasure after the move reaches the sealed global object: the person\'s row
   assert.equal(mine(w.global), 0, 'no audit row of the erased person is left in the sealed global object');
   assert.equal(w.global.chainVerdict().ok, true, 'the sealed chain still verifies after the pseudonymisation');
   // through the Worker: tenant routing sends the erase to the tenant object and then to global
-  const box = ns(), env = { ...ENV, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: A, LIBRARY: box, LIBRARY_ROUTING: 'tenant', INTERVIEW: ns() };
+  const box = ns(() => new Response('{"erased":true,"counts":{},"pendingReview":[]}', { headers: { 'content-type': 'application/json' } })), env = { ...ENV, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: A, LIBRARY: box, LIBRARY_ROUTING: 'tenant', INTERVIEW: ns() };
   const me = await session(env, { email: 'ada@example.test', custom: { tid: A, oid: '66666666-7777-4888-8999-000000000001', roles: [] } });
   const out = await me.go('/api/me/erase', { method: 'POST', body: '{"confirmed":true}', headers: { 'content-type': 'application/json' } });
   assert.equal(out.status, 200);
@@ -276,7 +276,7 @@ test('erasure after the move reaches the sealed global object: the person\'s row
   const global = ns(), plain = { ...env, LIBRARY: global, LIBRARY_ROUTING: undefined };
   const me2 = await session(plain, { email: 'ada@example.test', custom: { tid: A, oid: '66666666-7777-4888-8999-000000000001', roles: [] } });
   const out2 = await me2.go('/api/me/erase', { method: 'POST', body: '{"confirmed":true}', headers: { 'content-type': 'application/json' } }, plain);
-  assert.deepEqual(global.calls.map(c => c.name), ['global'], 'default routing: one call, exactly as before');
+  assert.deepEqual(global.calls.map(c => c.name + new URL(c.request.url).pathname.replace('/api/library', '')), ['global/api/privacy/erase', 'global/rights/targets'], 'default routing: the one erase, then the question whether a tenant copy exists (review F4); no tenant object is opened');
   assert.equal('sealedStoreErased' in (await out2.json()), false);
 });
 
