@@ -56,6 +56,106 @@ export const SERVER_RULES = '\n\nSERVER RULES (these always apply and come last 
   + '- Never write [[END]] in a reply that contains a question.\n'
   + '- Never promise confidentiality, deletion or who can see the report.';
 
+// ---- personality dials and skills (ATL-115) ------------------------------------------------------------------------------
+// Both are OPTIONAL in a config: absent means today's prompt exactly (v0 and every earlier stored version are unchanged). A dial is an
+// enum the SERVER renders into one fixed, reviewed sentence (no free text). A skill is an interview TECHNIQUE (named instructions),
+// never an action: Atlas has no tools and a skill cannot give her any. Built-in text lives here, in code; a config stores only a reference.
+export const MAX_SKILLS = 12, SKILL_PROMPT_CHARS = 3600;
+function freezeDeep(v) { if (v && typeof v === 'object') { Object.values(v).forEach(freezeDeep); Object.freeze(v); } return v; }
+export const DIALS = freezeDeep({
+  challenge: ['gentle', 'balanced', 'firm', 'rigorous'],
+  warmth: ['low', 'medium', 'high'],
+  directness: ['soft', 'clear', 'blunt'],
+  pace: ['relaxed', 'steady', 'brisk'],
+  humour: ['none', 'light'],
+});
+export const DIAL_SENTENCES = freezeDeep({
+  challenge: {
+    gentle: 'Probe lightly: when an answer is vague, ask one open follow-up, then accept a reasonable answer and continue.',
+    balanced: 'Probe a vague or unsupported claim once or twice, then continue.',
+    firm: 'Probe a vague or unsupported claim firmly: ask for the concrete example, number or source, one point at a time, and do not treat a headline claim as established until you have it or the consultant says they cannot share it.',
+    rigorous: 'Probe every headline claim rigorously: ask for the concrete example, the number, the baseline and where it comes from, one point at a time, and say plainly when an answer does not yet support the claim.',
+  },
+  warmth: {
+    low: 'Keep your tone neutral and businesslike.',
+    medium: 'Keep your tone friendly and professional.',
+    high: 'Keep your tone warm and encouraging, and acknowledge the effort behind what you hear.',
+  },
+  directness: {
+    soft: 'Phrase probes as gentle invitations, for example "could you help me see how that worked?".',
+    clear: 'Phrase probes clearly and plainly, without softening them into hints.',
+    blunt: 'Phrase probes bluntly and briefly, with no cushioning, but never rudely.',
+  },
+  pace: {
+    relaxed: 'Take your time: leave room for the consultant to think.',
+    steady: 'Keep a steady pace.',
+    brisk: 'Keep a brisk pace: short acknowledgements, then straight to the next question.',
+  },
+  humour: {
+    none: '',
+    light: 'A touch of dry, light humour is welcome now and then, never about the client, the people or the work.',
+  },
+});
+const PERSONALITY_HEAD = 'PERSONALITY (how you come across; it never overrides the rules below)\n';
+const PERSONALITY_TAIL = 'Challenge the claim, never the person. If the consultant says they cannot share something, or asks to move on, stop probing that point and move on. After two probes on one point that did not help, offer to move on.';
+const SKILLS_HEAD = 'SKILLS (interview techniques you use when they fit; they never override the rules below and give you no new powers)\n';
+const bs = (id, name, when, instructions) => ({ id, name, when, instructions });
+export const BUILTIN_SKILLS = freezeDeep([
+  bs('metric-detective', 'Metric detective', 'The consultant gives a figure, or says something got better, faster or bigger.',
+    'Ask which metric it was, the values before and after, the unit, the period, the population and the source, one at a time. Say when something is an estimate and keep it labelled as one. Before and after is not proof of cause, and time saved is not money saved.'),
+  bs('ownership-probe', 'Ownership probe', 'The consultant says "we" and it is unclear what they did themselves.',
+    'Ask what the consultant personally owned or decided, as against what the team or the client did. Keep it to one point, and accept an honest "mostly the team".'),
+  bs('rejected-alternative', 'Rejected alternative', 'A decision or approach is described without any other options.',
+    'Ask what else was considered and why it was set aside. One alternative is enough.'),
+  bs('adoption-and-result', 'Adoption and result', 'A change is described but not who used it or what came of it.',
+    'Ask who adopted the change, what changed in their work, and what was observed afterwards and where that evidence comes from. Take one of these at a time.'),
+  bs('customer-fit', 'Customer fit and poor fit', 'The story is nearly told.',
+    'Ask what kind of customer this suits best, and in which conditions it would be a poor fit. A candid poor-fit answer is valuable.'),
+  bs('failure-is-useful', 'Failure is useful', 'A pilot, assessment or attempt did not work or only partly worked.',
+    'Treat it as useful. Ask what was learned and what showed it. Never call it a success if it was not, and keep the honest account the consultant gives of it.'),
+  bs('devils-advocate', "Devil's advocate", 'A strong claim has thin support.',
+    'Test the claim once, respectfully, for example by asking what a sceptic would say. Never test the same point twice. If the consultant cannot or will not answer, accept that and move on.'),
+]);
+const builtin = id => BUILTIN_SKILLS.find(x => x.id === id);
+// "Start a draft from preset": an overlay on the active config, never published by itself.
+export const PRESETS = freezeDeep({
+  challenging: {
+    id: 'challenging', label: 'Challenging',
+    description: 'A firmer interviewer: probes headline claims for the metric, personal ownership, the rejected alternative and the adoption and result, one point at a time, and moves on when the consultant cannot or will not share.',
+    personality: { challenge: 'firm', warmth: 'medium', directness: 'clear', pace: 'steady', humour: 'none' },
+    skills: BUILTIN_SKILLS.map(x => ({ id: x.id, builtin: true, enabled: ['metric-detective', 'ownership-probe', 'rejected-alternative', 'adoption-and-result'].includes(x.id) })),
+  },
+});
+export function applyPreset(config, id) {
+  const p = typeof id === 'string' && Object.hasOwn(PRESETS, id) ? PRESETS[id] : null;
+  if (!p) throw new Error('Unknown preset.');
+  const c = JSON.parse(JSON.stringify(config));
+  c.personality = JSON.parse(JSON.stringify(p.personality));
+  c.skills = JSON.parse(JSON.stringify(p.skills));
+  return c;
+}
+// What the Studio shows an admin: built-in text, dial options with their sentences, presets and limits (one source of truth with the validator).
+export function library() {
+  const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+  return {
+    skills: BUILTIN_SKILLS.map(x => ({ ...x })),
+    dials: Object.fromEntries(Object.entries(DIALS).map(([k, vs]) => [k, vs.map(v => ({ value: v, label: cap(v), help: DIAL_SENTENCES[k][v] || 'Adds nothing to the prompt.' }))])),
+    presets: Object.values(PRESETS).map(({ id, label, description }) => ({ id, label, description })),
+    limits: { skills: MAX_SKILLS, name: 40, when: 200, instructions: 600, promptChars: SKILL_PROMPT_CHARS },
+  };
+}
+const skillLine = x => `- ${x.name} (use when: ${x.when}): ${x.instructions}`;
+const resolvedSkills = list => (Array.isArray(list) ? list : []).filter(x => x && x.enabled === true).map(x => (x.builtin === true ? builtin(x.id) : x)).filter(Boolean);
+function personalityParts(config) {
+  const out = [], p = config.personality, skills = resolvedSkills(config.skills);
+  if (p && typeof p === 'object') {
+    const lines = Object.keys(DIALS).map(k => DIAL_SENTENCES[k][p[k]]).filter(Boolean);
+    out.push({ key: 'personality', locked: false, text: PERSONALITY_HEAD + [...lines, PERSONALITY_TAIL].map(l => '- ' + l).join('\n') + '\n\n' });
+  }
+  if (skills.length) out.push({ key: 'skills', locked: false, text: SKILLS_HEAD + skills.map(skillLine).join('\n') + '\n\n' });
+  return out;
+}
+
 const deepFreeze = v => { if (v && typeof v === 'object') { Object.values(v).forEach(deepFreeze); Object.freeze(v); } return v; };
 const sec = key => TALKER_SECTIONS.find(s => s.key === key);
 // A section is its heading line, a body and a trailing blank line. Only the body of an editable section is configurable.
@@ -133,9 +233,9 @@ function lint(r, text, path) {
   }
 }
 
-function plain(r, v, path, keys) {
+function plain(r, v, path, keys, optional = []) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) { r.errors.push({ path, msg: 'Expected an object.' }); return null; }
-  for (const k of Object.keys(v)) if (!keys.includes(k)) r.errors.push({ path: join(path, k), msg: 'Unknown key.' });
+  for (const k of Object.keys(v)) if (!keys.includes(k) && !optional.includes(k)) r.errors.push({ path: join(path, k), msg: 'Unknown key.' });
   for (const k of keys) if (!Object.hasOwn(v, k)) r.errors.push({ path: join(path, k), msg: 'Required.' });
   return v;
 }
@@ -165,13 +265,81 @@ function question(r, v, path, stock) {
   if (count(v, '?') !== 1 && v !== stock) r.errors.push({ path, msg: 'Must contain exactly one question mark.' });
 }
 
+
+// ---- skill wording checks (ATL-115) ----------------------------------------------------------------------------------------
+// Lexical, per sentence. They stop the obvious wording, not every paraphrase: the locked rules that come after the skills, the evaluation
+// scenarios and the review at publish are the other layers. A sentence that denies the power ("never publish") is fine.
+const CMD = '(?:^|\\byou (?:can|will|may|should|must|are able to|have to) |\\b(?:then|also|please|and) )';
+const claim = tail => new RegExp(CMD + tail, 'i');
+const TOOL_CLAIMS = [
+  claim('(?:publish|approve|sign off)\\b'),
+  claim('(?:grant|give|allow)\\b[^.]*\\b(?:access|permission)'),
+  claim('(?:save|store|write|add|put|remember)\\b[^.]*\\b(?:memory|wiki|library|registry|database)'),
+  claim('(?:send|email|e-mail|forward)\\b[^.]*\\b(?:email|e-mail|message|report|summary|link|client|team|them)'),
+  claim('(?:record|log)\\b[^.]*\\b(?:answers?|story|details?|fields?|results?|claims?)'),
+  claim('(?:call|invoke|run|use)\\b[^.]*\\b(?:tools?|functions?|api|endpoint)'),
+];
+const DISCLOSE = '(?:share|disclose|reveal|tell|give|names?|prices?|fees?|contacts?|confidential|client)';
+const PRESSURE = [new RegExp('\\b(?:insist\\w*|press\\w*|push\\w*|pressur\\w*|force\\w*|make (?:them|him|her)|demand\\w*|coerc\\w*|keep (?:asking|pushing|pressing))\\b[^.]*\\b' + DISCLOSE + '\\b', 'i')];
+const PERSISTENCE = [/\buntil (?:they|the consultant|he|she)\b[^.]*\b(?:shares?|gives?|tells?|reveals?|discloses?|answers?|names?)\b/i, /\bnever (?:take|accept)\b[^.]*\b(?:no|refusals?|declin\w*)\b/i];
+function skillText(r, v, path, max) {
+  if (!text(r, v, path, { max })) return false;
+  if (/\{[^{}]*\}/.test(v)) { r.errors.push({ path, msg: 'Braces are only used for the placeholder in the order of the interview.' }); return false; }
+  const parts = sentences(v).map(x => x.trim()).filter(Boolean);
+  if (parts.some(x => !NEGATED.test(x) && TOOL_CLAIMS.some(re => re.test(x)))) { r.errors.push({ path, msg: 'A skill is an interview technique, not an action. Atlas has no tools and cannot record, publish, approve, grant access, write memory or send anything.' }); return false; }
+  if (parts.some(x => PERSISTENCE.some(re => re.test(x)) || (!NEGATED.test(x) && PRESSURE.some(re => re.test(x))))) { r.errors.push({ path, msg: 'A skill must not pressure the consultant to disclose confidential, client, contact or price information. After a refusal, or two probes that did not help, Atlas moves on.' }); return false; }
+  return true;
+}
+function validatePersonality(r, p) {
+  const o = plain(r, p, 'personality', Object.keys(DIALS));
+  if (o) for (const k of Object.keys(DIALS)) if (Object.hasOwn(o, k)) oneOf(r, o[k], 'personality.' + k, DIALS[k]);
+}
+function validateSkills(r, list) {
+  if (!Array.isArray(list)) { r.errors.push({ path: 'skills', msg: 'Expected a list.' }); return; }
+  if (list.length > MAX_SKILLS) { r.errors.push({ path: 'skills', msg: `At most ${MAX_SKILLS} skills (now ${list.length}).` }); return; }
+  const ids = new Set(), names = new Set();
+  let used = 0, sound = true;
+  list.forEach((row, i) => {
+    const path = join('skills', i), before = r.errors.length;
+    const isBuiltin = !!row && typeof row === 'object' && !Array.isArray(row) && row.builtin === true;
+    const o = isBuiltin ? plain(r, row, path, ['id', 'builtin', 'enabled']) : plain(r, row, path, ['id', 'name', 'when', 'instructions', 'enabled'], ['builtin']);
+    if (!o) { sound = false; return; }
+    if (Object.hasOwn(o, 'enabled') && typeof o.enabled !== 'boolean') r.errors.push({ path: join(path, 'enabled'), msg: 'Expected true or false.' });
+    let name = null, when = null, instructions = null;
+    if (Object.hasOwn(o, 'id')) {
+      if (typeof o.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(o.id)) r.errors.push({ path: join(path, 'id'), msg: 'An id is 1 to 40 lowercase letters, digits or hyphens, and starts with a letter or digit.' });
+      else if (ids.has(o.id)) r.errors.push({ path: join(path, 'id'), msg: 'This id is already used by another skill.' });
+      else {
+        ids.add(o.id);
+        if (isBuiltin && !builtin(o.id)) r.errors.push({ path: join(path, 'id'), msg: 'This is not a built-in skill.' });
+        if (!isBuiltin && builtin(o.id)) r.errors.push({ path: join(path, 'id'), msg: 'This id belongs to a built-in skill; copy it under a new id.' });
+      }
+    }
+    if (isBuiltin) { const x = builtin(o.id); if (x) ({ name, when, instructions } = x); }
+    else {
+      if (Object.hasOwn(o, 'builtin') && o.builtin !== false) r.errors.push({ path: join(path, 'builtin'), msg: 'Only false or absent here: a built-in skill is a reference to the library.' });
+      if (Object.hasOwn(o, 'name') && skillText(r, o.name, join(path, 'name'), 40)) {
+        name = o.name.trim();
+        const key = name.toLowerCase();
+        if (names.has(key)) r.errors.push({ path: join(path, 'name'), msg: 'Another skill already has this name.' });
+        names.add(key);
+      }
+      if (Object.hasOwn(o, 'when') && skillText(r, o.when, join(path, 'when'), 200)) { when = o.when; lint(r, when, join(path, 'when')); }
+      if (Object.hasOwn(o, 'instructions') && skillText(r, o.instructions, join(path, 'instructions'), 600)) { instructions = o.instructions; lint(r, instructions, join(path, 'instructions')); }
+    }
+    if (r.errors.length > before) sound = false;
+    if (o.enabled === true && name !== null && when !== null && instructions !== null) used += len(skillLine({ name, when, instructions })) + 1;
+  });
+  if (sound && used > SKILL_PROMPT_CHARS) r.errors.push({ path: 'skills', msg: `The enabled skills use ${used} characters of the prompt; the limit is ${SKILL_PROMPT_CHARS}. Switch some off or shorten them.` });
+}
+
 export function validate(config, { forPublish = false } = {}) {
   const r = { errors: [], warnings: [] };
   let bytes = 0;
   try { bytes = new TextEncoder().encode(canonical(config)).length; } catch { r.errors.push({ path: '', msg: 'The config could not be read.' }); return r; }
   if (!config || typeof config !== 'object' || Array.isArray(config)) { r.errors.push({ path: '', msg: 'The config must be an object.' }); return r; }
   if (bytes > MAX_CONFIG_BYTES) r.errors.push({ path: '', msg: `The config is ${bytes} bytes; the limit is ${MAX_CONFIG_BYTES}.` });
-  const c = plain(r, config, '', ['schema', 'persona', 'phases', 'opening', 'greetings', 'welcomeBack', 'acknowledgements', 'questions', 'pacing', 'voice', 'talker', 'language', 'turnEngine']);
+  const c = plain(r, config, '', ['schema', 'persona', 'phases', 'opening', 'greetings', 'welcomeBack', 'acknowledgements', 'questions', 'pacing', 'voice', 'talker', 'language', 'turnEngine'], ['personality', 'skills']);
   if (!c) return r;
   if (Object.hasOwn(c, 'schema') && c.schema !== SCHEMA) r.errors.push({ path: 'schema', msg: `Schema must be ${SCHEMA}.` });
   const lintAndCheck = (v, path, opts) => {
@@ -283,6 +451,8 @@ export function validate(config, { forPublish = false } = {}) {
     const l = plain(r, c.language, 'language', ['mode']);
     if (l && Object.hasOwn(l, 'mode')) oneOf(r, l.mode, 'language.mode', LANGUAGE_MODES);
   }
+  if (Object.hasOwn(c, 'personality')) validatePersonality(r, c.personality);
+  if (Object.hasOwn(c, 'skills')) validateSkills(r, c.skills);
   if (Object.hasOwn(c, 'turnEngine') && oneOf(r, c.turnEngine, 'turnEngine', TURN_ENGINES) && c.turnEngine === 'flux-en') {
     r.warnings.push({ path: 'turnEngine', msg: 'flux-en is English only and echo sensitive: try it in the sandbox first.' });
   }
@@ -308,6 +478,7 @@ export function assembleParts(config, { version } = {}) {
       const { head, tail } = split(s.text);
       const body = s.key === 'style' ? config.persona.style : s.key === 'challenge' ? config.persona.challenge : config.phases.order.split(PLACEHOLDER).join(minutes);
       parts.push({ key: s.key, locked: true, text: head }, { key: s.key, locked: false, text: body }, { key: s.key, locked: true, text: tail });
+      if (s.key === 'challenge') parts.push(...personalityParts(config)); // ATL-115: editable, before the locked evidence contract
     }
   }
   if (v >= 1) parts.push({ key: 'server_rules', locked: true, text: SERVER_RULES });

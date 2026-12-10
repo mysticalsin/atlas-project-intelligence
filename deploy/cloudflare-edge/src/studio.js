@@ -11,9 +11,9 @@ import { sameTenant } from './authz.js';
 import { aiOff, aiOffError } from './kill-switches.js';
 import { normalize, languageNote } from './languages.js';
 import { talkerMessages } from './session.js';
-import { SCENARIOS, checkReply } from './studio-scenarios.js';
+import { SCENARIOS, scenariosFor, checkReply } from './studio-scenarios.js';
 import { assertTalkerCanCarry } from './talker-capacity.js';
-import { DEFAULT_V0, MAX_CONFIG_BYTES, VOICE_ALLOWLIST, TALKER_ALLOWLIST, TURN_ENGINES, validate, hashConfig, canonical, assembleParts, assembleOpeningParts, assemble } from './interaction.js';
+import { DEFAULT_V0, MAX_CONFIG_BYTES, VOICE_ALLOWLIST, TALKER_ALLOWLIST, TURN_ENGINES, validate, hashConfig, canonical, assembleParts, assembleOpeningParts, assemble, applyPreset, library, PRESETS } from './interaction.js';
 
 export const NOTE_CHARS = 200, SANDBOX_RUNS_NEEDED = 3, EVAL_BYTES = 8192, SIM_TURNS = 20, SIM_TURN_CHARS = 1000, EVAL_PARALLEL = 4, TALKER_TIMEOUT_MS = 30000;
 const ID = /^[0-9a-f]{32}$/, HASH = /^[0-9a-f]{64}$/;
@@ -104,7 +104,7 @@ async function overview(lib, user) {
   const active = activeOf(lib);
   const cfg = await configOf(lib, active.version);
   return { active: { ...active, hash: cfg ? cfg.hash : await defaultHash() }, v0Hash: await defaultHash(), versions, drafts: rows.map(listView),
-    allowlists: { voices: VOICE_ALLOWLIST, talkers: TALKER_ALLOWLIST, turnEngines: TURN_ENGINES } };
+    allowlists: { voices: VOICE_ALLOWLIST, talkers: TALKER_ALLOWLIST, turnEngines: TURN_ENGINES }, library: library() };
 }
 async function versionView(lib, raw) {
   if (!/^\d+$/.test(raw)) throw fail(400, 'A version is a whole number.');
@@ -116,7 +116,12 @@ async function createDraft(lib, user, body) {
   const base = body.baseVersion === undefined ? activeOf(lib).version : body.baseVersion;
   if (!Number.isInteger(base) || base < 0) throw fail(400, 'baseVersion is a whole number from 0.');
   let data;
-  if (body.data !== undefined) data = bodyData(body);
+  if (body.preset !== undefined) { // ATL-115: a preset is an overlay on the base version, saved as an ordinary open draft (never published here)
+    if (body.data !== undefined) throw fail(400, 'Give a preset or a config, not both.');
+    if (typeof body.preset !== 'string' || !Object.hasOwn(PRESETS, body.preset)) throw fail(400, 'Unknown preset.');
+    const cfg = await configOf(lib, base); if (!cfg) throw fail(404, 'Version not found.');
+    data = applyPreset(cfg.data, body.preset);
+  } else if (body.data !== undefined) data = bodyData(body);
   else { const cfg = await configOf(lib, base); if (!cfg) throw fail(404, 'Version not found.'); data = cfg.data; }
   const r = validate(data);
   if (r.errors.length) return rejected('The config is not valid.', r);
@@ -292,10 +297,10 @@ async function evaluate(ctx, id) {
   const { lib, user } = ctx;
   const chat = talkerCall(ctx), d = openDraft(lib, user, id);
   if (d.bad) return d.bad;
-  const results = [];
-  for (let i = 0; i < SCENARIOS.length; i += EVAL_PARALLEL) results.push(...await Promise.all(SCENARIOS.slice(i, i + EVAL_PARALLEL).map(s => runScenario(chat, d, s))));
+  const results = [], list = scenariosFor(d.data); // ATL-115: a draft with a personality or an enabled skill also runs the personality scenarios
+  for (let i = 0; i < list.length; i += EVAL_PARALLEL) results.push(...await Promise.all(list.slice(i, i + EVAL_PARALLEL).map(s => runScenario(chat, d, s))));
   const passedCount = results.filter(r => r.passed).length;
-  const result = { passed: passedCount === SCENARIOS.length, scenarios: SCENARIOS.length, passedCount, failed: results.filter(r => !r.passed).map(r => r.id),
+  const result = { passed: passedCount === list.length, scenarios: list.length, passedCount, failed: results.filter(r => !r.passed).map(r => r.id),
     hash: d.row.hash, model: d.data.talker.model, results };
   recordEval(lib, d.row.id, d.row.hash, result, user.email);
   return { body: result };
