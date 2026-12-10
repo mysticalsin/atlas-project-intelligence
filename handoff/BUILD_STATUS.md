@@ -2151,3 +2151,9 @@ Not changed, recorded: L4 SCIM lockout fails open on a store error for a subject
 - PR #172 merged at its reviewed head (`04f6550`, CI green). This branch pushed as PR #173, retargeted to `main`.
 - Review follow-up (commit 0a01821): the person's own directory row is served only when its stored Entra objectId matches the reader's verified oid; a mismatch is treated as absent and logs `DIRECTORY:OID_MISMATCH` with no address or name. Graph rows now store `entra_oid` (additive column, migration `directory-entra-oid`, tenant-copy list). DNA rows keyed `oid:<oid>` were already bound. Residual: DNA push, CSV export and pull-by-email rows carry no oid and keep the address match (pinned by a test). Access mode (address verified by Access) is unchanged.
 - Gates: edge 2137 tests, 2132 pass, 0 fail, 5 skipped; root 486 pass.
+
+### 2026-12-10: SCIM follow-ups on `feat/atl-127-scim-followups` (stacked on PR #173, not pushed)
+
+- Commits 746ebf6, c84f5cd. The daily scan and staffing jobs skip deprovisioned people (`scimSuppressed`). The SCIM record appears in the person's export; erasure keeps the objectId tombstone. Failed SCIM bearers are throttled per salted IP (`RL_SCIM_BEARER_FAIL_HOUR`, default 20; fails open, logs `SCIM:LIMIT_UNAVAILABLE`). A running interview ends at the next client message after the lockout (`subject_blocked`; checked at most once a minute). 18 new tests, red first (`test/scim-followups.test.js`).
+- Gates: edge 2155 tests, 2150 pass, 0 fail, 5 skipped; root 486 pass. Python browser suites on PR #173 code: 13 of 13 exit 0 (`CHROMIUM_PATH` set to the installed headless shell 1228).
+- Open: no independent review of this branch yet (it touches the shared limiter `peek` and erasure); no admin/DPO path to run export or erasure for a deprovisioned person; a silent interview socket is not pushed a lockout.
