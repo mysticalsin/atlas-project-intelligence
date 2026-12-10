@@ -21,6 +21,7 @@ import { RETENTION } from './policy.generated.js';
 import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
+import { crmReadPlan, crmTestPlan, integrationsReport } from './connectors/routes.js';
 import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
@@ -536,6 +537,21 @@ async function route(request, env, page, { waitUntil, flagsOf, slog }) {
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(forward);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+    }
+    // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,
+    // reviewer and admin. A verified tenant is required under enforcement. Not connected is a 503 BLOCKED_EXTERNAL that costs no
+    // rate-limit count; the counter is per person and spent before the single provider call. Normalised items only, never a raw record.
+    if (url.pathname === '/api/admin/integrations' || url.pathname === '/api/admin/integrations/crm/test' || url.pathname === '/api/crm/accounts' || url.pathname === '/api/crm/opportunities') {
+      const test = url.pathname === '/api/admin/integrations/crm/test', adminRoute = url.pathname.startsWith('/api/admin/');
+      if (request.method !== (test ? 'POST' : 'GET')) return json(env, { error: 'Not found.' }, 404);
+      if (!(adminRoute ? role === 'admin' : ['admin', 'presales', 'reviewer'].includes(role)) || (tenantFlag === '1' && !TENANT_ID.test(tenant))) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: adminRoute ? 'Integrations are only for a verified admin.' : 'The CRM is for pre-sales, reviewers and admins.' }, 403); }
+      if (test) { const refused = sessionGuard(); if (refused) return refused; }
+      if (url.pathname === '/api/admin/integrations') return json(env, integrationsReport(env), 200, { 'Cache-Control': 'no-store' });
+      const plan = test ? crmTestPlan(env) : crmReadPlan(url.pathname.endsWith('/accounts') ? 'accounts' : 'opportunities', url, env);
+      if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
+      const limited = test ? await spend('crm-test', limitOf(env, 'CRM_TEST_HOUR')) : await spend('crm', limitOf(env, 'CRM_HOUR')); if (limited) return limited;
+      const out = await plan.run({ log: line => console.log(JSON.stringify(line)) }); // one metric line per provider call: provider, op, status, ms, retries
+      return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.

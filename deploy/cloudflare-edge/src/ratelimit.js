@@ -12,6 +12,7 @@ export const LIMITS = Object.freeze({
   SHEET_HOUR: 20, CLASSIFY_HOUR: 30, TRANSCRIBE_HOUR: 60, TRANSLATE_HOUR: 120,
   RESTORE_HOUR: 6, // ATL-112: dry runs and restores of a LibraryStore object (per admin)
   STUDIO_HOUR: 30, // Interaction Studio simulate and replay run (one replay run is 8 talker calls)
+  CRM_HOUR: 60, CRM_TEST_HOUR: 10, // ATL-121: CRM reads per person, and the admin connection test per admin
 });
 // Wave B: the library routes use these names with enforce(). Values are per person per window.
 export const LIBRARY_LIMITS = Object.freeze({
