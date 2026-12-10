@@ -69,6 +69,7 @@ export const NOT_COPIED = Object.freeze({
   erasure_log: 'Log of erasures (subject hash, counts) with no tenant column: stays in the global object; new erasures log in the tenant object.',
   tenant_registry: 'Registry object only.',
   migration_state: 'The migration tool\'s own state (read-only flag, seal).', migration_runs: 'The migration tool\'s own state.',
+  ai_keys: 'ATL-130: AI provider keys of the operator tenant, encrypted with AAD bound to that tenant. They never travel; an admin of the operator tenant enters them again after a move.',
 });
 
 export const DDL = Object.freeze([

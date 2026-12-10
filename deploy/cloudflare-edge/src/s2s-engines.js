@@ -1,6 +1,6 @@
 // ATL-75: whole speech-to-speech engines for the admin studio sandbox: OpenAI Realtime and Gemini Live. SANDBOX ONLY (Tony,
 // 2026-12-09): OpenAI and Google are not approved processors, so nothing here is wired into a consultant session. One interface:
-//   createEngine(kind, env, {sandbox: true (required), instructions, voice, language, model, connect, maxSessionMs, onAudio, onTranscript, onInterrupt, onError, onClose})
+//   createEngine(kind, env, {sandbox: true (required), instructions, voice, language, model, key?, connect, maxSessionMs, onAudio, onTranscript, onInterrupt, onError, onClose})
 //     -> {start(): Promise<boolean>, sendAudio(pcm24k), interrupt(playedMs), close()}
 // Audio is 24 kHz mono 16-bit PCM both ways (Gemini takes 16 kHz in; the engine converts). `instructions` is Atlas's assembled talker
 // policy and is the provider's system prompt. In this mode the per-turn ledger and evidence tools are NOT in the loop: the provider's
@@ -8,7 +8,7 @@
 // The wire names are UNVERIFIED against the live docs (this build had no network); each lives in the OPENAI or GEMINI table below.
 // OpenAI is ready on session.updated (not on sending session.update); any provider error before ready ends the session.
 // Errors reach onError as {code} only: never a provider message, a URL or a key. A missing key is not_configured, with no connection.
-import { NotConfigured, ProviderError, b64encode, b64decode, resample, requireSandbox } from './voice-providers.js';
+import { ProviderError, b64encode, b64decode, keyOf, resample, requireSandbox } from './voice-providers.js';
 import { PROVIDER_VOICES } from './interaction.js';
 import { to16k } from './speech.js';
 
@@ -110,8 +110,7 @@ export function createEngine(kind, env, h = {}) {
   const voice = String(h.voice ?? spec.defaultVoice).replace(ownPrefix, '');
   if (!spec.voices.includes(voice)) throw new ProviderError('not_allowed', 'this voice is not on the sandbox allowlist');
   if (typeof h.instructions !== 'string' || !h.instructions.trim()) throw new ProviderError('bad_request', 'instructions (the talker policy) are required');
-  const key = typeof env?.[spec.secret] === 'string' ? env[spec.secret].trim() : '';
-  if (!key) throw new NotConfigured(spec.secret);
+  const key = keyOf(env, spec.secret, h.key); // ATL-130: h.key is a key the caller resolved (ai-keys.js providerKey); else the env secret
 
   const language = langOf(h.language);
   // The language sentence goes before the SERVER RULES block: the rules stay last on purpose.

@@ -366,6 +366,8 @@ const KNOWN_TABLES = Object.freeze([
   ...cn.TABLES,
   // ATL-125b: the SCIM user table (src/scim.js)
   'scim_users',
+  // ATL-130: encrypted AI provider keys of the operator tenant (src/ai-keys.js)
+  'ai_keys',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',

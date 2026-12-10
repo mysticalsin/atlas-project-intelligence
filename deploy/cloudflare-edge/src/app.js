@@ -39,6 +39,7 @@ import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, 
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
 import { deprovisionedSubject, scimRoutes } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
+import { aiProviderRoutes } from './ai-keys.js'; // ATL-130
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -680,6 +681,13 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
+    // ATL-130 BEGIN: admin AI provider keys (src/ai-keys.js). An admin of the operator tenant only (the restore rule); Origin and CSRF on PUT, DELETE and
+    // the test; those three spend the per-admin `ai-keys` budget (RL_AI_KEYS_HOUR). The key is encrypted here and is never returned, logged or audited.
+    if (url.pathname === '/api/admin/ai/providers' || url.pathname.startsWith('/api/admin/ai/providers/')) {
+      return aiProviderRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, spend: () => spend('ai-keys', limitOf(env, 'AI_KEYS_HOUR')),
+        respond: (body, status = 200) => json(env, body, status, { 'Cache-Control': 'no-store' }) });
+    }
+    // ATL-130 END
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
     if (url.pathname === '/api/admin/scale') {
