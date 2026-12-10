@@ -70,6 +70,7 @@ export const NOT_COPIED = Object.freeze({
   tenant_registry: 'Registry object only.',
   migration_state: 'The migration tool\'s own state (read-only flag, seal).', migration_runs: 'The migration tool\'s own state.',
   ai_keys: 'ATL-130: AI provider keys of the operator tenant, encrypted with AAD bound to that tenant. They never travel; an admin of the operator tenant enters them again after a move.',
+  ai_live_tickets: 'ATL-130: used live showcase ticket nonces, kept only until they expire (60 s). Nothing to carry over: an old ticket is never valid again.',
 });
 
 export const DDL = Object.freeze([

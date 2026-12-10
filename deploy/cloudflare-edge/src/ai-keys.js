@@ -136,6 +136,16 @@ export async function probeProvider(provider, key, { fetch: fetcher = globalThis
   finally { clearTimeout(timer); }
 }
 
+// ATL-130 live showcase: fleet-wide single use of a live ticket (ai-live.js deps.consume). One row per used ticket nonce in the operator store.
+// true: fresh (now used); false: already used or expired; a throw: the store did not answer (the caller refuses: fail closed).
+export async function useLiveTicket(env, id, exp) {
+  if (!env?.LIBRARY) throw new Error('unavailable');
+  const r = await storeCall(env, 'POST', '/ticket-use', { id, exp });
+  if (r.ok && r.body?.used === true) return true;
+  if (r.status === 409) return false;
+  throw new Error('unavailable');
+}
+
 // ---- the routes (Worker) ----------------------------------------------------------------------------------------------------
 // app.js hands over the verified role and tenant, the pseudonymous subject key, its Origin+CSRF guard, the ai-keys budget and a JSON
 // responder (no-store). Order: shape 404, admin 403, operator tenant 403, Origin+CSRF 403 on writes, provider 404, then the action.
@@ -206,11 +216,14 @@ export async function aiProviderRoutes(request, { env, url, role, tenant, subjec
 // operator tenant. GET lists this tenant's rows (ciphertext for the Worker to decrypt; never a plaintext key). POST <provider>/set |
 // delete | tested writes one row change and one hash-chained audit row naming the provider (and last4 for set), never the key.
 const DDL = 'CREATE TABLE IF NOT EXISTS ai_keys (tenant TEXT NOT NULL, provider TEXT NOT NULL, ct TEXT, iv TEXT, last4 TEXT, set_by TEXT, set_at INTEGER, tested_at INTEGER, test_ok INTEGER, test_code TEXT, PRIMARY KEY (tenant, provider))';
+// Used live ticket nonces (random, no person, no content) until their expiry; purged on the next use. A housekeeping table, not audited.
+const TICKETS_DDL = 'CREATE TABLE IF NOT EXISTS ai_live_tickets (id TEXT PRIMARY KEY, exp INTEGER NOT NULL)';
+export const TICKET_USE_MAX_MS = 10 * 60 * 1000; // a ticket lives 60 s; an expiry further out than this is refused
 const CODES = ['', 'auth', 'rate_limited', 'upstream'], SOURCES = ['admin', 'env'];
 const ensured = new WeakSet();
 export function ensure(lib) {
   if (ensured.has(lib)) return;
-  lib.schema(() => { lib.exec(DDL); });
+  lib.schema(() => { lib.exec(DDL); lib.exec(TICKETS_DDL); });
   ensured.add(lib);
 }
 export async function store({ lib, user, method, parts, body, env }) {
@@ -222,6 +235,17 @@ export async function store({ lib, user, method, parts, body, env }) {
     return { body: { items: lib.rows('SELECT provider, ct, iv, last4, set_at, tested_at, test_ok, test_code FROM ai_keys WHERE tenant = ? ORDER BY provider', tenant) } };
   }
   const [, provider, action] = parts, b = obj(body);
+  if (method === 'POST' && parts.length === 2 && parts[1] === 'ticket-use') {
+    const id = typeof b.id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(b.id) ? b.id : '', exp = Number.isSafeInteger(b.exp) ? b.exp : 0;
+    const now = Date.parse(lib.now()) || Date.now();
+    if (!id || !exp || exp > now + TICKET_USE_MAX_MS) throw fail(400, 'A ticket use needs the ticket nonce and its near expiry.');
+    if (exp <= now || lib.rows('SELECT 1 AS x FROM ai_live_tickets WHERE id = ?', id).length) throw fail(409, 'This ticket was already used or has expired.');
+    lib.housekeeping('ai-live-tickets', () => {
+      lib.exec('DELETE FROM ai_live_tickets WHERE exp <= ?', now);
+      lib.exec('INSERT INTO ai_live_tickets (id, exp) VALUES (?, ?)', id, exp);
+    });
+    return { body: { used: true } };
+  }
   if (method !== 'POST' || parts.length !== 3 || !known(provider)) throw fail(404, 'Not found.');
   const by = typeof b.by === 'string' && /^[0-9a-f]{16,64}$/.test(b.by) ? b.by : '';
   if (!by) throw fail(400, 'A vault change needs the pseudonymous subject key of the admin.');
@@ -256,3 +280,4 @@ export async function store({ lib, user, method, parts, body, env }) {
   }
   throw fail(404, 'Not found.');
 }
+

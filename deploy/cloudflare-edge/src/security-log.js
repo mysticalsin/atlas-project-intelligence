@@ -5,10 +5,11 @@
 // (a keyed hash). Fields outside the whitelist below are dropped, so a caller cannot leak by accident.
 const enc = new TextEncoder();
 export const EVENTS = Object.freeze(['authn_fail', 'csrf_fail', 'origin_fail', 'external_denied', 'bearer_fail', 'access_denied', 'rate_limited', 'body_too_large',
-  'header_spoof', 'kill_switch', 'subject_blocked', 'flag_state', 'audit_chain_break', 'audit_chain_ok', 'audit_chain_witness', 'internal_error', 'inbound_off', 'privacy_export', 'privacy_erase', 'privacy_flags', 'consent_change', 'csp_violation', 'voice_settings', 'audit_restore', 'audit_crm_write', 'audit_ai_keys']);
-const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked', 'fp', 'tenant', 'bookmark', 'undo', 'from', 'ref', 'ids', 'digest'];
+  'header_spoof', 'kill_switch', 'subject_blocked', 'flag_state', 'audit_chain_break', 'audit_chain_ok', 'audit_chain_witness', 'internal_error', 'inbound_off', 'privacy_export', 'privacy_erase', 'privacy_flags', 'consent_change', 'csp_violation', 'voice_settings', 'audit_restore', 'audit_crm_write', 'audit_ai_keys',
+  'ai_live_session']); // ATL-130: one line per admin live showcase session (engine, model, ms, end reason); never audio or a transcript
+const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked', 'fp', 'tenant', 'bookmark', 'undo', 'from', 'ref', 'ids', 'digest', 'engine', 'model', 'ms'];
 // Limiter names only. A free-text bucket was stored with the punctuation stripped, so an email became a log field.
-const BUCKETS = new Set(['upsert', 'review', 'insights', 'recommend', 'slides', 'export', 'import', 'inbound', 'me-export', 'me-export-page', 'me-erase', 'flags', 'consent', 'submit', 'onepager', 'ask', 'bid-create', 'bid-edit', 'bid-match', 'people', 'sheet', 'classify', 'transcribe', 'translate', 'studio', 'csp-report', 'restore', 'interview-hour', 'interview-day', 'crm', 'crm-test', 'crm-write', 'ai-keys']);
+const BUCKETS = new Set(['upsert', 'review', 'insights', 'recommend', 'slides', 'export', 'import', 'inbound', 'me-export', 'me-export-page', 'me-erase', 'flags', 'consent', 'submit', 'onepager', 'ask', 'bid-create', 'bid-edit', 'bid-match', 'people', 'sheet', 'classify', 'transcribe', 'translate', 'studio', 'csp-report', 'restore', 'interview-hour', 'interview-day', 'crm', 'crm-test', 'crm-write', 'ai-keys', 'ai-live']);
 const FLAG = '(?:READ_ONLY|AI_OFF|EXTERNAL_OFF|INBOUND_OFF|BLOCKED_SUBS|CSP:report-only|CSRF_BIND:sub|REPLY_GUARD:off|ADAPTERS:live|ADAPTERS:mock)';
 const FLAG_BUCKET = new RegExp('^' + FLAG + '(?:-' + FLAG + ')*$');
 const bucketOf = v => { const s = String(v); return BUCKETS.has(s) || FLAG_BUCKET.test(s) ? s : undefined; };
@@ -88,6 +89,9 @@ export async function secEvent(env, event, f = {}, write = line => console.log(l
     else if (k === 'ref') v = /^[a-z]{2,16}:[A-Za-z0-9._~:-]{1,128}$/.test(String(v)) ? String(v) : undefined; // ATL-123: a CRM opportunity reference (provider:id), never a name
     else if (k === 'ids') v = /^[A-Za-z0-9_-]{1,64}(,[A-Za-z0-9_-]{1,64}){0,9}$/.test(String(v)) ? String(v) : undefined; // ATL-123: story ids, comma separated, never a title or text
     else if (k === 'digest') v = /^[0-9a-f]{64}$/.test(String(v)) ? String(v) : undefined; // ATL-123: the SHA-256 the approval was bound to
+    else if (k === 'engine') v = /^[a-z0-9-]{1,32}$/.test(String(v)) ? String(v) : undefined; // ATL-130: an engine kind (s2s-engines.js)
+    else if (k === 'model') v = /^[a-z0-9][a-z0-9._:-]{1,80}$/.test(String(v)) ? String(v) : undefined; // ATL-130: an allowlisted model id or 'custom'
+    else if (k === 'ms') v = Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.trunc(Number(v)) : undefined;
     else if (k === 'fp') v = /^[0-9a-f]{8}$/.test(String(v)) ? String(v) : undefined;
     else if (k === 'role') v = ['user', 'presales', 'reviewer', 'admin', 'external', 'system'].includes(v) ? v : undefined;
     else if (k === 'method') v = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(String(v).toUpperCase()) ? String(v).toUpperCase() : undefined;

@@ -109,6 +109,11 @@ const HOUSEKEEPING = freezeMap({
   'teams-seen': [
     'DELETE FROM teams_seen WHERE at < ?',
   ],
+  // ATL-130: fleet-wide single use of a live showcase ticket (src/ai-keys.js). Random nonces and expiry times only.
+  'ai-live-tickets': [
+    'DELETE FROM ai_live_tickets WHERE exp <= ?',
+    'INSERT INTO ai_live_tickets (id, exp) VALUES (?, ?)',
+  ],
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
   'tenant-registry': tr.HOUSEKEEPING, // ATL-107
@@ -368,6 +373,8 @@ const KNOWN_TABLES = Object.freeze([
   'scim_users',
   // ATL-130: encrypted AI provider keys of the operator tenant (src/ai-keys.js)
   'ai_keys',
+  // ATL-130: used live showcase ticket nonces until they expire (src/ai-keys.js ticket-use)
+  'ai_live_tickets',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
