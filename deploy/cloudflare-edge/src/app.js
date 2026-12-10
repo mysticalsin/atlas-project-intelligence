@@ -36,6 +36,7 @@ import { queuedFrame } from './voice-gate-core.js';
 import { entraDirect, entraMode } from './identity-mode.js';
 import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, sessionIdentity, wantsHtmlPage } from './entra-session.js';
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
+import { deprovisionedSubject, scimRoutes } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 
 const enc = new TextEncoder();
@@ -282,6 +283,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     // disable tenant checks or turn on the local persona switch.
     const demoConflict = productionDemoConflict(env);
     if (demoConflict && url.pathname.startsWith('/api/')) return json(env, demoConflict, 503);
+    // ---- ATL-125b SCIM 2.0 provisioning (begin). Before the identity check: Entra calls it with its own bearer token (Access bypass on /scim/v2/* only).
+    // A 404 unless SCIM_ENABLED=1 in an Entra identity mode. The read-only switch above already refuses its writes (Entra retries).
+    if (url.pathname === '/scim/v2' || url.pathname.startsWith('/scim/v2/')) return scimRoutes(request, { env, slog, now: entra.now });
+    // ---- ATL-125b (end)
     // Project-management system trigger: its own bearer secret (Access bypass on this path only; see docs/INTEGRATIONS.md).
     if (url.pathname === '/api/triggers' && request.method === 'POST') {
       const secret = env.TRIGGER_SECRET || '', given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
@@ -349,6 +354,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     if (subjectKey === null) return json(env, { error: 'This deployment cannot record a subject pseudonym until LOG_SALT is set.', code: 'LOG_SALT' }, 503);
     slog.identify(subjectKey, role);
     if (blockedSubject(env, subjectKey)) { slog.log('subject_blocked', 'BLOCKED', 403); return json(env, { error: BLOCKED_MESSAGE, code: 'BLOCKED' }, 403); }
+    // ---- ATL-125b SCIM lockout (begin): a person Entra deprovisioned (active=false or deleted) gets the same BLOCKED answer as the kill switch.
+    // Cached 60 s per isolate; when the store cannot answer nobody is blocked on that account and an alert line is written (src/scim.js).
+    if (await deprovisionedSubject(env, who.sub, { deps: entra, slog })) { slog.log('subject_blocked', 'SCIM_DEPROVISIONED', 403); return json(env, { error: BLOCKED_MESSAGE, code: 'BLOCKED' }, 403); }
+    // ---- ATL-125b (end)
     if (externalOff(env) && (role === 'external' || url.pathname === '/confirm' || url.pathname.startsWith('/api/library/confirmations'))) {
       slog.log('kill_switch', 'EXTERNAL_OFF', 403); return json(env, { error: EXTERNAL_OFF_MESSAGE, code: 'EXTERNAL_OFF' }, 403);
     }

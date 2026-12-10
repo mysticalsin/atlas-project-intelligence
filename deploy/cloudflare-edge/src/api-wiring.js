@@ -14,6 +14,7 @@ import { blockedSubject } from './kill-switches.js';
 import { nameClaims } from './profile.js';
 import { csv, tenantList, verifierFor, DEFAULT_DEPS } from './entra-session.js';
 import { entraMode } from './identity-mode.js';
+import { deprovisionedSubject } from './scim.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STORY_ID = /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -37,12 +38,13 @@ const toB64url = s => { let bin = ''; for (const b of enc.encode(s)) bin += Stri
 const refusal = (status, extra = {}) => Object.assign(new Error('library refusal'), { status, ...extra });
 
 // `subjectKey(subject)` is the Worker's pseudonym of a subject (same function the page uses for the ATLAS_BLOCKED_SUBS kill switch; null: cannot be made).
-function libraryAdapter(env, subjectKey, names) {
+function libraryAdapter(env, subjectKey, names, scimCtx = {}) {
   async function call(user, path, init = {}) {
     // The operator kill switch for a subject covers this path too.
     const key = await subjectKey(String(user.subject || user.email));
     if (key === null) throw refusal(503);
     if (blockedSubject(env, key)) throw refusal(403);
+    if (await deprovisionedSubject(env, String(user.subject || ''), scimCtx)) throw refusal(403); // ATL-125b: a person SCIM deprovisioned is refused here too
     if (!env.LIBRARY) throw refusal(503);
     const stub = libraryStub(env, user.tenant); // LibraryRoutingError carries its own status; the tenant is the verified tid
     const headers = {
@@ -89,7 +91,7 @@ export async function bearerRoutes(request, { env, deps = DEFAULT_DEPS, subjectK
   const names = new Map(); // subject -> name claim of the token verified in THIS request (for the same x-atlas-idp the page would send)
   const inner = verifierFor(deps, tenantList(env), apiAudiences(env));
   const verifier = { verify: async (token, opts) => { const v = await inner.verify(token, opts); if (v?.subject && v.name) names.set(String(v.subject).toLowerCase(), v.name); return v; } };
-  const ctx = { verifier, env, lib: libraryAdapter(env, subjectKey, names), rateLimit: limiterAdapter(env), now: deps.now };
+  const ctx = { verifier, env, lib: libraryAdapter(env, subjectKey, names, { deps, slog }), rateLimit: limiterAdapter(env), now: deps.now };
   const res = pathname === METADATA ? await handleOAuthMetadata(request, { env }) : pathname.startsWith('/api/v1') ? await handleApiV1(request, ctx) : await handleMcp(request, ctx);
   if (res && (res.status === 401 || res.status === 403)) slog.log('bearer_fail', 'API_BEARER:' + res.status, res.status);
   if (res && res.status === 429) slog.log('rate_limited', 'RATE:API', 429);

@@ -363,6 +363,8 @@ const KNOWN_TABLES = Object.freeze([
   'ref_people',
   // ATL-114: client names and contacts the name matcher is built from (derived from refs)
   ...cn.TABLES,
+  // ATL-125b: the SCIM user table (src/scim.js)
+  'scim_users',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -402,6 +404,9 @@ const KNOWN_INDEXES = Object.freeze([
   'refs_t_upd_asc',
   'telemetry_persona',
   'voice_runs_persona',
+  // ATL-125b
+  'scim_users_tenant_oid',
+  'scim_users_name_lc',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;

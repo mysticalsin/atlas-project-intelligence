@@ -5,6 +5,7 @@
 import { featureRoutes } from './features.js';
 import * as outreach from './outreach.js';
 import * as profile from './profile.js';
+import * as scim from './scim.js';
 import { adminRoutes, journeyRoutes, privacyRoutes, deny } from './operate.js';
 import { studioRoutes } from './studio.js';
 import { insertRun } from './voice-runs.js';
@@ -153,6 +154,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
       if (id === 'rights') { const r = await rightsSystemRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108 review: which objects hold a subject, retention of the sealed object
       if (id === 'registry') { const r = await registryRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-107: tenant list, self registration, the daily walk
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
+      if (id === 'scim') { const r = scim.storeRoutes(ctx); return json(r.body, r.status || 200); } // ATL-125b: the SCIM user table of this tenant (the Worker's /scim/v2 and its lockout check)
       if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
       const sys = await featureRoutes(ctx);
       if (sys) return json(sys.body, sys.status || 200);
