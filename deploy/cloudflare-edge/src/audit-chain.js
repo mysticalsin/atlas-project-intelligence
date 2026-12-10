@@ -107,7 +107,6 @@ export const rowHash = (prev, r) => sha256Hex(JSON.stringify([prev, String(r.id 
 
 const sealed = new WeakSet();
 const CHAIN_START = 'chain-start';
-const qident = name => '"' + name + '"';
 function hasText(error, needle) {
   const text = lower(String(error?.message || error));
   const folded = lower(needle);
@@ -128,10 +127,10 @@ function textHas(text, needle) {
 }
 const absentSchema = e => hasText(e, 'no such column') || hasText(e, 'no such table');
 // A lock is not a missing column. Treating SQLITE_BUSY as "absent" classified a live chain as tampered.
-const hasColumn = (sql, name) => {
-  try { sql.exec('SELECT ' + qident(name) + ' FROM audit LIMIT 0'); return true; }
-  catch (e) { if (absentSchema(e)) return false; throw e; }
-};
+// pragma_table_info, not SELECT "name" FROM audit: Durable Object SQLite reads an unknown "name" as a string literal,
+// so that probe answered true for every column on a real object and the chain was never sealed (found in workerd).
+// A missing table or column is no row, never an error, so any error (a lock) propagates.
+const hasColumn = (sql, name) => sql.exec("SELECT name FROM pragma_table_info('audit') WHERE name = ?", name).toArray().length > 0;
 const duplicateColumn = e => hasText(e, 'duplicate column');
 const uniqueRow = e => hasText(e, 'unique');
 function addColumn(sql, name, ddl) {
@@ -536,6 +535,8 @@ export function verifyTail(sql, key = '', dbId = '', { strict = true } = {}) {
   if (Number(c.seq) <= 0) return { ok: false, noCheckpoint: true, checked: 0, brokenSeq: null, reason: 'NO_CHECKPOINT', head: GENESIS };
   const withTenant = hasColumn(sql, 'tenant');
   const columns = withTenant ? ROW + ', tenant' : ROW;
+  // "commit" is double-quoted in ROW: on Durable Object SQLite a dropped commit column reads as the text 'commit', not an error.
+  if (!hasColumn(sql, 'commit')) return bad('TAMPERED');
   let at;
   try { at = sql.exec(`SELECT ${columns} FROM audit WHERE seq = ?`, c.seq).toArray()[0]; }
   catch (e) { if (absentSchema(e)) return bad('TAMPERED'); throw e; } // a chain column was dropped

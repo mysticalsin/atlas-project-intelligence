@@ -32,9 +32,8 @@ function receiptInsert(sql) {
   return words[0] === 'insert' && words[1] === 'into' && words[2] === 'consent_receipts';
 }
 function auditReady(sql) {
-  let rows;
-  try { rows = sql.exec("SELECT name FROM pragma_table_info('audit')").toArray(); }
-  catch { return false; }
+  // pragma_table_info returns no row for a missing table; an error here is a real one (a lock), not "no hash column".
+  const rows = sql.exec("SELECT name FROM pragma_table_info('audit')").toArray();
   const found = some(rows, (row) => row && row.name === 'hash');
   if (found !== true && found !== false) throw Object.assign(fail(409, 'The audit chain is tampered.'), { code: 'CHAIN_DAMAGED' });
   return found === true;
@@ -1304,9 +1303,9 @@ export class Library {
     } catch { return null; }
   }
   auditLines(id) {
-    let keyed = true;
-    try { this.exec('SELECT "commit" FROM audit LIMIT 0'); }
-    catch { keyed = false; }
+    // pragma_table_info: Durable Object SQLite reads an unknown "commit" as a string literal instead of an error.
+    // It returns no row when the column or table is missing, so an error (a lock) propagates instead of reading as unkeyed.
+    const keyed = this.rows("SELECT name FROM pragma_table_info('audit') WHERE name = 'commit'").length > 0;
     const start = keyed ? this.chainStartSeq() : null;
     const query = keyed
       ? 'SELECT seq, actor, action, at, detail, "commit" FROM audit WHERE id = ? ORDER BY seq DESC LIMIT 100'

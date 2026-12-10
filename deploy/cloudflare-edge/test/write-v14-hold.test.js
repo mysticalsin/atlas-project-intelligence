@@ -124,7 +124,12 @@ test('a dollar at the end of a name, a leading name, and a quoted semicolon stay
   }
   // The semicolon is inside the identifier, so the door does not split or refuse it.
   // SQLite then reports the missing column. That is the read, not SQL_DOOR.
-  doors(['SELECT "a$;"', 'SELECT [a$;]', 'SELECT `a$;`'], 'ERR_SQLITE_ERROR');
+  doors(['SELECT [a$;]', 'SELECT `a$;`'], 'ERR_SQLITE_ERROR');
+  // Durable Object SQLite (and test/sqlite.js, which matches it) reads an unknown "a$;" as the string literal 'a$;':
+  // still one statement and still a read, so the door allows it.
+  doors(['SELECT "a$;"'], 'ALLOW');
+  // One token: the whole quoted text comes back as the value, so nothing was split at the ';'.
+  assert.equal(Object.values(memorySql().exec('SELECT "a$;" AS v').toArray()[0])[0], 'a$;');
 });
 
 test('REPLACE( stays a read and a second write verb does not', () => {
