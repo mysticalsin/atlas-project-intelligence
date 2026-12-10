@@ -127,7 +127,7 @@ export function parseOnePager(text, snippetById, reqIds) {
 const DDL = [
   `CREATE TABLE IF NOT EXISTS bids (id TEXT PRIMARY KEY, owner TEXT NOT NULL, owner_mail TEXT, title TEXT, alias TEXT, prospects TEXT, brief TEXT,
     pseudo TEXT, requirements TEXT, customer TEXT, req_method TEXT, match TEXT, status TEXT, outcome TEXT, outcome_note TEXT, decided_at TEXT,
-    decided_by TEXT, purged_at TEXT, created_at TEXT, updated_at TEXT, tenant TEXT NOT NULL DEFAULT '', opportunity_ref TEXT)`,
+    decided_by TEXT, purged_at TEXT, created_at TEXT, updated_at TEXT, tenant TEXT NOT NULL DEFAULT '', opportunity_ref TEXT, crm_sent_digest TEXT, crm_sent_at TEXT)`,
   'CREATE INDEX IF NOT EXISTS bids_owner ON bids(owner)',
   `CREATE TABLE IF NOT EXISTS bid_references (bid_id TEXT, ref_id TEXT, revision INTEGER, proof_type TEXT, used_at TEXT, used_by TEXT,
     PRIMARY KEY (bid_id, ref_id))`,
@@ -140,6 +140,8 @@ export function ensure(lib) {
     const cols = lib.rows("SELECT name FROM pragma_table_info('bids')").map(r => r.name);
     if (cols.length && !cols.includes('tenant')) Library.migrate(lib, 'bids-tenant');
     if (cols.length && !cols.includes('opportunity_ref')) Library.migrate(lib, 'bids-opportunity-ref'); // additive: existing rows read as no opportunity
+    if (cols.length && !cols.includes('crm_sent_digest')) Library.migrate(lib, 'bids-crm-sent-digest'); // additive: existing rows read as never sent
+    if (cols.length && !cols.includes('crm_sent_at')) Library.migrate(lib, 'bids-crm-sent-at');
     // After the tenant column exists on every shape of the table.
     lib.exec("CREATE INDEX IF NOT EXISTS bids_tenant_updated ON bids(lower(COALESCE(tenant, '')), updated_at DESC, id)");
     lib.exec('CREATE INDEX IF NOT EXISTS bid_references_ref ON bid_references(ref_id)');
@@ -228,6 +230,7 @@ async function crmNotePreview({ lib, user, env }, row) {
   if (s.status !== 'on') throw fail(503, 'The CRM is not connected.');
   if (!s.capabilities.includes('notes.write')) throw fail(503, 'The connected CRM is read only: ATLAS cannot add a note.');
   if (row.purged_at) throw fail(409, PURGED);
+  if (viewOf(lib, user, row).view !== 'author') throw notAuthor(); // review fix: a reviewer's masked view never writes someone else's note
   const ref = refOf(row);
   if (!ref) throw fail(409, 'This bid has no CRM opportunity.');
   if (ref.provider !== s.provider) throw fail(409, 'This bid points at a different CRM than the connected one.');
@@ -248,7 +251,34 @@ async function crmNotePreview({ lib, user, env }, row) {
     MATCH_LABEL].join('\n');
   const storyIds = entries.map(e => e.id);
   // `name` is empty on purpose: a bid stores only the reference and a preview makes no CRM call. The page has the name from the read-back.
-  return { text, storyIds, opportunity: { provider: ref.provider, id: ref.id, name: '' }, digest: await sha256(JSON.stringify([text, storyIds, ref.provider, ref.id])) };
+  // `sent`: the last note recorded as sent for this bid (review fix 5). The Worker refuses a send whose digest equals it (409 already_sent).
+  return { text, storyIds, opportunity: { provider: ref.provider, id: ref.id, name: '' }, digest: await sha256(JSON.stringify([text, storyIds, ref.provider, ref.id])),
+    sent: row.crm_sent_digest ? { digest: row.crm_sent_digest, at: row.crm_sent_at || '' } : null };
+}
+const notAuthor = () => Object.assign(fail(403, 'Only the bid author can use its CRM opportunity.'), { code: 'not_author' });
+
+// System word `crm-sent` (review fix 5). The Worker calls it with role `system` after the CRM accepted an approved note, and only then; a person's
+// request never carries that role (the Worker overwrites it), so a browser cannot reach this. One recorded write: the digest and time on the bid
+// and one hash-chained audit row naming the provider, the story ids and the digest. Never the note text.
+const SENT_DIGEST = /^[0-9a-f]{64}$/, SENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export async function crmSent({ lib, user, method, parts, body }) {
+  if (method !== 'POST' || parts.length !== 1) throw fail(404, 'Not found.');
+  demandBidTenant(user);
+  ensure(lib);
+  const b = obj(body), digest = typeof b.digest === 'string' && SENT_DIGEST.test(b.digest) ? b.digest : '', by = str(b.by, 200);
+  const ids = Array.isArray(b.storyIds) && b.storyIds.length >= 1 && b.storyIds.length <= NOTE_MAX_STORIES && b.storyIds.every(x => typeof x === 'string' && SENT_ID.test(x)) ? b.storyIds : null;
+  if (!digest || !ids || !by || typeof b.provider !== 'string') throw fail(400, 'A CRM send record needs the digest, the provider, the story ids and who approved it.');
+  const row = lib.rows('SELECT id, tenant, purged_at, opportunity_ref FROM bids WHERE id = ?', String(b.bidId ?? ''))[0];
+  if (!row || !inBidTenant(row, user)) throw fail(404, 'Bid not found.');
+  if (row.purged_at) throw fail(409, PURGED);
+  const ref = refOf(row);
+  if (!ref || ref.provider !== b.provider) throw fail(409, 'This bid points at a different CRM than the one the note was sent to.');
+  const at = lib.now();
+  lib.recorded(() => {
+    lib.exec('UPDATE bids SET crm_sent_digest = ?, crm_sent_at = ? WHERE id = ?', digest, at, row.id);
+    lib.log(row.id, by, 'bid crm note sent', `provider ${ref.provider}; stories ${ids.join(',')}; digest ${digest}`);
+  });
+  return { body: { recorded: true, at } };
 }
 
 // ---- Routes (§F1.2). The registry has already refused the external role; `load` answers 404 to anyone who is not
@@ -610,7 +640,7 @@ function bidOut(lib, user, row) {
   const run = row.match ? parsed(row.match, null) : null;
   return { id: row.id, view: render.view, ...(author ? { title: row.title || '' } : {}), alias: render(row.alias || ''), status: row.status, outcome: row.outcome,
     ...(author ? { prospectNames: prospects, briefChars: (row.brief || '').length, maskedPreview: maskedPreview(row.brief || '', prospects).slice(0, 4000) } : {}),
-    opportunityRef: refOf(row), requirements: requirementsOf(row).map(r => ({ ...r, text: render(r.text) })), reqMethod: row.req_method, customer: render(customerOf(row)),
+    ...(author ? { opportunityRef: refOf(row) } : {}), requirements: requirementsOf(row).map(r => ({ ...r, text: render(r.text) })), reqMethod: row.req_method, customer: render(customerOf(row)),
     match: run ? matchOut(lib, user, run, render) : null, used: usedOf(lib, user, row.id), gaps: listForBid(lib, user, row.id), purged,
     createdAt: row.created_at, updatedAt: row.updated_at,
     permissions: { edit: isAuthor(row, user) && !purged, decide: true, delete: isAuthor(row, user) && !purged } };

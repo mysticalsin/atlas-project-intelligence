@@ -53,7 +53,8 @@ test('every module exports its §6.3 contract names', () => {
   assert.equal(winloop.MIN_N, 5); assert.ok(['sentence', 'revision'].includes(claims.CURRENCY));
   assert.ok(scrub.STOPLIST instanceof Set); assert.ok(Array.isArray(snippets.TOPIC_KEYS));
   assert.deepEqual(Object.keys(features.WORDS).sort(), ['ask', 'bids', 'claims', 'confirmations', 'directory', 'gaps', 'outreach', 'people', 'profile', 'staffing', 'wins']);
-  assert.deepEqual(Object.keys(features.SYSTEM_WORDS), ['teams-event', 'directory']);
+  assert.deepEqual(Object.keys(features.SYSTEM_WORDS), ['teams-event', 'directory', 'crm-sent']); // crm-sent: the Worker's record of an accepted CRM note (review fix 5)
+  assert.equal(features.SYSTEM_WORDS['crm-sent'], bids.crmSent); assert.equal(Object.hasOwn(features.WORDS, 'crm-sent'), false, 'never a person\'s word');
   assert.deepEqual([...features.EXTERNAL_WORDS], ['confirmations']); assert.deepEqual([...features.EMAIL_AUTH_WORDS].sort(), ['claims', 'confirmations', 'gaps']);
   assert.equal(features.WORDS.confirmations, claims.routes); assert.equal(features.WORDS.staffing, outreach.routes); assert.equal(features.SYSTEM_WORDS['teams-event'], outreach.system);
   for (const w of ['profile', 'people', 'directory']) assert.equal(features.WORDS[w], profile.routes, w);

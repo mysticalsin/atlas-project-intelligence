@@ -609,7 +609,9 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
     // /api/crm/status is config only (no CRM call, no rate-limit count). The two bid routes need the bid, which lives in the library object, so they
     // read it there with the caller's own verified identity (the library's bid access rules decide, not this Worker). The write is the only place
     // addOpportunityNote is reached: a signed-in presales, reviewer or admin, origin and CSRF, CRM_WRITE_ENABLED=1, the CRM tenant gate, a digest
-    // that must equal the note the library rebuilds now, the crm-write bucket, one call, never retried, one audit line (no note text).
+    // that must equal the note the library rebuilds now and must not be the bid's last recorded send, the crm-write bucket, one call, never retried, one
+    // audit line (no note text), and after a success one durable record in the library (system word crm-sent). The read-back and the note are for the
+    // bid author's view only (403 not_author otherwise).
     // No API or MCP caller, and no tool, has a path here: those ingresses do not route to this block and the sign-in above is a person's.
     const crmBid = /^\/api\/library\/bids\/([^/]+)\/(crm|crm-note)\/?$/.exec(url.pathname);
     if (url.pathname === '/api/crm/status' || crmBid) {
@@ -628,12 +630,15 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
         return libraryFetch(env, tenant, new Request(new URL(path, request.url), { method, headers: h, body }), slog);
       };
       const asked = async res => { let b = {}; try { b = await res.json(); } catch { b = {}; } return b; };
-      const relay = async res => { const b = await asked(res); return json(env, { error: typeof b.error === 'string' ? b.error.slice(0, 300) : 'The bid could not be read.' }, res.status >= 400 ? res.status : 502, { 'Cache-Control': 'no-store' }); };
+      const relay = async res => { const b = await asked(res); return json(env, { error: typeof b.error === 'string' ? b.error.slice(0, 300) : 'The bid could not be read.', ...(typeof b.code === 'string' && /^[A-Za-z_]{1,40}$/.test(b.code) ? { code: b.code } : {}) }, res.status >= 400 ? res.status : 502, { 'Cache-Control': 'no-store' }); };
       const bidPath = '/api/library/bids/' + crmBid[1];
       if (!writing) {
         const res = await libraryAs(bidPath, 'GET');
         if (!res.ok) return relay(res);
-        const ref = (await asked(res)).opportunityRef;
+        const bid = await asked(res);
+        // Review fix: the opportunity (and so its name) is for the author view only; a reviewer's masked view of someone else's bid stops here.
+        if (bid.view !== 'author') return json(env, { error: 'Only the bid author can read its CRM opportunity.', code: 'not_author' }, 403, { 'Cache-Control': 'no-store' });
+        const ref = bid.opportunityRef;
         if (!ref || typeof ref.provider !== 'string' || typeof ref.id !== 'string') return json(env, { error: 'This bid has no CRM opportunity.', code: 'no_opportunity' }, 404, { 'Cache-Control': 'no-store' });
         const plan = crmOutcomePlan(ref, env);
         if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
@@ -652,12 +657,26 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       const note = await asked(built), opp = note.opportunity;
       if (typeof note.text !== 'string' || !note.text || typeof note.digest !== 'string' || !Array.isArray(note.storyIds) || typeof opp?.provider !== 'string' || typeof opp?.id !== 'string')
         return json(env, { error: 'The note could not be prepared.' }, 502, { 'Cache-Control': 'no-store' });
+      // Review fix: a note the CRM already accepted (its digest is recorded on the bid) is not sent twice. No CRM call, no rate-limit spend.
+      if (note.sent && typeof note.sent === 'object' && note.sent.digest === digest) return json(env, { error: 'This note was already sent to the CRM.', code: 'already_sent' }, 409, { 'Cache-Control': 'no-store' });
       if (note.digest !== digest) return json(env, { error: 'The shortlist changed after you prepared the note. Prepare it again and check it.', code: 'stale' }, 409, { 'Cache-Control': 'no-store' });
       const plan = crmNoteSendPlan({ provider: opp.provider, id: opp.id }, note.text, env);
       if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
       const limited = await spend('crm-write', limitOf(env, 'CRM_WRITE_HOUR')); if (limited) return limited;
       const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
       slog.log('audit_crm_write', out.body.ok ? 'CRM_NOTE_SENT' : 'CRM_NOTE_FAILED', out.status, { ref: `${opp.provider}:${opp.id}`, ids: note.storyIds.join(','), digest });
+      // Review fix: the durable record, only after the CRM accepted the note (a failed or timed-out send records nothing, so a person can retry).
+      // A system call to the library word crm-sent: the digest and time on the bid and one hash-chained audit row, never the text. A browser
+      // cannot reach that word (the Worker sets the role of every person's request). If recording fails the note was still sent: say so in the log.
+      if (out.body.ok === true) {
+        let recorded = false;
+        try {
+          const rec = await libraryFetch(env, tenant, new Request(new URL('/api/library/crm-sent', request.url), { method: 'POST', headers: systemForwardHeaders('crm-write', { tenant, flag: tenantFlag }),
+            body: JSON.stringify({ bidId: crmBid[1], digest, provider: opp.provider, storyIds: note.storyIds, by: libraryUser }) }), slog);
+          recorded = rec.ok;
+        } catch { recorded = false; }
+        if (!recorded) slog.log('internal_error', 'CRM:SENT_NOT_RECORDED', 500);
+      }
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------

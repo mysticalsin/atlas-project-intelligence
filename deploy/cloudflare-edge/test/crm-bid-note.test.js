@@ -6,6 +6,8 @@ import { createHash } from 'node:crypto';
 import * as bids from '../src/bids.js';
 import { Library, sqlOf } from './hold.js';
 import { memorySql } from './sqlite.js';
+import { libraryRoutes } from '../src/library-routes.js';
+import { verifyChain } from '../src/audit-chain.js';
 
 const PRES = { email: 'pat@mantu.com', role: 'presales' }, REV = { email: 'rev@mantu.com', role: 'reviewer' }, ADMIN = { email: 'tony@mantu.com', role: 'admin' };
 const PLAIN = { email: 'alex@mantu.com', role: 'user' }, OTHER = { email: 'kim@mantu.com', role: 'presales' }, LEE = { email: 'lee@mantu.com', role: 'user' };
@@ -24,7 +26,7 @@ const call = async (l, user, method, path, body, env = ENV) => {
   const url = new URL('https://atlas.test/api/library/' + path);
   try { const r = await bids.routes({ method, url, parts: url.pathname.replace('/api/library/', '').split('/').filter(Boolean), body: body || {}, user: { mail: user.email, ...user }, lib: l, env, waitUntil: p => p });
     return { status: r.status || 200, body: r.body }; }
-  catch (e) { if (!e.status) throw e; return { status: e.status, body: { error: e.message } }; }
+  catch (e) { if (!e.status) throw e; return { status: e.status, body: { error: e.message, ...(e.code ? { code: e.code } : {}) } }; }
 };
 const sha = (text, ids, p, id) => createHash('sha256').update(JSON.stringify([text, ids, p, id])).digest('hex');
 const result = (id, why, relevance = 80) => ({ id, relevance, similarity: 0.5, retrieval: 'semantic', covers: [], why, transferable: [], caveat: '' });
@@ -46,10 +48,12 @@ async function world(extra = {}) {
   return { l, bid, s1, s2, gone, draft, match };
 }
 
-test('create: a bid keeps only { provider, id } of the opportunity, returned on read; none when not given', async () => {
+test('create: a bid keeps only { provider, id } of the opportunity, returned to the author view only; none when not given', async () => {
   const { l, bid } = await world();
   assert.deepEqual(bid.opportunityRef, { provider: 'hubspot', id: '55' });
-  assert.deepEqual((await call(l, REV, 'GET', 'bids/' + bid.id)).body.opportunityRef, { provider: 'hubspot', id: '55' });
+  assert.deepEqual((await call(l, ADMIN, 'GET', 'bids/' + bid.id)).body.opportunityRef, { provider: 'hubspot', id: '55' }, 'an admin has the author view');
+  const masked = (await call(l, REV, 'GET', 'bids/' + bid.id)).body;
+  assert.equal(masked.view, 'other'); assert.equal(Object.hasOwn(masked, 'opportunityRef'), false, 'review fix: the masked view never carries the opportunity (its name is one CRM read away)');
   assert.equal(JSON.parse(l.rows('SELECT opportunity_ref AS r FROM bids WHERE id = ?', bid.id)[0].r).constructor, Object);
   const plain = await call(l, PLAIN, 'POST', 'bids', NEW_BID);
   assert.equal(plain.status, 201); assert.equal(plain.body.opportunityRef, null);
@@ -78,10 +82,10 @@ test('ensure: the column is added to an existing bids table without touching its
   sqlOf(l0).exec("INSERT INTO bids (id, owner, title, alias, requirements, customer, status, outcome, created_at, updated_at) VALUES ('old', 'alex@mantu.com', 'T', 'A', '[]', '{}', 'open', 'pending', 'n', 'n')");
   const l = new Library(sql, {});
   bids.ensure(l); bids.ensure(new Library(sql, {}));
-  assert.ok(l.rows("SELECT name FROM pragma_table_info('bids')").some(c => c.name === 'opportunity_ref'));
+  for (const c of ['opportunity_ref', 'crm_sent_digest', 'crm_sent_at']) assert.ok(l.rows("SELECT name FROM pragma_table_info('bids')").some(x => x.name === c), c);
   assert.equal(l.rows('SELECT COUNT(*) AS n FROM bids')[0].n, 1);
   const got = await call(l, ADMIN, 'GET', 'bids/old');
-  assert.equal(got.status, 200); assert.equal(got.body.opportunityRef, null);
+  assert.equal(got.status, 200); assert.equal(got.body.opportunityRef ?? null, null);
 });
 
 test('preview: exact note from the published shortlist; drafts and withdrawn stories are never in it; digest binds text, ids and reference; no CRM call', async () => {
@@ -133,7 +137,9 @@ test('preview: refusals. No ref 409, no shortlist 409, a purged bid 409, write o
   assert.equal((await call(l, PRES, 'POST', `bids/${bid.id}/crm-note/preview`, {}, {})).status, 503, 'no CRM connected');
   assert.equal((await call(l, PLAIN, 'POST', `bids/${bid.id}/crm-note/preview`)).status, 404, 'a plain user who is not the owner: the bid is not theirs');
   assert.equal((await call(l, OTHER, 'POST', `bids/${bid.id}/crm-note/preview`)).status, 404, 'another presales user cannot see a bid they do not own');
-  assert.equal((await call(l, REV, 'POST', `bids/${bid.id}/crm-note/preview`)).status, 200, 'a reviewer may, as for any bid');
+  const rev = await call(l, REV, 'POST', `bids/${bid.id}/crm-note/preview`);
+  assert.deepEqual([rev.status, rev.body.code], [403, 'not_author'], 'review fix: a reviewer has the masked view of someone else\'s bid and cannot write its CRM note');
+  assert.equal((await call(l, ADMIN, 'POST', `bids/${bid.id}/crm-note/preview`)).status, 200, 'an admin has the author view');
   const T = 'bbbbbbbb-0000-0000-0000-000000000002', tp = { ...PRES, tenant: T }, tenantBid = (await call(l, tp, 'POST', 'bids', { ...NEW_BID, opportunityRef: { provider: 'hubspot', id: '55' } }, { ...ENV, CRM_TENANT: T })).body;
   assert.equal((await call(l, tp, 'POST', `bids/${tenantBid.id}/crm-note/preview`, {}, { ...ENV, CRM_TENANT: 'aaaaaaaa-0000-0000-0000-000000000001' })).status, 403, 'the CRM belongs to another tenant');
   const other = { ...ENV, CRM_PROVIDER: 'odoo', ODOO_URL: 'https://acme.odoo.example', ODOO_API_KEY: 'k' };
@@ -154,4 +160,46 @@ test('preview: at most five stories, only those the caller can still open; the o
   assert.deepEqual(p.storyIds, ids.slice(0, 5));
   const [mid] = ids; sqlOf(l).exec("UPDATE bids SET match = ? WHERE id = ?", JSON.stringify({ results: [result('missing-id', 'Reason x'), result(mid, 'Reason 0')] }), bid.id);
   assert.deepEqual((await call(l, PRES, 'POST', `bids/${bid.id}/crm-note/preview`)).body.storyIds, [mid]);
+});
+
+// ---- Review fix (finding 5): the send is recorded on the bid, in the library, by the Worker only (system word crm-sent). ----
+const sys = (l, body, { role = 'system', user = 'crm-write', tenant = '' } = {}) => libraryRoutes(new Request('https://atlas.internal/api/library/crm-sent', { method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'x-atlas-user': user, 'x-atlas-role': role, 'x-atlas-email': '', 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': '0' }, body: JSON.stringify(body) }), l, { env: { ...ENV, ATLAS_TENANT_ISOLATION: 'local-synthetic' } });
+const D = 'd'.repeat(64);
+
+test('crm-sent (system word): records the digest and time on the bid and one hash-chained audit row (provider, story ids, digest; never the note text); the preview then reports it', async () => {
+  const { l, bid, s1, s2 } = await world();
+  const note = (await call(l, PRES, 'POST', `bids/${bid.id}/crm-note/preview`)).body;
+  assert.equal(note.sent, null, 'nothing sent yet');
+  const before = l.rows('SELECT COUNT(*) AS n FROM audit')[0].n;
+  const r = await sys(l, { bidId: bid.id, digest: note.digest, provider: 'hubspot', storyIds: note.storyIds, by: PRES.email });
+  const out = await r.json();
+  assert.equal(r.status, 200); assert.equal(out.recorded, true); assert.ok(out.at);
+  const row = l.rows('SELECT crm_sent_digest AS d, crm_sent_at AS at FROM bids WHERE id = ?', bid.id)[0];
+  assert.deepEqual(row, { d: note.digest, at: out.at });
+  const audit = l.rows('SELECT * FROM audit ORDER BY seq DESC LIMIT 1')[0];
+  assert.equal(l.rows('SELECT COUNT(*) AS n FROM audit')[0].n, before + 1);
+  assert.deepEqual([audit.id, audit.actor, audit.action], [bid.id, PRES.email, 'bid crm note sent']);
+  for (const x of ['hubspot', s1, s2, note.digest]) assert.ok(audit.detail.includes(x), x);
+  assert.doesNotMatch(audit.detail, /Claims triage|Why it matches|ATLAS shortlist|atlas\.test/, 'never the note text');
+  assert.equal(verifyChain(sqlOf(l), l.auditKey, l.dbId).ok, true, 'the chain still verifies');
+  const again = (await call(l, PRES, 'POST', `bids/${bid.id}/crm-note/preview`)).body;
+  assert.deepEqual(again.sent, { digest: note.digest, at: out.at });
+});
+
+test('crm-sent: only the system role reaches it (a person of any role gets 404 and nothing is written); bad input is refused', async () => {
+  const { l, bid, s1 } = await world();
+  const ok = { bidId: bid.id, digest: D, provider: 'hubspot', storyIds: [s1], by: PRES.email };
+  for (const role of ['admin', 'presales', 'reviewer', 'user', 'external']) {
+    const r = await sys(l, ok, { role, user: 'tony@mantu.com' });
+    assert.equal(r.status === 404 || r.status === 403, true, role + ' ' + r.status);
+  }
+  assert.equal(l.rows('SELECT crm_sent_digest AS d FROM bids WHERE id = ?', bid.id)[0].d, null);
+  const bad = [[{ ...ok, digest: 'x' }, 400], [{ ...ok, digest: D.toUpperCase() }, 400], [{ ...ok, storyIds: [] }, 400], [{ ...ok, storyIds: 'a' }, 400], [{ ...ok, storyIds: Array(6).fill(s1) }, 400],
+    [{ ...ok, by: '' }, 400], [{ ...ok, provider: 'dynamics' }, 409], [{ ...ok, bidId: 'nope' }, 404]];
+  for (const [body, status] of bad) assert.equal((await sys(l, body)).status, status, JSON.stringify(body));
+  assert.equal((await sys(l, ok, { tenant: 'bbbbbbbb-0000-0000-0000-000000000002' })).status, 404, 'a bid of another tenant');
+  sqlOf(l).exec("UPDATE bids SET purged_at = 'now' WHERE id = ?", bid.id);
+  assert.equal((await sys(l, ok)).status, 409, 'a purged bid');
+  assert.equal(l.rows('SELECT crm_sent_digest AS d FROM bids WHERE id = ?', bid.id)[0].d, null);
 });

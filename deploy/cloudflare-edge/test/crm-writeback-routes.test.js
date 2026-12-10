@@ -14,7 +14,7 @@ const HUBSPOT = { CRM_PROVIDER: 'hubspot', HUBSPOT_SERVICE_KEY: 'HS-KEY-SECRET',
 const DEAL = { id: '55', properties: { dealname: 'Big deal', dealstage: 'closedwon', closedate: '2026-11-30', amount: '10', deal_currency_code: 'EUR', description: 'd' } };
 const DIGEST = 'a'.repeat(64), NOTE = 'ATLAS shortlist NOTE-BODY-SENTINEL for this opportunity';
 const PREVIEW = { text: NOTE, storyIds: ['s1', 's2'], opportunity: { provider: 'hubspot', id: '55', name: '' }, digest: DIGEST };
-const BID = { id: 'b1', opportunityRef: { provider: 'hubspot', id: '55' } };
+const BID = { id: 'b1', view: 'author', opportunityRef: { provider: 'hubspot', id: '55' } };
 
 function world(extra = {}, lib = {}) {
   const stores = new Map(), stFor = n => stores.get(n) || stores.set(n, new FakeStorage()).get(n);
@@ -112,9 +112,9 @@ test('outcome read-back: roles, bid access, no opportunity, a changed CRM, a fai
     assert.equal((await (await as(env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm', { signed: false })).status, 401);
     const missing = world(HUBSPOT, { handler: async () => jsonRes({ error: 'Bid not found.' }, 404) }), r404 = await (await as(missing.env, 'ATLAS.Reviewer')).go('/api/library/bids/b1/crm');
     assert.equal(r404.status, 404); assert.equal(n.calls.length, 0, 'bid access first, no CRM call for a bid the caller cannot open');
-    const none = world(HUBSPOT, { bid: { id: 'b1', opportunityRef: null } }), rn = await (await as(none.env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm');
+    const none = world(HUBSPOT, { bid: { id: 'b1', view: 'author', opportunityRef: null } }), rn = await (await as(none.env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm');
     assert.equal(rn.status, 404); assert.equal((await rn.json()).code, 'no_opportunity');
-    const changed = world(HUBSPOT, { bid: { id: 'b1', opportunityRef: { provider: 'dynamics', id: 'x' } } }), rc = await (await as(changed.env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm');
+    const changed = world(HUBSPOT, { bid: { id: 'b1', view: 'author', opportunityRef: { provider: 'dynamics', id: 'x' } } }), rc = await (await as(changed.env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm');
     assert.equal(rc.status, 409); assert.equal((await rc.json()).code, 'crm_changed'); assert.equal(n.calls.length, 0);
     const off = world({}), ro = await (await as(off.env, 'ATLAS.Presales')).go('/api/library/bids/b1/crm');
     assert.equal(ro.status, 503); assert.equal((await ro.json()).status, 'BLOCKED_EXTERNAL');
@@ -264,4 +264,96 @@ test('no route lets an API caller, an MCP caller or a tool reach the write: the 
   const known = new Set(['app.js', 'bids.js', 'connectors/routes.js', 'connectors/dynamics.js', 'connectors/salesforce.js', 'connectors/hubspot.js', 'connectors/odoo.js', 'connectors/rest.js', 'connectors/index.js']);
   assert.deepEqual(users.filter(f => !known.has(f)), [], 'only these files may mention the CRM write');
   for (const f of ['api-v1.js', 'api-caller.js', 'api-wiring.js', 'mcp.js']) assert.doesNotMatch(readFileSync(new URL('../src/' + f, import.meta.url), 'utf8'), /addOpportunityNote|crm-note|crmNoteSendPlan/, f);
+});
+
+// ---- Review fixes: finding 1 (the masked bid never leads to the opportunity) and finding 5 (a sent note is recorded and not replayed). ----
+const crmSentCalls = library => library.calls.filter(c => new URL(c.request.url).pathname === '/api/library/crm-sent');
+
+test('review fix 1: outcome read-back is for the author view only: a masked bid is 403 not_author with no CRM call and no rate-limit count', async () => {
+  for (const bid of [{ id: 'b1', view: 'other' }, { id: 'b1', view: 'other', opportunityRef: { provider: 'hubspot', id: '55' } }, { id: 'b1', opportunityRef: { provider: 'hubspot', id: '55' } }]) {
+    const { env, itv } = world(HUBSPOT, { bid });
+    await withNet(null, async n => {
+      const r = await (await as(env, 'ATLAS.Reviewer')).go('/api/library/bids/b1/crm'), j = await r.json();
+      assert.deepEqual([r.status, j.code], [403, 'not_author'], JSON.stringify(bid)); assert.equal(n.calls.length, 0); assert.equal(limitCalls(itv), 0);
+      assert.doesNotMatch(JSON.stringify(j), /Big deal|"55"/);
+    });
+  }
+});
+
+test('review fix 1: the library refuses a non-author note preview (403 not_author): the Worker relays the code and sends nothing', async () => {
+  const { env, itv, library } = world(HUBSPOT, { handler: async (r, p) => (/preview$/.test(p) ? jsonRes({ error: 'Only the bid author can write its CRM note.', code: 'not_author' }, 403) : null) });
+  await withNet(null, async n => {
+    const r = await send(await as(env, 'ATLAS.Reviewer')), j = await r.json();
+    assert.deepEqual([r.status, j.code], [403, 'not_author']); assert.equal(n.calls.length, 0); assert.equal(limitCalls(itv), 0); assert.equal(crmSentCalls(library).length, 0);
+  });
+});
+
+test('review fix 5: a successful send is recorded in the library by a system call (digest, provider, story ids, who; never the text); a failed send records nothing', async () => {
+  const { env, library } = world(HUBSPOT);
+  await withNet(() => jsonRes({ id: '9' }), async () => {
+    const pre = await as(env, 'ATLAS.Presales'), r = await send(pre);
+    assert.equal(r.status, 200);
+    const [rec] = crmSentCalls(library), preview = library.calls.find(c => /crm-note\/preview$/.test(new URL(c.request.url).pathname));
+    assert.ok(rec, 'recorded'); assert.equal(rec.request.method, 'POST');
+    assert.equal(rec.request.headers.get('x-atlas-role'), 'system'); assert.equal(rec.request.headers.get('x-atlas-user'), 'crm-write');
+    assert.equal(rec.request.headers.get('x-atlas-tenant'), preview.request.headers.get('x-atlas-tenant'));
+    const body = await rec.request.clone().text();
+    assert.deepEqual(JSON.parse(body), { bidId: 'b1', digest: DIGEST, provider: 'hubspot', storyIds: ['s1', 's2'], by: preview.request.headers.get('x-atlas-user') });
+    assert.doesNotMatch(body, /NOTE-BODY-SENTINEL/);
+    assert.equal(pre.logs.filter(l => l.event === 'audit_crm_write').length, 1, 'the security-log audit line stays');
+  });
+  const failing = world(HUBSPOT);
+  await withNet(() => jsonRes({}, 500), async () => {
+    const r = await send(await as(failing.env, 'ATLAS.Presales'));
+    assert.equal(r.status, 502); assert.equal(crmSentCalls(failing.library).length, 0, 'a failed send records nothing, so a person can retry deliberately');
+  });
+});
+
+test('review fix 5: a digest equal to the bid\'s last recorded send is 409 already_sent: no CRM call, no rate-limit spend; another digest is sent', async () => {
+  const { env, itv, library } = world(HUBSPOT, { preview: { ...PREVIEW, sent: { digest: DIGEST, at: '2026-12-10T08:00:00.000Z' } } });
+  await withNet(() => jsonRes({ id: '9' }), async n => {
+    const pre = await as(env, 'ATLAS.Presales'), r = await send(pre), j = await r.json();
+    assert.deepEqual([r.status, j.code], [409, 'already_sent']); assert.equal(n.calls.length, 0); assert.equal(limitCalls(itv), 0); assert.equal(crmSentCalls(library).length, 0);
+    assert.equal(pre.logs.filter(l => l.event === 'audit_crm_write').length, 0);
+  });
+  const changed = world(HUBSPOT, { preview: { ...PREVIEW, sent: { digest: 'c'.repeat(64), at: 'x' } } });
+  await withNet(() => jsonRes({ id: '9' }), async n => {
+    assert.equal((await send(await as(changed.env, 'ATLAS.Presales'))).status, 200, 'a changed note is a new approval'); assert.equal(noteWrites(n).length, 1);
+  });
+});
+
+test('review fix 5: when recording fails after a successful send, the answer is still the CRM result and an alert line is written (no note text)', async () => {
+  const { env } = world(HUBSPOT, { handler: async (r, p) => (p === '/api/library/crm-sent' ? jsonRes({ error: 'x' }, 500) : null) });
+  await withNet(() => jsonRes({ id: '9' }), async () => {
+    const pre = await as(env, 'ATLAS.Presales'), r = await send(pre);
+    assert.equal(r.status, 200); assert.equal((await r.json()).ok, true);
+    assert.ok(pre.logs.some(l => l.event === 'internal_error' && l.reason === 'CRM:SENT_NOT_RECORDED'));
+    assertNoLeak(assert, [pre.logs], ['NOTE-BODY-SENTINEL']);
+  });
+});
+
+test('review fix 5: the record word is not reachable from a browser: through the Worker every role, even with spoofed system headers, gets 404 and the bid is unchanged', async () => {
+  const { Library, sqlOf } = await import('./hold.js');
+  const { memorySql } = await import('./sqlite.js');
+  const { libraryRoutes } = await import('../src/library-routes.js');
+  const bids = await import('../src/bids.js');
+  const lib = new Library(memorySql(), {});
+  bids.ensure(lib);
+  sqlOf(lib).exec("INSERT INTO bids (id, owner, title, alias, requirements, customer, status, outcome, created_at, updated_at, opportunity_ref) VALUES ('b1', 'tony@example.com', 'T', 'A', '[]', '{}', 'open', 'pending', 'n', 'n', '{\"provider\":\"hubspot\",\"id\":\"55\"}')");
+  const { env, library } = world(HUBSPOT, { handler: async r => libraryRoutes(r, lib, { env: { ATLAS_TENANT_ISOLATION: 'local-synthetic' } }) });
+  const body = JSON.stringify({ bidId: 'b1', digest: DIGEST, provider: 'hubspot', storyIds: ['s1'], by: 'x' });
+  const spoof = { 'x-atlas-role': 'system', 'x-atlas-user': 'crm-write', 'x-atlas-tenant': '', 'x-atlas-tenant-enforced': '0' };
+  await withNet(null, async n => {
+    for (const role of ['ATLAS.Admin', 'ATLAS.Presales', 'ATLAS.Reviewer', null]) {
+      const me = await as(env, role);
+      for (const path of ['/api/library/crm-sent', '/api/library/crm-sent/', '/api/library/bids/b1/crm-sent']) {
+        const r = await me.go(path, { method: 'POST', body, headers: spoof });
+        assert.equal(r.status, 404, `${role} ${path}`);
+      }
+    }
+    const forwarded = library.calls.filter(c => /crm-sent/.test(new URL(c.request.url).pathname));
+    assert.ok(forwarded.length > 0 && forwarded.every(c => c.request.headers.get('x-atlas-role') !== 'system'), 'the Worker overwrites the role: a browser is never system');
+    assert.equal(n.calls.length, 0);
+  });
+  assert.equal(lib.rows('SELECT crm_sent_digest AS d FROM bids')[0].d, null);
 });

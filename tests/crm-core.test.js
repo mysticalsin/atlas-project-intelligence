@@ -209,6 +209,7 @@ test('showNoteButton: a CRM role, the bid has an opportunity reference, write is
   assert.equal(C.showNoteButton('presales', { status: 'on', write: 'off' }, bid), false);
   assert.equal(C.showNoteButton('presales', { status: 'off', write: 'approval' }, bid), false);
   assert.equal(C.showNoteButton('presales', on, { ...bid, opportunityRef: null }), false);
+  { const { opportunityRef, ...masked } = bid; assert.equal(C.showNoteButton('reviewer', on, { ...masked, view: 'other' }), false, 'the masked (non-author) view has no opportunityRef key at all: no button'); }
   assert.equal(C.showNoteButton('presales', on, { ...bid, opportunityRef: { provider: 'hubspot' } }), false);
   assert.equal(C.showNoteButton('presales', on, { ...bid, purged: true }), false);
   assert.equal(C.showNoteButton('presales', null, bid), false); assert.equal(C.showNoteButton('presales', on, null), false);
