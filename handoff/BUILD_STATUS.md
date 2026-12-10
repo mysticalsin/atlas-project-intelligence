@@ -2058,3 +2058,9 @@ winloop.js:68 1
 - ATL-115 is now verified in Chromium: `interaction_studio_browser` 96 pass (dials, keyboard, preset draft, custom skill, inline refusals, preview blocks, 11 scenarios, phone width, no own animation).
 - Gates: edge 1,780 tests, 1,776 pass, 0 fail, 4 skip; root 457; pytest 31; `verify_page_build.sh` 0; `dev/migrate-local.mjs` verified equal; `dev/restore-drill.mjs` 15 of 15; browsers 28 suites, 940 pass, 0 fail; real-HTTP smoke against `dev/local-server.mjs --tenant` 12 of 12.
 - Open for Tony: whether to require `TEAMS_TENANT_ID == ATLAS_SYSTEM_TENANT` under tenant routing (F7 residual), plus the earlier staging, Workers AI, Kev host and migration decisions. Nothing deployed; pushed to GitHub only.
+
+## 2026-12-10: CI fix for PR #170 (voice timeout tests)
+
+- GitHub CI failed on `ccfae91` (two runs): `voice-stops.test.js` tests for the hung synthesis, the missing first token and the stalled talker. Cause: the test helper `until` waited a fixed number of event-loop turns (4000), while the code under test uses real 25 ms timers. On the CI runner the turns finished in about 20 ms, before the timer fired (CI durations 20.6 ms and 35 ms; local 24.8 ms and 50 ms).
+- Fix (tests only, no product change): `until` in `voice-stops.test.js`, `voice-observability.test.js` and `session.test.js` keeps its turn budget and also waits at least 1 s of wall time. Same idea as `untilReal` in `voice-stops-review.test.js`.
+- Evidence: shrinking the budget to 1500 turns reproduced the three CI failures locally (0 pass, 3 fail); with the fix the same emulation passes 3 of 3. Full edge suite: 1,780 tests, 1,776 pass, 0 fail, 4 skipped.

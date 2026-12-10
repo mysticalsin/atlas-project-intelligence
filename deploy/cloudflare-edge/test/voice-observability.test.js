@@ -10,7 +10,8 @@ const SECRET = 'SECRET-TRANSCRIPT-TEXT-DO-NOT-LOG';
 const START = JSON.stringify({ type: 'start', consent: true, csrf: 'tok', project: PROJECT, voice: 'asteria', capture: true, memory: false });
 const open = new Set();
 test.afterEach(async () => { for (const s of open) if (!s.finished) await s.end(false, 'test'); open.clear(); clearPcmCache(); });
-const until = async (cond, n = 4000) => { for (let i = 0; i < n && !cond(); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
+// The turn budget alone raced the 25 ms provider timers on fast CI runners: wait at least 1 s of wall time as well.
+const until = async (cond, n = 4000) => { for (let i = 0, end = Date.now() + 1000; !cond() && (i < n || Date.now() < end); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
 function frames(segments) {
   const out = [];
   for (const [sec, amp] of segments) {

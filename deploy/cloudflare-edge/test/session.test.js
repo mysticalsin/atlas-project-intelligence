@@ -35,7 +35,8 @@ function harness(said = ['We cut triage time by about 40% after the rollout acro
 }
 const open = new Set();
 test.afterEach(async () => { for (const s of open) if (!s.finished) await s.end(false); open.clear(); clearPcmCache(); });
-const until = async (cond, n = 2000) => { for (let i = 0; i < n && !cond(); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
+// The turn budget alone raced the 25 ms provider timers on fast CI runners: wait at least 1 s of wall time as well.
+const until = async (cond, n = 2000) => { for (let i = 0, end = Date.now() + 1000; !cond() && (i < n || Date.now() < end); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
 
 test('full interview: opening, turn, transcript, evidence, guidance, notes', async () => {
   const h = harness();
