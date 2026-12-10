@@ -166,6 +166,8 @@ with sync_playwright() as pw:
     row = s.locator('#studioQuestions .studio-q').first
     for _ in range(4): row.locator('button', has_text='Add alternate').click() if row.locator('button', has_text='Add alternate').is_enabled() else None
     check('alternates stop at 3', row.locator('[data-path^="questions.problem.alternates"]').count() == 3 and row.locator('button', has_text='Add alternate').is_disabled())
+    # an empty alternate is invalid on the server (validate: "Must not be empty"), and the mock answers through the real validate since ATL-115: fill them as an admin would
+    for i in range(3): row.locator(f'[data-path="questions.problem.alternates.{i}"]').fill(f'What was the problem, in one example ({i + 1})?')
     sl = s.locator('input[type=range][data-path="pacing.endSilence"]'); tw = s.locator('input[type=number][data-path="pacing.endSilence"]')
     check('each slider has a numeric twin with the bounds', sl.count() == 1 and tw.count() == 1 and sl.get_attribute('min') == '0.8' and sl.get_attribute('max') == '2' and tw.get_attribute('min') == '0.8')
     tw.fill('1.7'); tw.dispatch_event('input')
@@ -251,6 +253,7 @@ with sync_playwright() as pw:
     ro = new_page(b, readOnly=True); ro.goto(ORIGIN + '/#admin/studio'); ro.locator('#studioBanner').wait_for()
     check('read-only: the Studio is disabled with a banner', 'read-only' in ro.locator('#admin').inner_text().lower() and ro.locator('#studioNew').is_disabled())
     # 9b. Personality and skills (ATL-115): the real validate, assembly and preset of the edge Worker answer through node, so this checks the page against them
+    CALLS.clear()  # earlier sections published this draft id; 'no publish' must be about this section only
     ps = new_page(b); open_studio(ps)
     check('the Challenging preset is offered beside Create draft, with its description for screen readers', ps.locator('#studioPreset-challenging').count() == 1
           and 'Challenging' in ps.locator('#studioPreset-challenging').inner_text() and 'moves on when the consultant cannot' in ps.locator('#studioPreset-challenging').get_attribute('aria-label'))
@@ -265,8 +268,9 @@ with sync_playwright() as pw:
     check('the skills list has the seven built-ins, four on, marked Built in, with a live count', ps.locator('#studioSkills li').count() == 7 and ps.locator('#studioSkills input[type=checkbox]:checked').count() == 4
           and ps.locator('#studioSkills .pill', has_text='Built in').count() == 7 and '4 on' in ps.locator('#studioSkillCount').inner_text())
     mdet = ps.locator('#studioSkills li[data-skill=metric-detective]')
+    mdet.locator('details summary').click(); mdet.locator('details pre').wait_for()  # a closed <details> renders no text: open it as an admin would
     check('a built-in has no Edit or Delete, only Copy to customise, and its text is under View the instructions', mdet.locator('button', has_text='Edit').count() == 0
-          and mdet.locator('button', has_text='Delete').count() == 0 and mdet.locator('button', has_text='Copy to customise').count() == 1 and 'unit' in mdet.locator('details').inner_text())
+          and mdet.locator('button', has_text='Delete').count() == 0 and mdet.locator('button', has_text='Copy to customise').count() == 1 and 'unit' in mdet.locator('details pre').inner_text())  # Chromium's innerText of <details> leaves out its content; the <pre> is what shows
     check('the evaluation button names 11 scenarios once a personality or skill is on', ps.locator('#studioEval').inner_text() == 'Run evaluation · 11 scenarios')
     # a dial changes, with the keyboard
     ps.locator('[data-dial=pace] input:checked').focus(); ps.keyboard.press('ArrowRight')
