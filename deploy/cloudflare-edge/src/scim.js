@@ -237,7 +237,9 @@ export async function scimRoutes(request, { env, slog, now = Date.now }) {
   if (!scimOn(env)) return new Response('Not found.', { status: 404, headers: { ...baseSecurityHeaders(), 'Content-Type': 'text/plain; charset=utf-8' } });
   if (inboundOff(env)) { slog.log('inbound_off', 'INBOUND_OFF', 503); return problem(503, 'This integration is switched off.'); }
   const needs = scimNeeds(env);
-  if (needs.length) { slog.log('internal_error', 'CONFIG:SCIM', 503); return problem(503, 'SCIM is not configured.', undefined, { needs }); }
+  // Review fix: this answer is given before the bearer check, so it names no setting. The operator reads the names (never values) in the
+  // security log, one line each; an admin sees them in the integrations report.
+  if (needs.length) { for (const name of needs) slog.log('internal_error', 'CONFIG:SCIM:' + name, 503); return problem(503, 'SCIM is not configured.'); }
   if (!await authorized(request, env)) { slog.log('bearer_fail', 'SCIM_BEARER_INVALID', 401); return problem(401, 'Unauthorized.', undefined, {}, { 'WWW-Authenticate': 'Bearer realm="ATLAS SCIM"' }); }
 
   const tenant = scimTenant(env), method = request.method;

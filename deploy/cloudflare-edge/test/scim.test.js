@@ -70,25 +70,34 @@ test('SCIM works in both Entra modes', async () => {
   }
 });
 
-test('a token under 32 characters or a missing one refuses the configuration (503, names only, never the value)', async () => {
+// Review fix: an unauthenticated caller learns only that SCIM is not configured. The setting names go to the security log (and to the
+// admin integrations report), never into the answer, and no value ever appears anywhere.
+test('a token under 32 characters or a missing one refuses the configuration (503, no setting names in the answer, names in the log only, never the value)', async () => {
   for (const tok of ['short-token-31-characters-aaaaa', '', undefined]) {
     const { env } = await fresh({ SCIM_TOKEN: tok });
-    const res = await call(env, scim('/Users', { token: tok || 'whatever' }));
+    const lines = [];
+    const res = await call(env, scim('/Users', { token: tok || 'whatever' }), { log: l => lines.push(l) });
     assert.equal(res.status, 503, String(tok));
     const text = await res.text();
     const body = JSON.parse(text);
-    assert.deepEqual(body.needs, ['SCIM_TOKEN']);
-    if (tok) assert.ok(!text.includes(tok), 'the token must not be echoed');
+    assert.equal(body.needs, undefined, 'no setting names before authentication');
+    assert.doesNotMatch(text, /SCIM_TOKEN|SCIM_TENANT|IDENTITY_SOURCE|LOG_SALT/);
+    assert.equal(body.detail, 'SCIM is not configured.');
+    assert.ok(lines.some(l => JSON.parse(l).reason === 'CONFIG:SCIM:SCIM_TOKEN'), 'the operator finds the name in the security log');
+    if (tok) assert.ok(!text.includes(tok) && !lines.join('\n').includes(tok), 'the token must not be echoed or logged');
   }
   assert.equal(TOKEN.length >= 32, true);
 });
 
-test('SCIM_TENANT must be a GUID that is in ENTRA_TENANTS, else 503 naming SCIM_TENANT', async () => {
+test('SCIM_TENANT must be a GUID that is in ENTRA_TENANTS, else 503 (SCIM_TENANT named in the log only)', async () => {
   for (const t of [undefined, '', 'not-a-guid', TID2]) {
     const { env } = await fresh({ SCIM_TENANT: t });
     const res = await call(env, scim('/Users'));
-    assert.equal(res.status, 503, String(t));
-    assert.deepEqual((await res.json()).needs, ['SCIM_TENANT']);
+    const lines = [];
+    const res2 = await call(env, scim('/Users'), { log: l => lines.push(l) });
+    assert.equal(res.status, 503, String(t)); assert.equal(res2.status, 503, String(t));
+    assert.equal((await res.json()).needs, undefined, 'no setting names before authentication');
+    assert.ok(lines.some(l => JSON.parse(l).reason === 'CONFIG:SCIM:SCIM_TENANT'));
   }
   const { env: ok } = await fresh({ ENTRA_TENANTS: `${TID},${TID2}`, SCIM_TENANT: TID2 });
   assert.equal((await call(ok, scim('/Users'))).status, 200);
