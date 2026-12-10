@@ -152,3 +152,16 @@ Checked 2026-12-10 against official pages by a research agent; UNVERIFIED where 
   registration still carry the `api.botframework.com` issuer `verifyBotActivity` accepts. Check on the first sandbox
   install. Sources: learn.microsoft.com `deprecated-tools-sdks`, `registering-agent-teams-platform`,
   `choose-agent-registration-type`, `abs-quickstart`.
+
+## Decisions (Tony, 2026-12-10)
+
+1. First live CRM: **Dynamics 365** (Dataverse). All five adapters are built; Dynamics is the first one tested against a
+   sandbox when IT provides an environment URL, an Entra app registration and a Dataverse application user.
+2. Write-back: **yes, approval per write.** Off by default (`CRM_WRITE_ENABLED`); a reviewer or presales user sees the
+   exact note and approves each one; published stories only, masking applied, one audit line per write.
+3. Sign-in: **both, configurable.** Entra through Cloudflare Access stays the default; direct Entra OIDC (authorization
+   code with PKCE) inside ATLAS is a switch for estates that will not put Access in front. Same `tid:oid` subject, same
+   app roles, same tenant rules either way.
+4. API and MCP callers: **Entra only.** No ATLAS-issued API keys. Callers are Entra app registrations (client
+   credentials, app role) or the signed-in user (delegated, for Copilot Studio and Microsoft 365 Copilot).
+5. Hosting (ATL-00 D1): still open, unchanged.
