@@ -37,7 +37,7 @@ import { queuedFrame } from './voice-gate-core.js';
 import { entraDirect, entraMode } from './identity-mode.js';
 import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, sessionIdentity, wantsHtmlPage } from './entra-session.js';
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
-import { deprovisionedSubject, scimRoutes } from './scim.js';
+import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows, eraseWait, eraseOutcome } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 import { aiProviderRoutes, providerKey, vaultOperator, useLiveTicket } from './ai-keys.js'; // ATL-130
 import { liveRoutes, isLiveRoute } from './ai-live.js'; // ATL-130
@@ -432,6 +432,71 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(fwd);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
+    // One pipeline for a subject's export or erasure (ATL-125b follow-up 5): `ident` is the verified caller on /api/me/*, or, on the admin route, a leaver the
+    // SCIM tenant store says is deprovisioned. Same forwards, same stores, same answer either way. Returns { status, body }.
+    const rightsRun = async ({ action, routing, cursor, eraseBody, ident }) => {
+      // ATL-108: in tenant routing the export pages through the tenant object first, then the sealed global object. The cursor is 't:<store cursor>' or
+      // 'g:<store cursor>' (opaque, at most 4000 characters); the store validates its own part, and the identity headers are always the verified ones.
+      const sealedSplit = action === 'export' && routing === 'tenant';
+      let source = 'tenant', inner = cursor;
+      if (sealedSplit && cursor) {
+        const m = /^([tg]):([A-Za-z0-9_-]{1,3990})$/.exec(cursor); // never empty after the prefix: 't:' or 'g:' would be a first page on the later-page allowance
+        if (!m) return { body: { error: 'That export cursor is not valid.' }, status: 400 };
+        source = m[1] === 'g' ? 'sealedStore' : 'tenant'; inner = m[2];
+      }
+      const forwardOnce = (c = inner) => new Request('https://atlas.internal/api/privacy/' + action + (c ? '?cursor=' + encodeURIComponent(c.slice(0, 4000)) : ''), { method: action === 'erase' ? 'POST' : 'GET', headers: { 'content-type': 'application/json', 'x-atlas-user': ident.user, 'x-atlas-role': ident.role, 'x-atlas-email': ident.mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': ident.subj }, body: action === 'erase' ? eraseBody : undefined });
+      const fwd = forwardOnce();
+      // ATL-108: one read of the sealed global object for this same person. Never throws; a failure becomes an explicit flag with a reason code.
+      const readSealed = async c => {
+        try {
+          const g = await globalStub(env).fetch(forwardOnce(c));
+          let body = {}; try { body = await g.json(); } catch { body = {}; }
+          if (g.ok) return { ok: true, body };
+          return { ok: false, status: g.status, reason: g.status === 429 ? 'SEALED_STORE_RATE_LIMITED' : 'SEALED_STORE_ERROR', body };
+        } catch { return { ok: false, status: 502, reason: 'SEALED_STORE_UNREACHABLE', body: {} }; }
+      };
+      const sealedPart = r => {
+        if (!r.ok) return { sealedStoreIncluded: false, sealedStoreReason: r.reason };
+        const { nextCursor, ...rest } = r.body;
+        return { sealedStoreIncluded: true, sealedStore: { ...rest, source: 'sealedStore' }, ...(nextCursor ? { nextCursor: 'g:' + nextCursor } : {}) };
+      };
+      if (sealedSplit && source === 'sealedStore') {
+        const r = await readSealed(inner);
+        if (!r.ok && r.status === 400) return { body: r.body, status: 400 }; // a cursor the store refuses is refused to the caller
+        const head = r.ok ? { schema: r.body.schema, exportedAt: r.body.exportedAt, subject: r.body.subject } : { schema: 'atlas.subject-export.v1' };
+        return { body: { ...head, continued: true, source: 'sealedStore', ...sealedPart(r), complete: false, notCovered: NOT_COVERED }, status: 200 };
+      }
+      const res = await libraryFetch(env, tenant, fwd, slog);
+      let payload = {};
+      try { payload = await res.json(); } catch { payload = {}; }
+      if (!res.ok) return { body: payload, status: res.status };
+      if (sealedSplit) {
+        const { nextCursor, ...tenantPart } = payload;
+        // Tenant pages first; when the tenant object is done the sealed object's first page rides in the same answer, in its own section.
+        const tail = nextCursor ? { nextCursor: 't:' + nextCursor } : sealedPart(await readSealed(''));
+        return { body: { ...tenantPart, source: 'tenant', ...tail, complete: false, notCovered: NOT_COVERED }, status: 200 };
+      }
+      if (action === 'erase') {
+        // ATL-108: the person's rows can sit in a second object (tenant routing: the sealed global object, a migrated copy it keeps or a fresh start's pilot
+        // data; global routing: the tenant object once the copy started). The same erasure, with the same verified identity, is sent to it. The answer is
+        // reported separately and faithfully (F5): `<key>Erased` is true only when that object erased everything with nothing held for the DPO and no audit
+        // part pending or refused; the object's own pendingReview, auditPending and auditRefused are passed through. A failure is reported, never hidden.
+        const other = await otherStore(env, tenant);
+        let extra = {};
+        if (other?.unknown) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: other.reason };
+        else if (other) {
+          const r = await viaStore(other.stub, forwardOnce());
+          if (!r.ok) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: r.reason };
+          else {
+            const b = r.body, pendingReview = Array.isArray(b.pendingReview) ? b.pendingReview : [], auditPending = b.auditPending === true, auditRefused = b.auditRefused || null;
+            extra = { [other.key + 'Erased']: b.erased === true && !pendingReview.length && !auditPending && !auditRefused,
+              [other.key]: { erased: b.erased === true, at: b.at, counts: b.counts || {}, pendingReview, auditPending, auditRefused, ...(b.note ? { note: b.note } : {}) } };
+          }
+        }
+        return { body: { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...extra, notCovered: NOT_COVERED }, status: 200 };
+      }
+      return { body: { ...payload, complete: false, notCovered: NOT_COVERED }, status: 200 };
+    };
     if ((url.pathname === '/api/me/erase' && request.method === 'POST') || (url.pathname === '/api/me/export' && request.method === 'GET')) {
       if (!TENANT_ID.test(tenant)) return json(env, { error: 'A verified tenant is required.' }, 403);
       const refused = sessionGuard(); if (refused) return refused;
@@ -455,67 +520,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const cursor = action === 'export' ? url.searchParams.get('cursor') || '' : ''; // ATL-106: a paged export; the later pages have their own allowance
       const limited = await spend(action === 'erase' ? 'me-erase' : cursor ? 'me-export-page' : 'me-export', action === 'erase' ? 3 : cursor ? 200 : 5);
       if (limited) return limited;
-      // ATL-108: in tenant routing the export pages through the tenant object first, then the sealed global object. The cursor is 't:<store cursor>' or
-      // 'g:<store cursor>' (opaque, at most 4000 characters); the store validates its own part, and the identity headers are always the verified ones.
-      const sealedSplit = action === 'export' && routing === 'tenant';
-      let source = 'tenant', inner = cursor;
-      if (sealedSplit && cursor) {
-        const m = /^([tg]):([A-Za-z0-9_-]{0,3990})$/.exec(cursor);
-        if (!m) return json(env, { error: 'That export cursor is not valid.' }, 400);
-        source = m[1] === 'g' ? 'sealedStore' : 'tenant'; inner = m[2];
-      }
-      const forwardOnce = (c = inner) => new Request('https://atlas.internal/api/privacy/' + action + (c ? '?cursor=' + encodeURIComponent(c.slice(0, 4000)) : ''), { method: request.method, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey }, body: action === 'erase' ? eraseBody : undefined });
-      const fwd = forwardOnce();
-      // ATL-108: one read of the sealed global object for this same person. Never throws; a failure becomes an explicit flag with a reason code.
-      const readSealed = async c => {
-        try {
-          const g = await globalStub(env).fetch(forwardOnce(c));
-          let body = {}; try { body = await g.json(); } catch { body = {}; }
-          if (g.ok) return { ok: true, body };
-          return { ok: false, status: g.status, reason: g.status === 429 ? 'SEALED_STORE_RATE_LIMITED' : 'SEALED_STORE_ERROR', body };
-        } catch { return { ok: false, status: 502, reason: 'SEALED_STORE_UNREACHABLE', body: {} }; }
-      };
-      const sealedPart = r => {
-        if (!r.ok) return { sealedStoreIncluded: false, sealedStoreReason: r.reason };
-        const { nextCursor, ...rest } = r.body;
-        return { sealedStoreIncluded: true, sealedStore: { ...rest, source: 'sealedStore' }, ...(nextCursor ? { nextCursor: 'g:' + nextCursor } : {}) };
-      };
-      if (sealedSplit && source === 'sealedStore') {
-        const r = await readSealed(inner);
-        if (!r.ok && r.status === 400) return json(env, r.body, 400); // a cursor the store refuses is refused to the caller
-        const head = r.ok ? { schema: r.body.schema, exportedAt: r.body.exportedAt, subject: r.body.subject } : { schema: 'atlas.subject-export.v1' };
-        return json(env, { ...head, continued: true, source: 'sealedStore', ...sealedPart(r), complete: false, notCovered: NOT_COVERED });
-      }
-      const res = await libraryFetch(env, tenant, fwd, slog);
-      let payload = {};
-      try { payload = await res.json(); } catch { payload = {}; }
-      if (!res.ok) return json(env, payload, res.status);
-      if (sealedSplit) {
-        const { nextCursor, ...tenantPart } = payload;
-        // Tenant pages first; when the tenant object is done the sealed object's first page rides in the same answer, in its own section.
-        const tail = nextCursor ? { nextCursor: 't:' + nextCursor } : sealedPart(await readSealed(''));
-        return json(env, { ...tenantPart, source: 'tenant', ...tail, complete: false, notCovered: NOT_COVERED });
-      }
-      if (action === 'erase') {
-        // ATL-108: the person's rows can sit in a second object (tenant routing: the sealed global object, a migrated copy it keeps or a fresh start's pilot
-        // data; global routing: the tenant object once the copy started). The same erasure, with the same verified identity, is sent to it. The answer is
-        // reported separately and faithfully (F5): `<key>Erased` is true only when that object erased everything with nothing held for the DPO and no audit
-        // part pending or refused; the object's own pendingReview, auditPending and auditRefused are passed through. A failure is reported, never hidden.
-        const other = await otherStore(env, tenant);
-        let extra = {};
-        if (other?.unknown) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: other.reason };
-        else if (other) {
-          const r = await viaStore(other.stub, forwardOnce());
-          if (!r.ok) extra = { [other.key + 'Erased']: false, [other.key + 'Reason']: r.reason };
-          else {
-            const b = r.body, pendingReview = Array.isArray(b.pendingReview) ? b.pendingReview : [], auditPending = b.auditPending === true, auditRefused = b.auditRefused || null;
-            extra = { [other.key + 'Erased']: b.erased === true && !pendingReview.length && !auditPending && !auditRefused,
-              [other.key]: { erased: b.erased === true, at: b.at, counts: b.counts || {}, pendingReview, auditPending, auditRefused, ...(b.note ? { note: b.note } : {}) } };
-          }
-        }
-        return json(env, { ...payload, complete: false, erased: false, libraryErased: payload.erased === true, ...extra, notCovered: NOT_COVERED });
-      }
-      return json(env, { ...payload, complete: false, notCovered: NOT_COVERED });
+      const out = await rightsRun({ action, routing, cursor, eraseBody, ident: { user: libraryUser, role, mail, subj: subjectKey } });
+      return json(env, out.body, out.status);
     }
     if (url.pathname === '/api/voice') {
       if (aiOff(env)) return json(env, { error: INTERVIEW_PAUSED_MESSAGE, code: 'AI_OFF' }, 503);
@@ -590,6 +596,71 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ATL-125b END
+    // ATL-125b follow-up 5 BEGIN: an admin runs the export or erasure of a LEAVER. A deprovisioned person is refused on /api/me/* like everywhere else,
+    // so their right goes through an admin. Admin only, POST only, origin + CSRF, RL_ADMIN_DSAR_HOUR per admin (later pages of an export: 200 per
+    // hour, as on /api/me/export). Only the admin's own verified tenant when it is SCIM_TENANT, and only an objectId that store holds as deprovisioned
+    // or deleted: an active person uses self-service (409), an unknown one is 404, a store that cannot answer is 503 (fail closed). Erasure of a
+    // deprovisioned (not deleted) person waits ADMIN_ERASE_GRACE_DAYS after the deactivation (409 grace_period) and re-reads the state just before it runs. The answer is
+    // rightsRun's with the leaver's identity, nothing more. A hash-chained audit row (pseudonyms and counts, never content) is written before an
+    // export is released (no row, no export) and after an erasure. handoff/decisions/ATL-125b-scim.md, follow-up 5.
+    if (url.pathname === '/api/admin/subject-rights/export' || url.pathname === '/api/admin/subject-rights/erase') {
+      if (request.method !== 'POST') return json(env, { error: 'Not found.' }, 404);
+      if (role !== 'admin' || !TENANT_ID.test(tenant)) { slog.log('access_denied', 'FORBIDDEN', 403); return json(env, { error: 'Only a verified admin can run this.' }, 403); }
+      const refused = sessionGuard(); if (refused) return refused;
+      if (!scimOn(env)) return json(env, { error: 'SCIM provisioning is not on, so there is no leaver to act for.', code: 'SCIM_OFF' }, 404);
+      if (scimNeeds(env).length) { slog.log('internal_error', 'ADMIN_DSAR:SCIM_NOT_CONFIGURED', 503); return json(env, { error: 'SCIM is not configured.', code: 'SCIM_NOT_CONFIGURED' }, 503); }
+      if (tenant !== scimTenant(env)) { slog.log('access_denied', 'ADMIN_DSAR:TENANT', 403); return json(env, { error: 'Only an admin of the SCIM tenant can act for its leavers.', code: 'SCIM_TENANT' }, 403); }
+      const action = url.pathname.endsWith('/erase') ? 'erase' : 'export';
+      let routing;
+      try { routing = libraryRouting(env); }
+      catch (e) {
+        if (!(e instanceof LibraryRoutingError)) throw e;
+        slog.log('internal_error', 'CONFIG:' + e.code, e.status);
+        return json(env, { error: e.message, code: e.code }, e.status);
+      }
+      const raw = await boundedText(request, 8192);
+      if (raw === null) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
+      const ask = leaverRequest(raw, action);
+      if (ask.error) return json(env, { error: ask.error, code: ask.code }, 400);
+      const limited = await spend(ask.cursor ? 'admin-dsar-page' : 'admin-dsar', ask.cursor ? 200 : limitOf(env, 'ADMIN_DSAR_HOUR'));
+      if (limited) return limited;
+      // The state decides; an erasure reads it a second time just before it runs (review fix), so a person reactivated meanwhile is not erased.
+      const readLeaver = async () => {
+        let l;
+        try { l = await leaverState(env, ask.oid); }
+        catch { slog.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); return { refused: json(env, { error: 'The SCIM record could not be read, so nothing was run.', code: 'SCIM_UNAVAILABLE' }, 503) }; }
+        if (l.state === 'unknown') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_UNKNOWN', 404); return { refused: json(env, { error: 'No SCIM record has that objectId.', code: 'SUBJECT_UNKNOWN' }, 404) }; }
+        if (l.state === 'active') { slog.log('access_denied', 'ADMIN_DSAR:SUBJECT_ACTIVE', 409); return { refused: json(env, { error: 'That person is active and uses self-service (/api/me/export, /api/me/erase).', code: 'SUBJECT_ACTIVE' }, 409) }; }
+        const wait = action === 'erase' ? eraseWait(env, l) : null;
+        if (wait) { slog.log('access_denied', 'ADMIN_DSAR:GRACE_PERIOD', 409); return { refused: json(env, { error: `A deprovisioned person is erased only ${wait.graceDays} days after the deactivation (ADMIN_ERASE_GRACE_DAYS); export is available now.`, code: 'grace_period', graceDays: wait.graceDays }, 409) }; }
+        return { leaver: l };
+      };
+      let state = await readLeaver();
+      if (state.refused) return state.refused;
+      const sub = `${tenant}:${ask.oid}`, leaverKey = await subjectPseudonym(env, sub);
+      if (!leaverKey) return json(env, { error: 'This deployment cannot record a subject pseudonym until LOG_SALT is set.', code: 'LOG_SALT' }, 503);
+      const row = n => ({ action, by: subjectKey.slice(0, 16), oid: ask.oid, n });
+      // When another person now holds the leaver's address, no address is forwarded (rows by tid:oid only) and the answer says rows by address were skipped.
+      const identOf = l => ({ user: sub, role: 'user', mail: validEmail(l.mail), subj: leaverKey });
+      if (action === 'export') {
+        const out = await rightsRun({ action, routing, cursor: ask.cursor, eraseBody: undefined, ident: identOf(state.leaver) });
+        if (out.status !== 200) return json(env, out.body, out.status);
+        const n = exportRows(out.body);
+        if (!await leaverAudit(env, row(n))) { slog.log('internal_error', 'ADMIN_DSAR:AUDIT_UNAVAILABLE', 503); return json(env, { error: 'The audit row could not be written, so the export was not released.', code: 'AUDIT_UNAVAILABLE' }, 503); }
+        slog.log('admin_subject_rights', 'ADMIN_DSAR_EXPORT', 200, { n });
+        return json(env, { ...out.body, addressRowsSkipped: state.leaver.addressShared }, 200);
+      }
+      state = await readLeaver();
+      if (state.refused) return state.refused;
+      const out = await rightsRun({ action, routing, cursor: '', eraseBody: JSON.stringify({ confirmed: true }), ident: identOf(state.leaver) });
+      if (out.status !== 200) return json(env, out.body, out.status);
+      const { n, ...outcome } = eraseOutcome(out.body);
+      const audited = await leaverAudit(env, { ...row(n), ...outcome, addrSkipped: state.leaver.addressShared });
+      if (!audited) slog.log('internal_error', 'ADMIN_DSAR:AUDIT_UNAVAILABLE', 503); // the erasure already ran: it is reported, with the missing row said
+      slog.log('admin_subject_rights', 'ADMIN_DSAR_ERASE', 200, { n });
+      return json(env, { ...out.body, addressRowsSkipped: state.leaver.addressShared, ...(audited ? {} : { adminAuditWritten: false }) }, 200);
+    }
+    // ATL-125b follow-up 5 END
     // ATL-120/121: CRM connectors. The admin Integrations status and connection test (admin only), and two read routes for presales,
     // reviewer and admin. A verified tenant is required under enforcement. Not connected is a 503 BLOCKED_EXTERNAL that costs no
     // rate-limit count; the counter is per person and spent before the single provider call. Normalised items only, never a raw record.
