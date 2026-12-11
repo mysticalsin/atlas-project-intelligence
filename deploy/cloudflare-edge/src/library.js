@@ -460,6 +460,7 @@ export const MIGRATIONS = freezeMap({
   'drop-profiles': 'DROP TABLE profiles',
   'rename-profiles': 'ALTER TABLE profiles_v2 RENAME TO profiles',
   'drop-profiles-v2': 'DROP TABLE profiles_v2',
+  'scim-users-deactivated-at': 'ALTER TABLE scim_users ADD COLUMN deactivated_at TEXT', // ATL-125b follow-up 5 review: when active last flipped to false
   'directory-entra-oid': 'ALTER TABLE directory ADD COLUMN entra_oid TEXT', // review fix: the Entra oid a Graph row was fetched for; own-profile reads bind to it
   'drop-directory': 'DROP TABLE directory',
   'rename-directory': 'ALTER TABLE directory_v2 RENAME TO directory',

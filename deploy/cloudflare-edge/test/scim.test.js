@@ -204,7 +204,8 @@ test('POST /Users creates a user: 201, ATLAS id, Location, externalId is the Ent
   const row = sqlOf(lib).exec('SELECT * FROM scim_users').toArray()[0];
   assert.equal(row.tenant, TID); assert.equal(row.oid, OID); assert.equal(row.id, body.id);
   assert.ok(!JSON.stringify(row).includes('ada.mail'), 'the email is not stored');
-  assert.deepEqual(Object.keys(row).sort(), ['active', 'created_at', 'deleted', 'display_name', 'id', 'oid', 'tenant', 'updated_at', 'user_name']);
+  assert.deepEqual(Object.keys(row).sort(), ['active', 'created_at', 'deactivated_at', 'deleted', 'display_name', 'id', 'oid', 'tenant', 'updated_at', 'user_name']);
+  assert.equal(row.deactivated_at, null, 'created active: no deactivation time');
 });
 
 test('POST /Users: uniqueness is 409 on userName (case-insensitive) and on the objectId', async () => {
