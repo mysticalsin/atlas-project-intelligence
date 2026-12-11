@@ -45,6 +45,7 @@ try{const A0=window.ATLAS_APP;if(A0&&A0.bootInfo)Promise.resolve(A0.bootInfo()).
 
 /* ---- Interaction Studio ---- */
 function createStudio(){
+ const aiLive=window.AtlasAiUI?window.AtlasAiUI.live():null; // ATL-130 Try live panel (ai-ui.js); null in a build without it
  let boot={},ov=null,v0=null,activeCfg=null,draft=null,view=initialStudio(),issues={errors:[],warnings:[]},preview=null,evalRes=null,publishIssues=[],simEarlier=[],loadedOnce=false,audioCtx=null;
  const slots=new Map(),el={};
  const root=h('div',{class:'studio'});
@@ -321,8 +322,10 @@ function createStudio(){
   el.evaluate.textContent='Run evaluation · '+evalCount()+' scenarios';
   el.publish.disabled=off||!canPublish(view)||modelBlocked()||publishIssues.length>0;
   el.discard.disabled=off||!has||isBusy||st==='published'||st==='loading';
-  el.tryLive.textContent=sandboxSupported?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
-  el.tryLive.disabled=!sandboxSupported||off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st);
+  // ATL-130: without the ATL-68 draft sandbox, Try live opens the provider sandbox panel when a usable provider key exists.
+  const aiReady=!sandboxSupported&&!!aiLive&&aiLive.ready;
+  el.tryLive.textContent=sandboxSupported||aiReady?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
+  el.tryLive.disabled=sandboxSupported?(off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st)):(off||!aiReady);
   el.note.disabled=off||!has;
   const items=has?gateChecklist(view,{audioChanged:audioChanged(),sandboxRuns:sandboxRuns(),sandboxNeeded:NEED}):[];
   if(has&&modelBlocked())items.push({id:'model',ok:false,text:'The talker model is sandbox only and cannot be published'});
@@ -385,7 +388,8 @@ function createStudio(){
   });
  }
  function tryLive(){
-  if(!sandboxSupported||!draft)return; // the button is disabled too; ATL-68 turns this on
+  if(!sandboxSupported){if(aiLive&&aiLive.ready)aiLive.open();return;} // ATL-130 provider sandbox; ATL-68 turns the draft path on
+  if(!draft)return;
   store.set(TEST_DRAFT,draft.id);store.set(TEST_CONSULT,el.consult.checked?'1':'0');syncTestBanner();A().switchView('interview');
  }
 
@@ -477,11 +481,12 @@ function createStudio(){
   el.actions=h('div',{class:'panel studio-actions',hidden:'hidden'},[h('div',{class:'studio-row'},[el.save,el.validate,el.evaluate,el.tryLive,h('label',{class:'tiny'},[el.consult,document.createTextNode(' consultant experience')]),el.discard]),
    h('div',{class:'studio-row'},[el.note,el.publish]),el.gate,el.evalOut,el.issues,el.error,el.msg]);
   el.history=h('section',{class:'panel',id:'studioHistory'});
-  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.presets,el.resume,el.rb])]),el.work,el.actions,el.history);
+  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.presets,el.resume,el.rb])]),...(aiLive?[aiLive.el]:[]),el.work,el.actions,el.history);
  }
  skeleton();
+ if(aiLive)aiLive.onReady(()=>sync());
  return {el:root,async show(b){
-  boot=b||boot;const f=frozen();el.frozenBox.replaceChildren(...(f?[h('p',{class:'pill warn',text:f})]:[]));
+  boot=b||boot;if(aiLive)aiLive.show();const f=frozen();el.frozenBox.replaceChildren(...(f?[h('p',{class:'pill warn',text:f})]:[]));
   if(loadedOnce){if(ov)paintTop();sync();return;}
   loadedOnce=true;el.banner.textContent='Loading the Studio…';
   try{await refresh();paintAll();}catch(e){loadedOnce=false;el.banner.textContent='';el.work.replaceChildren(h('p',{class:'pill warn',role:'alert',text:e.message||'The Studio could not be loaded.'}));}
