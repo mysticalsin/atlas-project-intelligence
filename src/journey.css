@@ -145,3 +145,41 @@ option.muted{color:var(--g5)}
 #integOut,.integ-result{min-height:1.6em}
 @media(max-width:800px){.integ-row{grid-template-columns:1fr}.integ-extra .btn{width:100%}.integ-status{justify-self:start}}
 @media(prefers-reduced-motion:reduce){.integ-row{animation:none!important}}
+/* ATL-130: AI providers tab and the Studio Try live panel. Same dark panels and pills; the orb is a played-audio level disc, still at silence. */
+.ai-list{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:10px}
+.ai-card{border:1px solid var(--line, #2a2a36);border-radius:12px;padding:12px 14px;display:grid;gap:6px;min-width:0}
+.ai-card[data-status=error]{border-color:var(--p)}
+.ai-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+.ai-head h3{margin:0;font-size:18px}
+.ai-word{font-weight:600;white-space:nowrap}
+.ai-source,.ai-sandbox,.ai-last{margin:0;overflow-wrap:anywhere}
+.ai-sandbox{border-left:3px solid var(--p);padding-left:8px}
+.ai-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;min-width:0}
+.ai-key-row{align-items:flex-end}
+.ai-key-form{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;min-width:0}
+.ai-key-form label{flex-basis:100%}
+.ai-msg{flex-basis:100%}
+.ai-key{background:transparent;color:inherit;border:1px solid var(--line, #2a2a36);border-radius:8px;padding:8px 10px;min-width:0;width:min(340px,100%)}
+.ai-result,.ai-msg{min-height:1.4em;font-variant-numeric:tabular-nums}
+.ai-result.studio-invalid,.ai-msg.studio-invalid{outline:0;border:0;color:var(--err)}
+.ai-vault{display:inline-block;margin:0 0 10px}
+.ai-live{margin:0 0 16px}
+.ai-live summary{cursor:pointer;font-weight:600}
+.ai-live-banner{border:1px solid var(--p);border-radius:10px;padding:8px 12px;font-weight:600;margin:8px 0}
+.ai-live-controls{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ai-field{margin:0}
+.ai-field select,.ai-field input{width:100%;background:transparent;color:inherit;border:1px solid var(--line, #2a2a36);border-radius:8px;padding:8px 10px}
+.ai-field select option{color:#101011}
+.ai-live-stage{display:flex;gap:16px;align-items:center;margin:10px 0}
+.ai-orb{--ai-level:0;width:64px;height:64px;flex:none;border-radius:50%;background:radial-gradient(circle at 38% 34%,#C58CFF 0,#8A00FF 42%,#3E007A 78%,rgba(62,0,122,.25) 100%);opacity:calc(.55 + var(--ai-level)*.45);transform:scale(calc(1 + var(--ai-level)*.28));box-shadow:0 0 calc(var(--ai-level)*36px) rgba(138,0,255,.65);transition:transform 60ms linear,box-shadow 60ms linear}
+.ai-live-meta{display:grid;gap:4px;min-width:0}
+.ai-live-timer{font-variant-numeric:tabular-nums;font-weight:600}
+.ai-live-state{margin:0}
+.ai-live-error{color:var(--err);margin:0;min-height:1.2em}
+.ai-live-log{list-style:none;margin:8px 0 0;padding:0;max-height:260px;overflow:auto;display:grid;gap:4px}
+.ai-line{overflow-wrap:anywhere}
+.ai-line b{margin-right:4px}
+.ai-atlas b{color:var(--p)}
+.ai-partial{opacity:.75}
+@media(max-width:800px){.ai-live-controls{grid-template-columns:1fr}.ai-key-form .btn,.ai-row .btn{width:100%}.ai-key{width:100%}}
+@media(prefers-reduced-motion:reduce){.ai-orb{transform:none!important;box-shadow:none!important;transition:none!important}}

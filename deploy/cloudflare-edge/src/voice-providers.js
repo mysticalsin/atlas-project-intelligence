@@ -97,7 +97,10 @@ function toPcm24k(bytes) {
   } catch (e) { throw e instanceof ProviderError ? e : new ProviderError('bad_audio'); } // never a RangeError from a malformed file
 }
 
-function keyOf(env, name) {
+// ATL-130: `given` is a key the caller already resolved (ai-keys.js providerKey: the admin vault key, else this same env secret).
+// A non-empty string is used as is; otherwise the Worker secret by name. Every entry point runs requireSandbox before this.
+export function keyOf(env, name, given) {
+  if (typeof given === 'string' && given.trim()) return given.trim();
   const k = env?.[name];
   if (typeof k !== 'string' || !k.trim()) throw new NotConfigured(name);
   return k.trim();
@@ -208,12 +211,12 @@ function notAllowed(what) { return new ProviderError('not_allowed', `${what} is 
 // `instructions` is used by OpenAI only (the Google adapters ignore it: a style prompt there would be read aloud).
 export function providerTTS(env, opts = {}) {
   requireSandbox(opts);
-  const { provider, model, voice, instructions, fetch: fetcher = globalThis.fetch } = opts;
+  const { provider, model, voice, instructions, key: given, fetch: fetcher = globalThis.fetch } = opts;
   if (!PROVIDER_VOICES.some(v => v.provider === provider && v.voice === voice)) throw notAllowed('this provider voice');
   if (!PROVIDER_TTS_MODELS[provider]?.includes(model)) throw notAllowed('this model');
   const o = { model, voice, instructions };
-  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (text, signal) => openaiSpeech(fetcher, key, o, text, signal); }
-  if (provider === 'google') { const key = keyOf(env, 'GEMINI_API_KEY'); return (text, signal) => googleSpeech(fetcher, key, o, text, signal); }
+  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY', given); return (text, signal) => openaiSpeech(fetcher, key, o, text, signal); }
+  if (provider === 'google') { const key = keyOf(env, 'GEMINI_API_KEY', given); return (text, signal) => googleSpeech(fetcher, key, o, text, signal); }
   if (!env?.AI || typeof env.AI.run !== 'function') throw new NotConfigured('AI'); // workers-ai-google: Cloudflare billing, no key
   return (text, signal) => workersAiSpeech(env, o, text, signal);
 }
@@ -244,10 +247,10 @@ async function googleTranscribe(fetcher, key, { model }, pcm, signal, language) 
 // providerSTT(env, {provider, model, fetch?}) -> async (pcm24k, signal, language?) => {text}. Neither provider reports a language here.
 export function providerSTT(env, opts = {}) {
   requireSandbox(opts);
-  const { provider, model, fetch: fetcher = globalThis.fetch } = opts;
+  const { provider, model, key: given, fetch: fetcher = globalThis.fetch } = opts;
   if (!HEARING_ALLOWLIST.some(h => h.provider === provider && h.model === model)) throw notAllowed('this hearing model');
   const o = { model };
-  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY'); return (pcm, signal, language) => openaiTranscribe(fetcher, key, o, pcm, signal, langOf(language)); }
-  const key = keyOf(env, 'GEMINI_API_KEY');
+  if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY', given); return (pcm, signal, language) => openaiTranscribe(fetcher, key, o, pcm, signal, langOf(language)); }
+  const key = keyOf(env, 'GEMINI_API_KEY', given);
   return (pcm, signal, language) => googleTranscribe(fetcher, key, o, pcm, signal, langOf(language));
 }
