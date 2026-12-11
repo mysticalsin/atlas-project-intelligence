@@ -46,7 +46,7 @@ function fakeSocket() {
 }
 // The upgrade through the real handle, with the WebSocketPair seam (Node cannot build a 101 Response) and the provider socket from fetch.
 async function open(w, me, protocols, { url = LIVE } = {}) {
-  const got = { browser: null, headers: null, provider: null, calls: [] };
+  const got = { browser: null, headers: null, provider: null, calls: [], held: [] };
   const prev = globalThis.fetch;
   globalThis.fetch = async (u, init = {}) => {
     if (String(u).startsWith(`https://${TEAM}/`)) return prev(u, init);
@@ -56,7 +56,7 @@ async function open(w, me, protocols, { url = LIVE } = {}) {
   };
   try {
     const res = await handle(new Request(ORIGIN + url, { headers: { 'cf-access-jwt-assertion': me.token, Origin: ORIGIN, Upgrade: 'websocket', ...(protocols ? { 'Sec-WebSocket-Protocol': protocols } : {}) } }),
-      w.env, '<html></html>', { log: line => me.logs.push(JSON.parse(line)),
+      w.env, '<html></html>', { log: line => me.logs.push(JSON.parse(line)), waitUntil: p => got.held.push(p),
         livePair: headers => { got.browser = fakeSocket(); got.headers = headers; return { server: got.browser, response: { status: 101, webSocket: got.browser } }; } });
     for (let i = 0; i < 20 && got.browser && !got.provider; i++) await tick();
     return { res, ...got };
@@ -116,9 +116,11 @@ test('upgrade through the Worker: subprotocol ticket, atlas-live answered, vault
   assert.equal(start.type, 'session.start'); assert.ok(start.session.instructions.startsWith('SANDBOX DEMONSTRATION'));
   s.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) });
   await tick();
+  const before = s.held.length;
   s.browser.emit('message', { data: JSON.stringify({ type: 'stop' }) });
   assert.deepEqual(s.browser.json(), [{ type: 'ready' }, { type: 'end', reason: 'client_stop' }]);
-  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(s.held.length, before + 1, 'the summary write after the response is registered with ctx.waitUntil');
+  await Promise.all(s.held);
   const summary = me.logs.filter(l => l.event === 'ai_live_session');
   assert.equal(summary.length, 1);
   assert.equal(summary[0].reason, 'AI_LIVE:CLIENT_STOP'); assert.equal(summary[0].engine, 'openai-live'); assert.equal(summary[0].model, 'gpt-live-1.1');

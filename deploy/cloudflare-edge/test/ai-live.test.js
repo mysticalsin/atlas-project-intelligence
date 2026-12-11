@@ -25,7 +25,7 @@ function fakeSocket() { // both the provider socket and the browser-side server 
   return s;
 }
 
-function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs, consume } = {}) {
+function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs, consume, extra = {} } = {}) {
   let clock = 1_800_000_000_000;
   const log = { verify: [], keys: [], connects: [], sec: [], consumed: [] };
   const state = { who, provider: null, browser: null };
@@ -37,7 +37,7 @@ function rig({ who = ADMIN, key = KEY, env = {}, capMs, idleMs, consume } = {}) 
     now: () => clock,
     connect: async (url, headers) => { log.connects.push({ url, headers }); state.provider = fakeSocket(); return state.provider; },
     pair: headers => { state.browser = fakeSocket(); state.upgradeHeaders = headers; return { server: state.browser, response: { status: 101, marker: 'upgrade' } }; },
-    ...(capMs ? { capMs } : {}), ...(idleMs ? { idleMs } : {}), ...(consume ? { consume } : {}),
+    ...(capMs ? { capMs } : {}), ...(idleMs ? { idleMs } : {}), ...(consume ? { consume } : {}), ...extra,
   };
   const handle = liveRoutes(deps);
   const post = (body, headers = {}) => handle(new Request(ORIGIN + LIVE_TICKET_PATH, { method: 'POST', headers: { Origin: ORIGIN, 'Content-Type': 'application/json', ...headers },
@@ -71,7 +71,7 @@ test('ticket: POST only, Origin first, then the admin check with CSRF and the ai
   assert.equal(r.log.sec.at(-1).event, 'origin_fail');
   const ok = await r.post({ engine: 'openai-live' });
   assert.equal(ok.status, 200);
-  assert.deepEqual(r.log.verify.at(-1), { write: true, bucket: 'ai-live', max: 10 });
+  assert.deepEqual(r.log.verify.slice(-2), [{ write: true }, { bucket: 'ai-live', max: 10 }], 'admin and CSRF first; the budget only after the body passed');
   const body = await ok.json();
   assert.equal(body.expiresIn, 60);
   assert.match(body.ticket, /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
@@ -367,4 +367,51 @@ test('instructions: the published Studio interview instructions of the admin ten
   assert.ok(start.session.instructions.includes('Ask for the baseline before any percentage.'));
   assert.deepEqual(seen, [['global', 'https://atlas.internal/api/library/studio/runtime', 'system', 'tid-1']]);
   s.browser.close(1000, 'done');
+});
+
+// ---- review fixes (L1, L3, L4) ----
+test('ticket: a malformed or refused body does not spend the ai-live budget; the budget is spent only after the engine, model and voice pass (L4)', async () => {
+  const r = rig();
+  const spent = () => r.log.verify.filter(o => o.bucket === 'ai-live').length;
+  assert.equal((await r.post('{not json')).status, 400);
+  assert.equal((await r.post({ engine: 'nope' })).status, 400);
+  assert.equal((await r.post({ engine: 'openai-live', voice: 'cedar' })).status, 400);
+  assert.equal(spent(), 0, 'a bad body spends nothing');
+  assert.ok(r.log.verify.every(o => o.bucket || o.write === true), 'the admin and CSRF check still runs first on every POST');
+  assert.equal((await r.post({ engine: 'openai-live' })).status, 200);
+  assert.equal(spent(), 1);
+  r.state.who = (req, o) => (o.bucket ? new Response('slow down', { status: 429 }) : ADMIN);
+  assert.equal((await r.post({ engine: 'openai-live' })).status, 429, 'a spent budget still refuses a valid body');
+});
+
+test('summary: the ai_live_session line is handed to waitUntil, so it is written after the request already flushed (L1)', async () => {
+  const held = [], flushed = [];
+  const r = rig({ extra: { waitUntil: p => held.push(p) } });
+  r.deps.slog.flush = async () => { await tick(); flushed.push(r.log.sec.filter(e => e.event === 'ai_live_session').length); };
+  const s = await liveSession(r);
+  assert.equal(held.length, 0, 'nothing is registered before the session ends');
+  s.browser.emit('message', { data: JSON.stringify({ type: 'stop' }) });
+  assert.equal(held.length, 1, 'the end registers one pending write');
+  assert.ok(typeof held[0]?.then === 'function');
+  await held[0];
+  assert.deepEqual(flushed, [1], 'the registered promise is the flush of the summary line');
+});
+
+test('kill switch: ATLAS_AI_OFF turned on during a session ends it with reason ai_off (L3)', async () => {
+  const r = rig({ capMs: 5000, idleMs: 5000, extra: { aiCheckMs: 10 } });
+  const s = await liveSession(r);
+  s.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) });
+  await wait(30);
+  assert.equal(sess(r).length, 0, 'still live while the switch is off');
+  r.deps.env.ATLAS_AI_OFF = '1';
+  await wait(40);
+  assert.deepEqual(s.browser.json().at(-1), { type: 'end', reason: 'ai_off' });
+  assert.equal(sess(r)[0].reason, 'AI_LIVE:AI_OFF');
+  assert.equal(s.provider.closes.length, 1);
+  const quick = rig({ capMs: 5000, idleMs: 5000, extra: { aiCheckMs: 10 ** 9 } });
+  const q = await liveSession(quick);
+  quick.deps.env.ATLAS_AI_OFF = 'true';
+  q.browser.emit('message', { data: pcmOf(10).buffer });
+  assert.deepEqual(q.browser.json().at(-1), { type: 'end', reason: 'ai_off' }, 'browser audio is not forwarded once the switch is on');
+  assert.equal(rig({ extra: { aiCheckMs: 10 ** 9 } }).handle.limits.aiCheckMs <= 5000, true, 'a dependency can shorten the check, never lengthen it');
 });

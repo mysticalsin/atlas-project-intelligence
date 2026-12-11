@@ -88,8 +88,28 @@ const INIT = `(() => {
   W.tracks = [];
   const gum = navigator.mediaDevices && navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
   if (gum) navigator.mediaDevices.getUserMedia = async c => { if (W.denyMic) throw new DOMException('denied', 'NotAllowedError'); const s = await gum(c); W.tracks.push(...s.getTracks()); return s; };
+  // Review fixes: count samples the duplex worklet drops (its meter reports them), record audio contexts, and make the worklet module fail on demand.
+  W.dropped = 0; W.ctxs = [];
+  const AC0 = window.AudioContext; if (AC0) window.AudioContext = class extends AC0 { constructor(...a) { super(...a); W.ctxs.push(this); } };
+  const N0 = window.AudioWorkletNode; if (N0) window.AudioWorkletNode = class extends N0 { constructor(...a) { super(...a); this.port.addEventListener('message', e => { const m = e.data; if (m && m.type === 'meter') W.dropped += Number(m.droppedSamples) || 0; }); } };
+  if (window.AudioWorklet) { const add = AudioWorklet.prototype.addModule; AudioWorklet.prototype.addModule = function (...a) { return W.failAddModule ? Promise.reject(new DOMException('blocked', 'AbortError')) : add.apply(this, a); }; }
   if (window.__noWorklet) delete window.AudioWorkletNode;
 })();`;
+// A burst of n 100 ms frames of a 440 Hz tone, all at once (a provider streams faster than real time). Returns how long the orb showed
+// played audio, the samples the worklet dropped meanwhile, and (interruptAfter ms) the settle time after an interrupt and whether anything resumed.
+const burst = (pg, n, interruptAfter = 0) => pg.evaluate(async ([n, cut]) => {
+  const ws = window.__ws.all.at(-1), orb = document.getElementById('aiLiveOrb'), d0 = window.__ws.dropped;
+  const until = (want, every = 5) => new Promise(r => { const t = setInterval(() => { if (orb.dataset.level === want) { clearInterval(t); r(); } }, every); });
+  await until('0');
+  for (let k = 0; k < n; k++) { const m = 2400, x = new Int16Array(m); for (let i = 0; i < m; i++) x[i] = Math.round(Math.sin(2 * Math.PI * 440 * (k * m + i) / 24000) * 12000); ws.msg(x.buffer); }
+  await until('1'); const on = performance.now();
+  if (cut) {
+    await new Promise(r => setTimeout(r, cut)); const t0 = performance.now(); ws.msg(JSON.stringify({ type: 'interrupt' })); await until('0'); const settle = performance.now() - t0;
+    let resumed = false; const end = performance.now() + 600; while (performance.now() < end) { if (orb.dataset.level === '1') resumed = true; await new Promise(r => setTimeout(r, 5)); }
+    return { settle, resumed, dropped: window.__ws.dropped - d0 };
+  }
+  await until('0'); return { ms: performance.now() - on, dropped: window.__ws.dropped - d0 };
+}, [n, interruptAfter]);
 const NO_WORKLET = 'window.__noWorklet = true;';
 
 const lastWs = pg => pg.evaluate(() => { const w = window.__ws.all.at(-1); return w ? { url: w.url, protocols: w.protocols, sent: w.sent, closed: w.readyState === 3 } : null; });
@@ -266,6 +286,11 @@ const noStorage = pg => pg.evaluate(k => { const all = []; for (const s of [loca
       await new Promise(r => { const t = setInterval(() => { if (orb.dataset.level === '0') { clearInterval(t); r(); } }, 5); });
       return performance.now() - t0; });
     check('interrupt drops queued playback at once (settled in ' + Math.round(settleMs) + ' ms, under the 350 ms ring)', settleMs < 250);
+    // H1: the player holds 0.35 s; a reply streamed faster than real time must still play whole
+    const b2 = await burst(pg, 20);
+    check('a 2 s burst plays for about 2 s (' + Math.round(b2.ms) + ' ms) and the worklet drops no sample (' + b2.dropped + ')', b2.ms > 1700 && b2.ms < 2700 && b2.dropped === 0);
+    const bi = await burst(pg, 20, 500);
+    check('interrupt during a 2 s burst settles at once (' + Math.round(bi.settle) + ' ms) and the queued rest never plays', bi.settle < 250 && !bi.resumed);
     await shot(pg, 'ai-live.png');
     // Stop: stop frame, server end, microphone released
     await pg.locator('#aiLiveStop').click();
@@ -302,6 +327,14 @@ const noStorage = pg => pg.evaluate(k => { const all = []; for (const s of [loca
     await pg.locator('#aiLiveStart').click(); await pg.locator('#aiLive[data-state=error]').waitFor();
     check('a refused microphone spends no ticket', /microphone was not allowed/.test(await pg.locator('#aiLiveError').innerText()) && callsTo('/api/admin/ai/live/ticket').length === nT);
     await pg.evaluate(() => { window.__ws.denyMic = false; });
+    // M1: a failure after the microphone opened (the worklet module) releases the tracks and closes the audio context
+    const nT2 = callsTo('/api/admin/ai/live/ticket').length, nTracks = await pg.evaluate(() => window.__ws.tracks.length);
+    await pg.evaluate(() => { window.__ws.failAddModule = true; });
+    await pg.locator('#aiLiveStart').click(); await pg.locator('#aiLive[data-state=error]').waitFor();
+    check('a worklet that fails to load stops every microphone track, closes the audio context and spends no ticket',
+      await pg.evaluate(n => { const t = window.__ws.tracks.slice(n); return t.length > 0 && t.every(x => x.readyState === 'ended') && window.__ws.ctxs.at(-1).state === 'closed'; }, nTracks)
+      && callsTo('/api/admin/ai/live/ticket').length === nT2 && /\(audio_unavailable\)/.test(await pg.locator('#aiLiveError').innerText()));
+    await pg.evaluate(() => { window.__ws.failAddModule = false; });
     // keyboard: Enter on Start begins a session
     await pg.locator('#aiLiveStart').focus(); await pg.keyboard.press('Enter');
     await pg.waitForFunction(() => window.__ws.all.at(-1).readyState === 1 && document.getElementById('aiLive').dataset.state === 'connecting');
@@ -345,6 +378,8 @@ const noStorage = pg => pg.evaluate(k => { const all = []; for (const s of [loca
     check('fallback: silent orb before playback', (await levelOf(pg)).orb === '0');
     await tone(pg, 0.4); await pg.waitForFunction(() => document.getElementById('aiLiveOrb').dataset.level === '1', null, { timeout: 3000 });
     check('fallback: played PCM moves the orb', (await levelOf(pg)).meter > 0.05);
+    const fb3 = await burst(pg, 30);
+    check('fallback: a 3 s burst plays for about 3 s (' + Math.round(fb3.ms) + ' ms), past the old 2 s cap', fb3.ms > 2700 && fb3.ms < 3800);
     await pg.locator('#aiLiveStop').click(); await pg.locator('#aiLive[data-state=ended]').waitFor(); await pg.context().close();
 
     check('no page errors', ERR.length === 0 || (console.log(ERR), false));

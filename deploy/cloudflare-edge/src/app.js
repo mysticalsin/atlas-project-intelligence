@@ -700,7 +700,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
         if (bucket) { const limited = await spend(bucket, max); if (limited) return limited; }
         return { subject: subjectKey, identity: { user: libraryUser, tenant, tenantEnforced: tenantFlag === '1' } };
       };
-      return liveRoutes({ env, slog, providerKey, verifyAdmin, consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
+      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
     }
     // ATL-130 END
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's

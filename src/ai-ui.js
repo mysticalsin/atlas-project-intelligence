@@ -111,9 +111,13 @@ async function openAudio(onPcm,onLevel){
  catch(err){const e=Error('mic');e.code=err&&(err.name==='NotAllowedError'||err.name==='SecurityError')?'mic_denied':'mic_unavailable';throw e;}
  const AC=window.AudioContext||window.webkitAudioContext;
  if(!AC){stream.getTracks().forEach(t=>t.stop());const e=Error('audio');e.code='audio_unavailable';throw e;}
- const ctx=new AC({latencyHint:'interactive'});await ctx.resume().catch(()=>{});
+ // Any failure past getUserMedia releases the microphone and the context before it is reported.
+ let ctx=null;
+ try{
+ ctx=new AC({latencyHint:'interactive'});await ctx.resume().catch(()=>{});
  const source=ctx.createMediaStreamSource(stream);
- let sending=false,io;
+ // Received PCM waits in a paced queue (ai-core playQueue) and reaches the player about 200 ms ahead of what it reports holding.
+ let sending=false,io;const q=C.playQueue();
  const worklet=$('atlasVoiceWorklet');
  if(window.AudioWorkletNode&&ctx.audioWorklet&&worklet){
   // The page's duplex worklet (voice-worklet.js): band-limited resampling both ways, a ring buffer, a meter of the samples it played.
@@ -122,23 +126,30 @@ async function openAudio(onPcm,onLevel){
   const node=new AudioWorkletNode(ctx,'atlas-duplex',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
   source.connect(node);node.connect(ctx.destination);
   node.port.postMessage({type:'state',enabled:false,muted:false});
-  node.port.onmessage=e=>{const m=e.data;if(!m)return;if(m.type==='pcm'){if(sending)onPcm(m.buffer);}else if(m.type==='meter')onLevel(Number(m.speaker)||0);};
-  io={kind:'worklet',play(buf){node.port.postMessage({type:'audio',buffer:buf},[buf]);},flush(){node.port.postMessage({type:'flush'});},
-   send(on){sending=on;node.port.postMessage({type:'state',enabled:on,muted:false});},close(){try{node.port.postMessage({type:'state',enabled:false,muted:true});node.disconnect();}catch{}}};
+  const feed=()=>{for(const b of C.playTake(q,performance.now()))node.port.postMessage({type:'audio',buffer:b},[b]);};
+  node.port.onmessage=e=>{const m=e.data;if(!m)return;if(m.type==='pcm'){if(sending)onPcm(m.buffer);}else if(m.type==='meter'){onLevel(Number(m.speaker)||0);C.playMeter(q,Number(m.queuedMs),performance.now());feed();}};
+  io={kind:'worklet',play(buf){C.playPush(q,buf);feed();},flush(){C.playClear(q);node.port.postMessage({type:'flush'});},
+   send(on){sending=on;node.port.postMessage({type:'state',enabled:on,muted:false});},close(){C.playClear(q);try{node.port.postMessage({type:'state',enabled:false,muted:true});node.disconnect();}catch{}}};
  }else{
   // Fallback: one ScriptProcessor captures, resamples linearly to 24 kHz, and plays queued PCM. The level is measured on what it wrote out.
   const proc=ctx.createScriptProcessor(2048,1,1),queue=[],cap=ctx.sampleRate*2;let queued=0;
+  const take=()=>{C.playMeter(q,queued/ctx.sampleRate*1000);for(const b of C.playTake(q)){const f=C.resampleLinear(C.pcm16ToFloat(new Int16Array(b)),24000,ctx.sampleRate);queue.push({data:f,at:0});queued+=f.length;}
+   while(queued>cap&&queue.length>1){const d=queue.shift();queued-=d.data.length-d.at;}};
   proc.onaudioprocess=e=>{
    const inp=e.inputBuffer.getChannelData(0),outp=e.outputBuffer.getChannelData(0);
    if(sending){const pcm=C.floatToPcm16(C.resampleLinear(inp,ctx.sampleRate,24000));onPcm(pcm.buffer);}
+   take();
    let i=0;while(i<outp.length&&queue.length){const head=queue[0],n=Math.min(head.data.length-head.at,outp.length-i);outp.set(head.data.subarray(head.at,head.at+n),i);head.at+=n;i+=n;queued-=n;if(head.at>=head.data.length)queue.shift();}
    outp.fill(0,i);onLevel(C.rms(outp));};
   source.connect(proc);proc.connect(ctx.destination);
-  io={kind:'script',play(buf){const f=C.resampleLinear(C.pcm16ToFloat(new Int16Array(buf)),24000,ctx.sampleRate);queue.push({data:f,at:0});queued+=f.length;while(queued>cap&&queue.length>1){const d=queue.shift();queued-=d.data.length-d.at;}},
-   flush(){queue.length=0;queued=0;},send(on){sending=on;},close(){try{proc.onaudioprocess=null;proc.disconnect();}catch{}}};
+  io={kind:'script',play(buf){C.playPush(q,buf);take();},
+   flush(){C.playClear(q);queue.length=0;queued=0;},send(on){sending=on;},close(){C.playClear(q);try{proc.onaudioprocess=null;proc.disconnect();}catch{}}};
  }
  return {kind:io.kind,play:io.play,flush:io.flush,send:io.send,
-  async close(){sending=false;io.close();try{source.disconnect();}catch{}stream.getTracks().forEach(t=>t.stop());try{await ctx.close();}catch{}}};}
+  async close(){sending=false;io.close();try{source.disconnect();}catch{}stream.getTracks().forEach(t=>t.stop());try{await ctx.close();}catch{}}};
+ }catch(err){
+  stream.getTracks().forEach(t=>t.stop());if(ctx)try{await ctx.close();}catch{}
+  if(err&&typeof err.code==='string')throw err;const e=Error('audio');e.code='audio_unavailable';throw e;}} // a DOMException's code is a legacy number
 
 /* ---- Studio "Try live" panel ---- */
 function livePanel(){
@@ -221,7 +232,7 @@ function livePanel(){
   catch{if(my===gen)dispatch({type:'fail',code:'upstream'});return;}
   if(!dispatch({type:'ticket_ok'}))return;
   // No query string: the ticket would land in URL logs. It travels as a subprotocol; the server echoes 'atlas-live'.
-  const args=C.liveSocketArgs(location.origin,ticket);ticket=null;
+  const args=C.liveSocketArgs(location.origin,ticket,auth().path('/api/admin/ai/live'));ticket=null;
   if(!args){dispatch({type:'fail',code:'ticket'});return;}
   let ws;try{ws=new WebSocket(args.url,args.protocols);}catch{dispatch({type:'fail',code:'upstream'});return;}
   ws.onopen=()=>{if(socket===ws&&ws.protocol!=='atlas-live'){dispatch({type:'fail',code:'protocol'});}};

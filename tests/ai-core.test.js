@@ -295,3 +295,67 @@ test('liveSocketArgs: no query string, ticket only as a subprotocol, token chara
   assert.equal(A.liveSocketArgs('https://atlas.test/path', t), null);
   assert.equal(A.liveSocketArgs('null', t), null);
 });
+
+// ---- review fixes (H1, L2, L6) ----
+const pcm = ms => new ArrayBuffer(Math.round(24 * ms) * 2); // PCM16 mono 24 kHz
+const msOf = bufs => bufs.reduce((s, b) => s + b.byteLength / 48, 0);
+
+test('playback pacing: a 2 s burst is held on the main thread and fed about 200 ms ahead of the player, nothing dropped (H1)', () => {
+  const q = A.playQueue();
+  for (let i = 0; i < 20; i++) A.playPush(q, pcm(100));
+  assert.equal(Math.round(A.playQueuedMs(q)), 2000, 'the whole burst is queued');
+  let t = 0, player = 0, played = 0, sent = 0, peak = 0;
+  const feed = () => { const out = A.playTake(q, t); const ms = msOf(out); player += ms; sent += ms; peak = Math.max(peak, player); };
+  feed();
+  assert.ok(player >= 200 && player <= 240, 'about 200 ms ahead at first, not the burst: ' + player);
+  // the worklet plays in real time and reports its queue every ~32 ms
+  while (t < 3000) { t += 32; const p = Math.min(player, 32); player -= p; played += p; A.playMeter(q, player, t); feed(); }
+  assert.equal(Math.round(sent), 2000, 'every sample of the burst was sent');
+  assert.equal(Math.round(played), 2000, 'and played');
+  assert.ok(peak <= 300, 'the 350 ms worklet ring never overflows: peak ' + peak);
+  assert.equal(A.playQueuedMs(q), 0);
+});
+
+test('playback pacing: large frames are sliced, a meter that missed posts still in flight cannot overfill the ring, interrupt clears (H1)', () => {
+  const q = A.playQueue();
+  A.playPush(q, pcm(1000));
+  const first = A.playTake(q, 0);
+  assert.ok(first.every(b => b.byteLength <= 48 * 40), 'frames are at most 40 ms each');
+  assert.ok(msOf(first) >= 200 && msOf(first) <= 240);
+  // a meter produced before those posts arrived says 0: posts from the last 50 ms still count as queued
+  A.playMeter(q, 0, 5);
+  assert.equal(A.playTake(q, 5).length, 0, 'nothing more until the in-flight posts are older than the guard');
+  A.playMeter(q, 150, 80);
+  assert.ok(msOf(A.playTake(q, 80)) > 0, 'refilled once the meter is trusted again');
+  // odd byte lengths keep whole samples
+  const odd = A.playQueue(); A.playPush(odd, new ArrayBuffer(7)); assert.equal(A.playTake(odd, 0)[0].byteLength, 6);
+  // interrupt and stop
+  A.playClear(q);
+  assert.equal(A.playQueuedMs(q), 0);
+  assert.deepEqual(A.playTake(q, 200), []);
+  A.playPush(q, pcm(100));
+  assert.ok(msOf(A.playTake(q, 200)) === 100, 'after a clear the next reply starts at once, ahead estimate reset');
+  // the main-thread queue is bounded (a misbehaving server cannot grow it without limit): the oldest audio goes first
+  const big = A.playQueue();
+  for (let i = 0; i < 1300; i++) A.playPush(big, pcm(100));
+  assert.ok(A.playQueuedMs(big) <= A.PLAY_MAX_MS);
+  // the synchronous ScriptProcessor fallback passes no clock: its queue length is exact
+  const s = A.playQueue(); A.playPush(s, pcm(500)); A.playTake(s); A.playMeter(s, 0); assert.ok(msOf(A.playTake(s)) >= 200);
+});
+
+test('testResultText names the deployment key when that is the one tested (L2)', () => {
+  assert.equal(A.testResultText({ ok: true, ms: 90, source: 'admin' }), 'Connection ok · 90 ms');
+  assert.equal(A.testResultText({ ok: true, ms: 90, source: 'env' }), 'Connection ok · 90 ms (key from the deployment settings)');
+  assert.equal(A.testResultText({ ok: false, code: 'auth', source: 'env' }), 'The provider refused the key (auth). Tested the key from the deployment settings.');
+  assert.equal(A.testResultText({ ok: true, source: 'evil<script>' }), 'Connection ok');
+});
+
+test('liveSocketArgs honours the app base path the API calls use (L6)', () => {
+  const t = 'abcDEF0123456789.sig-_~+';
+  assert.equal(A.liveSocketArgs('https://atlas.test', t, '/run/atlas/api/admin/ai/live').url, 'wss://atlas.test/run/atlas/api/admin/ai/live');
+  assert.equal(A.liveSocketArgs('https://atlas.test', t, '/run/atlas-dev/api/admin/ai/live').url, 'wss://atlas.test/run/atlas-dev/api/admin/ai/live');
+  assert.equal(A.liveSocketArgs('https://atlas.test', t, '/api/admin/ai/live').url, 'wss://atlas.test/api/admin/ai/live');
+  assert.equal(A.liveSocketArgs('https://atlas.test', t).url, 'wss://atlas.test/api/admin/ai/live', 'no path: the root route');
+  for (const bad of ['/api/admin/ai/live?ticket=x', '//evil.test/api/admin/ai/live', '/run/../api/admin/ai/live', 'api/admin/ai/live', '/api/admin/ai/other', '/x#/api/admin/ai/live', 7])
+    assert.equal(A.liveSocketArgs('https://atlas.test', t, bad), null, String(bad));
+});

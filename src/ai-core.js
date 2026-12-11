@@ -78,10 +78,11 @@ function validateKey(provider,value){
 
 // ---- test connection result
 const TEST_TEXT={auth:'The provider refused the key',rate_limited:'The provider is rate limiting this key',not_configured:'No key is set for this provider',upstream:'The provider could not be reached',forbidden:'Only a verified admin of the operator tenant can test keys'};
+// source 'env': the server tested the deployment key (no admin key, or one it could not read), so the result says so.
 function testResultText(body){
- const b=obj(body);
- if(b&&b.ok===true)return typeof b.ms==='number'&&Number.isFinite(b.ms)&&b.ms>=0?'Connection ok · '+Math.round(b.ms)+' ms':'Connection ok';
- const c=safeCode(b&&b.code);return (TEST_TEXT[c]||'The test failed')+' ('+c+').';}
+ const b=obj(body),env=!!b&&b.source==='env';
+ if(b&&b.ok===true)return (typeof b.ms==='number'&&Number.isFinite(b.ms)&&b.ms>=0?'Connection ok · '+Math.round(b.ms)+' ms':'Connection ok')+(env?' (key from the deployment settings)':'');
+ const c=safeCode(b&&b.code);return (TEST_TEXT[c]||'The test failed')+' ('+c+').'+(env?' Tested the key from the deployment settings.':'');}
 
 // ---- key save and remove errors: a fixed sentence plus the short code
 const KEY_TEXT={bad_key:'The server refused the key format',rate_limited:'Too many key changes this hour',forbidden:'Only a verified admin of the operator tenant can change keys',not_configured:'The key vault is not set up',csrf:'The page is out of date; reload it'};
@@ -169,9 +170,36 @@ function transcriptApply(lines,frame){
 // ---- the WebSocket: no query string; the single-use ticket travels as a subprotocol next to 'atlas-live', which the server echoes.
 const TICKET=/^[A-Za-z0-9._~+-]{16,2048}$/; // RFC 7230 token characters only, so it is a valid subprotocol
 const ticketOk=t=>typeof t==='string'&&TICKET.test(t);
-function liveSocketArgs(origin,ticket){
- if(!ticketOk(ticket)||typeof origin!=='string'||!/^https?:\/\/[^/?#]+$/.test(origin))return null;
- return {url:origin.replace(/^http/,'ws')+'/api/admin/ai/live',protocols:['atlas-live','ticket.'+ticket]};}
+// path: the route under the app's base path (AtlasAuth.path, the same rule as every API call), e.g. /run/atlas/api/admin/ai/live.
+const LIVE_ROUTE='/api/admin/ai/live',LIVE_PATH=/^(?:\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\/api\/admin\/ai\/live$/;
+function liveSocketArgs(origin,ticket,path=LIVE_ROUTE){
+ if(!ticketOk(ticket)||typeof origin!=='string'||!/^https?:\/\/[^/?#]+$/.test(origin)||typeof path!=='string'||!LIVE_PATH.test(path)||path.split('/').includes('..'))return null;
+ return {url:origin.replace(/^http/,'ws')+path,protocols:['atlas-live','ticket.'+ticket]};}
+
+// ---- Try live playback pacing. The provider streams faster than real time and the bridge does not pace; the duplex worklet's ring
+// holds 0.35 s and drops the oldest. So received PCM waits here, on the main thread, and is fed to the player about PLAY_AHEAD_MS ahead
+// of what it reports queued (the worklet meter's queuedMs, every ~32 ms; the ScriptProcessor fallback's exact queue). Frames are sliced
+// to 40 ms so one post never overshoots. A meter can be produced before recent posts reached the audio thread, so posts younger than
+// PLAY_GUARD_MS still count as queued: the estimate errs on the full side, never past the ring. Bounded at PLAY_MAX_MS (oldest first).
+const PLAY_RATE=24000,PLAY_AHEAD_MS=200,PLAY_GUARD_MS=50,PLAY_SLICE=PLAY_RATE*2*40/1000,PLAY_MAX_MS=120000;
+const pcmMs=bytes=>bytes/2/PLAY_RATE*1000;
+const playQueue=()=>({items:[],bytes:0,ahead:0,sent:[]});
+function playPush(q,buf){
+ const n=buf.byteLength-(buf.byteLength%2);
+ for(let at=0;at<n;at+=PLAY_SLICE){const b=buf.slice(at,Math.min(n,at+PLAY_SLICE));q.items.push(b);q.bytes+=b.byteLength;}
+ while(pcmMs(q.bytes)>PLAY_MAX_MS&&q.items.length){q.bytes-=q.items.shift().byteLength;}}
+// queuedMs: what the player reports it holds. now (ms, the worklet path only): when the report arrived.
+function playMeter(q,queuedMs,now){
+ const held=Number.isFinite(queuedMs)&&queuedMs>0?queuedMs:0;
+ if(Number.isFinite(now)){q.sent=q.sent.filter(s=>now-s.at<PLAY_GUARD_MS);q.ahead=held+q.sent.reduce((t,s)=>t+s.ms,0);}
+ else q.ahead=held;}
+// The frames to hand to the player now; each one raises the estimate of what it holds.
+function playTake(q,now){
+ const out=[];
+ while(q.items.length&&q.ahead<PLAY_AHEAD_MS){const b=q.items.shift(),ms=pcmMs(b.byteLength);q.bytes-=b.byteLength;q.ahead+=ms;if(Number.isFinite(now))q.sent.push({at:now,ms});out.push(b);}
+ return out;}
+function playClear(q){q.items.length=0;q.bytes=0;q.ahead=0;q.sent.length=0;}
+const playQueuedMs=q=>pcmMs(q.bytes);
 
 // ---- clock and messages
 const CAP_MS=5*60*1000;
@@ -199,5 +227,6 @@ function resampleLinear(input,from,to){
 function rms(f){if(!f||!f.length)return 0;let s=0;for(let i=0;i<f.length;i++)s+=f[i]*f[i];return Math.sqrt(s/f.length);}
 
 return {safeCode,modelIdOk,parseProviders,vaultLine,dateLabel,cardView,validateKey,testResultText,keyErrorText,codeFor,ticketOk,liveSocketArgs,engineOptions,usableAny,bannerText,ticketBody,
- liveInitial,liveTransition,liveBusy,parseFrame,transcriptApply,clock,endText,liveErrorText,floatToPcm16,pcm16ToFloat,resampleLinear,rms,CAP_MS,MAX_LINES,MAX_TEXT};
+ liveInitial,liveTransition,liveBusy,parseFrame,transcriptApply,clock,endText,liveErrorText,floatToPcm16,pcm16ToFloat,resampleLinear,rms,CAP_MS,MAX_LINES,MAX_TEXT,
+ playQueue,playPush,playMeter,playTake,playClear,playQueuedMs,PLAY_AHEAD_MS,PLAY_MAX_MS};
 });

@@ -31,7 +31,7 @@ const known = id => typeof id === 'string' && Object.hasOwn(PROVIDERS, id);
 // GPT-Live 1.1 (decision note, verified 2026-12-10). Its voice list is UNVERIFIED: the Realtime voices stand in (default marin) until the
 // engine that speaks the Live protocol defines its own. Added only while s2s-engines.js has no 'openai-live' entry of its own.
 const LIVE = Object.freeze({ id: 'openai-live', processor: 'openai', label: 'GPT-Live 1.1', models: Object.freeze(['gpt-live-1.1']), voices: OPENAI.voices });
-const LABELS = Object.freeze({ 'openai-realtime': 'OpenAI Realtime', 'gemini-live': 'Gemini Live' });
+const LABELS = Object.freeze({ 'openai-live': LIVE.label, 'openai-realtime': 'OpenAI Realtime', 'gemini-live': 'Gemini Live' });
 export function engineCatalogue(provider, approved = []) {
   const list = Object.entries(ENGINES).filter(([, e]) => e.processor === provider).map(([id, e]) => ({ id, label: LABELS[id] || id, models: [...e.spec.models], voices: [...e.spec.voices] }));
   if (provider === LIVE.processor && !Object.hasOwn(ENGINES, LIVE.id)) list.unshift({ id: LIVE.id, label: LIVE.label, models: [...LIVE.models], voices: [...LIVE.voices] });
@@ -208,7 +208,7 @@ export async function aiProviderRoutes(request, { env, url, role, tenant, subjec
   const rec = await storeCall(env, 'POST', `/${provider}/tested`, { ok: out.ok, code: out.ok ? '' : out.code, source: resolved.source, by: subjectKey });
   if (!rec.ok) log('AI_KEYS:TEST_NOT_RECORDED');
   slog.log('audit_ai_keys', out.ok ? 'AI_KEY_TEST_OK' : 'AI_KEY_TEST_FAILED', 200, { ref: 'ai:' + provider });
-  return respond(out);
+  return respond({ ...out, source: resolved.source }); // which key was tested: an unreadable admin key falls back to the env key
 }
 
 // ---- the store (LibraryStore side): system word `ai-keys` ---------------------------------------------------------------------
@@ -272,7 +272,10 @@ export async function store({ lib, user, method, parts, body, env }) {
   if (action === 'tested') {
     const ok = b.ok === true, code = ok ? '' : (CODES.includes(b.code) && b.code ? b.code : 'upstream'), source = SOURCES.includes(b.source) ? b.source : 'env';
     lib.recorded(() => {
-      if (existing()) lib.exec('UPDATE ai_keys SET tested_at = ?, test_ok = ?, test_code = ? WHERE tenant = ? AND provider = ?', at, ok ? 1 : 0, code, tenant, provider);
+      // The result belongs to the key that was tested: an env-key test is not attached to an admin row (whose key could not be read).
+      const row = lib.rows('SELECT ct FROM ai_keys WHERE tenant = ? AND provider = ?', tenant, provider)[0];
+      if (row && row.ct && source === 'env') { /* audited below, not shown on the admin row */ }
+      else if (row) lib.exec('UPDATE ai_keys SET tested_at = ?, test_ok = ?, test_code = ? WHERE tenant = ? AND provider = ?', at, ok ? 1 : 0, code, tenant, provider);
       else lib.exec("INSERT INTO ai_keys (tenant, provider, ct, iv, last4, set_by, set_at, tested_at, test_ok, test_code) VALUES (?, ?, '', '', '', '', NULL, ?, ?, ?)", tenant, provider, at, ok ? 1 : 0, code);
       lib.log('ai-keys', by, 'ai key tested', `provider ${provider}; source ${source}; ${ok ? 'ok' : code}`);
     });

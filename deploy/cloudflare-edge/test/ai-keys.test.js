@@ -215,8 +215,8 @@ test('test: one GET of the provider model list with the key in a header, no redi
       await put(me, 'openai', KEY);
       const r = await probe(me, 'openai'), text = await r.text(), j = JSON.parse(text);
       assert.equal(r.status, 200, String(status));
-      if (want.ok) { assert.equal(j.ok, true); assert.ok(Number.isFinite(j.ms)); assert.deepEqual(Object.keys(j).sort(), ['ms', 'ok']); }
-      else assert.deepEqual(j, want, String(status));
+      if (want.ok) { assert.equal(j.ok, true); assert.ok(Number.isFinite(j.ms)); assert.deepEqual(Object.keys(j).sort(), ['ms', 'ok', 'source']); assert.equal(j.source, 'admin'); }
+      else assert.deepEqual(j, { ...want, source: 'admin' }, String(status));
       assert.equal(n.calls.length, 1, 'one call, never a followed redirect');
       assert.equal(n.calls[0].url, 'https://api.openai.com/v1/models'); assert.equal(n.calls[0].method, 'GET'); assert.equal(n.calls[0].redirect, 'manual');
       assert.equal(n.calls[0].headers.authorization, 'Bearer ' + KEY);
@@ -334,4 +334,36 @@ test('validKey: printable ASCII, 20 to 512 characters, no whitespace; openai key
   assert.equal(aiKeys.validKey('google', 'a'.repeat(19)), false); assert.equal(aiKeys.validKey('google', 'a'.repeat(20)), true);
   for (const bad of ['sk-test-not-real\tAAAAAAAAAAAAAAAAA', 'sk-test-not-real\nAAAAAAAAAAAAAAAAA', null, undefined, {}, ['sk-test-not-real-AAAAAAAAAAAAAAA']]) assert.equal(aiKeys.validKey('openai', bad), false);
   assert.equal(aiKeys.validKey('anthropic', KEY), false);
+});
+
+// ---- review fixes (L2, L5) ----
+test('test with an unreadable admin key: the env key is tested, the answer names source env, and the result is not attached to the admin row (L2)', async () => {
+  const w = world({ OPENAI_API_KEY: ENVKEY });
+  await withNet(ok200, async n => {
+    await put(await as(w.env, 'ATLAS.Admin'), 'openai', KEY);
+    const rotated = world({ OPENAI_API_KEY: ENVKEY, AI_KEYS_SECRET: SECRET2 }, { libs: w.libs });
+    const me = await as(rotated.env, 'ATLAS.Admin');
+    const r = await probe(me, 'openai'), j = await r.json();
+    assert.equal(r.status, 200); assert.equal(j.ok, true); assert.equal(j.source, 'env', 'the answer says which key was tested');
+    assert.equal(n.calls.at(-1).headers.authorization, 'Bearer ' + ENVKEY);
+    const openai = (await (await me.go(P)).json()).providers.find(p => p.id === 'openai');
+    assert.equal(openai.keySource, 'admin'); assert.equal(openai.usable, false);
+    assert.equal(openai.testedAt, null, 'the unreadable admin row shows no test it did not have');
+    assert.equal(openai.testOk, null);
+    assert.ok(auditRows(w).some(a => a.action === 'ai key tested' && /source env/.test(a.detail)), 'the test is still audited, naming its source');
+    // a readable admin key: the result is recorded on its row and the answer says admin
+    const fresh = world();
+    const admin = await as(fresh.env, 'ATLAS.Admin');
+    await put(admin, 'openai', KEY);
+    assert.equal((await (await probe(admin, 'openai')).json()).source, 'admin');
+    const row = (await (await admin.go(P)).json()).providers.find(p => p.id === 'openai');
+    assert.ok(Number.isFinite(row.testedAt)); assert.equal(row.testOk, true);
+    nowhere([JSON.stringify(j), ...me.logs, ...n.lines], KEY);
+  });
+});
+
+test('engine labels: openai-live is GPT-Live 1.1 (L5)', () => {
+  const live = aiKeys.engineCatalogue('openai').find(e => e.id === 'openai-live');
+  assert.equal(live.label, 'GPT-Live 1.1');
+  assert.ok(aiKeys.engineCatalogue('openai').every(e => e.label !== e.id), 'every engine has a human label');
 });

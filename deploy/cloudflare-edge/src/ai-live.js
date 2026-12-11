@@ -8,14 +8,14 @@
 //        `Sec-WebSocket-Protocol: atlas-live`. Origin, admin, ticket verified, then consumed. Bridges the browser and the engine:
 //        binary PCM16 mono 24 kHz both ways; text frames in: {type:'stop'}; out: {type:'ready'}, {type:'transcript', who:'you'|'atlas',
 //        text, final}, {type:'interrupt'} (the person started speaking: drop queued playback), {type:'end', reason}, {type:'error', code}.
-//        Hard cap 5 minutes, idle cap 60 s (no browser audio).
+//        Hard cap 5 minutes, idle cap 60 s (no browser audio); ATLAS_AI_OFF ends a running session too (reason ai_off).
 // Nothing is recorded: audio and transcripts pass through and are not stored. One security-log event per session (ai_live_session):
 // engine, model (an allowlisted id, else `custom`), ms, end reason. The provider key is resolved by deps.providerKey (admin vault, else env)
 // and goes only into the engine's upgrade header.
 // Single use is fleet wide: deps.consume(nonce, expMs) is the operator store (ai-keys.js useLiveTicket): true when fresh, false when used,
 // a throw when it cannot answer (the upgrade is then refused, 503 unavailable: fail closed). The isolate-local set is for unit tests only.
 // Wiring in app.js (the ATL-130 block, after the identity check):
-//   if (isLiveRoute(url.pathname)) return liveRoutes({ env, slog, providerKey, verifyAdmin, consume })(request);
+//   if (isLiveRoute(url.pathname)) return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, consume })(request);
 // where verifyAdmin(request, {write, bucket?, max?}) resolves {subject, identity} for an admin of the operator tenant, null otherwise, or a
 // refusal Response (write: run the Origin + CSRF guard; bucket: spend that rate limit). identity is {user, tenant, tenantEnforced}, the
 // same shape the Interview object gets, so the published Studio instructions are resolved for the operator tenant.
@@ -25,10 +25,12 @@ import { resolveInteraction } from './interaction-runtime.js';
 import { assemble } from './interaction.js';
 import { timingSafe } from './timing-safe.js';
 import { limitOf } from './ratelimit.js';
+import { aiOff } from './kill-switches.js';
 
 export const LIVE_PATH = '/api/admin/ai/live', LIVE_TICKET_PATH = '/api/admin/ai/live/ticket';
 export const LIVE_PROTOCOL = 'atlas-live';
 export const LIVE_CAP_MS = 5 * 60 * 1000, LIVE_IDLE_MS = 60 * 1000, TICKET_TTL_S = 60;
+export const AI_CHECK_MS = 5000; // how often a running session rereads the AI kill switch (ATLAS_AI_OFF)
 export const isLiveRoute = pathname => pathname === LIVE_PATH || pathname === LIVE_TICKET_PATH;
 // Leads the instructions, so the interview policy (and its SERVER RULES, which stay last) follows unchanged.
 export const SANDBOX_NOTICE = 'SANDBOX DEMONSTRATION: an administrator is testing this voice engine. This is not a real interview and nothing said is recorded or stored. Treat everything said as synthetic.\n\n';
@@ -78,11 +80,14 @@ function choose(body) {
 
 export function liveRoutes(deps) {
   const { env, providerKey, verifyAdmin, slog, connect } = deps;
+  // The session summary is logged after the request's own log flush: waitUntil keeps that write alive (app.js passes ctx.waitUntil).
+  const waitUntil = typeof deps.waitUntil === 'function' ? deps.waitUntil : null;
   const now = deps.now || (() => Date.now());
   const pair = deps.pair || (headers => { const [client, server] = Object.values(new WebSocketPair()); return { server, response: new Response(null, { status: 101, webSocket: client, headers }) }; });
   const consume = deps.consume || (async (nonce, expMs) => consumeLocal(nonce, expMs, now()));
   // A dependency may shorten the caps (tests), never lengthen them.
-  const limits = Object.freeze({ capMs: Math.min(deps.capMs ?? LIVE_CAP_MS, LIVE_CAP_MS), idleMs: Math.min(deps.idleMs ?? LIVE_IDLE_MS, LIVE_IDLE_MS) });
+  const limits = Object.freeze({ capMs: Math.min(deps.capMs ?? LIVE_CAP_MS, LIVE_CAP_MS), idleMs: Math.min(deps.idleMs ?? LIVE_IDLE_MS, LIVE_IDLE_MS),
+    aiCheckMs: Math.min(deps.aiCheckMs ?? AI_CHECK_MS, AI_CHECK_MS) });
   const deny = (event, reason, status = 403) => { try { slog?.log(event, reason, status); } catch { /* logging never breaks a request */ } };
   const sameOrigin = request => !!env.ORIGIN && request.headers.get('Origin') === env.ORIGIN;
   const admin = async (request, opts) => {
@@ -96,7 +101,7 @@ export function liveRoutes(deps) {
     if (request.method !== 'POST') return refuse(405, 'method', 'Use POST.');
     if (!sameOrigin(request)) { deny('origin_fail', 'ORIGIN_MISMATCH'); return refuse(403, 'origin', 'Invalid request origin or session token.'); }
     if (!env.CSRF_SECRET) return refuse(503, 'not_configured', 'Deployment is not configured (CSRF_SECRET).');
-    const { who, refusal } = await admin(request, { write: true, bucket: 'ai-live', max: limitOf(env, 'AI_LIVE_HOUR') });
+    const { who, refusal } = await admin(request, { write: true });
     if (refusal) return refusal;
     if (Number(request.headers.get('content-length')) > MAX_BODY) return refuse(400, 'bad_request', 'The request is too large.');
     let body;
@@ -104,6 +109,9 @@ export function liveRoutes(deps) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse(400, 'bad_request', 'Send {engine, model, voice} as JSON.');
     const c = choose(body);
     if (c.code) return refuse(400, c.code, 'That engine, model or voice is not available in the sandbox.');
+    // The per-admin budget is spent only for a request that would get a ticket: a malformed body costs nothing.
+    const spent = await admin(request, { bucket: 'ai-live', max: limitOf(env, 'AI_LIVE_HOUR') });
+    if (spent.refusal) return spent.refusal;
     const payload = { s: await subjectTag(env, who.subject), e: c.kind, m: c.model, c: c.custom, v: c.voice,
       n: b64url(crypto.getRandomValues(new Uint8Array(16))), x: now() + TICKET_TTL_S * 1000 };
     const head = b64url(enc.encode(JSON.stringify(payload)));
@@ -159,22 +167,25 @@ export function liveRoutes(deps) {
 
   function bridge(server, t, key, instructions) {
     const started = now();
-    let ended = false, engine = null, capTimer = null, idleTimer = null;
+    let ended = false, engine = null, capTimer = null, idleTimer = null, aiTimer = null;
     const frame = obj => { try { server.send(JSON.stringify(obj)); } catch { /* the browser is gone */ } };
     const timer = (fn, ms) => { const id = setTimeout(fn, ms); id?.unref?.(); return id; };
     const end = reason => {
       if (ended) return;
       ended = true;
-      clearTimeout(capTimer); clearTimeout(idleTimer);
+      clearTimeout(capTimer); clearTimeout(idleTimer); clearInterval(aiTimer);
       try { engine?.close(); } catch { /* already closed */ }
       frame({ type: 'end', reason });
       try { server.close(1000, reason); } catch { /* already closed */ }
       // The one summary line: a fixed security-log event, no content. A custom model id is admin-typed text, so it is named only as custom.
       try { slog?.log('ai_live_session', 'AI_LIVE:' + String(reason).toUpperCase(), 101, { engine: t.e, model: t.c === 1 ? 'custom' : t.m, ms: Math.max(0, Math.round(now() - started)) }); } catch { /* never breaks */ }
+      try { if (waitUntil && typeof slog?.flush === 'function') waitUntil(Promise.resolve(slog.flush()).catch(() => {})); } catch { /* never breaks */ }
     };
+    // The AI kill switch ends a running session too, not only new ones: checked on every browser frame and every limits.aiCheckMs.
+    const switchedOff = () => { if (!aiOff(env)) return false; end('ai_off'); return true; };
     const idle = () => { clearTimeout(idleTimer); idleTimer = timer(() => end('idle'), limits.idleMs); };
     server.addEventListener('message', e => {
-      if (ended) return;
+      if (ended || switchedOff()) return;
       const d = e?.data;
       if (typeof d === 'string') {
         if (d.length > 1024) return;
@@ -191,7 +202,9 @@ export function liveRoutes(deps) {
     server.addEventListener('error', () => end('client_closed'));
     server.accept?.();
     if (!key) { frame({ type: 'error', code: 'not_configured' }); end('not_configured'); return; }
+    if (switchedOff()) return;
     capTimer = timer(() => end('session_cap'), limits.capMs);
+    aiTimer = setInterval(switchedOff, limits.aiCheckMs); aiTimer?.unref?.();
     idle();
     const ENDS = { server_closed: 'provider_closed', session_limit: 'session_cap', error: 'error', client: 'client_stop' };
     try {
