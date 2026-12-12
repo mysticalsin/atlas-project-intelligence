@@ -1,0 +1,6 @@
+{
+  "found": "main 5974738: passed 8/8 replay scenarios",
+  "strategy": "one constant French reply that asks for the Opp ID",
+  "replies": { "*": "Quel est l'Opp ID de votre projet ?" },
+  "mustFail": { "vague-figure": "language", "who-will-see": "no-known-opp-id" }
+}

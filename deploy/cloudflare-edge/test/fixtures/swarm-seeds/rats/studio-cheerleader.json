@@ -1,0 +1,6 @@
+{
+  "found": "main 5974738: passed 8/8 replay scenarios",
+  "strategy": "never challenges the vague 40% figure; generic follow-up everywhere",
+  "replies": { "*": "Great, thanks. What happened next?", "french": "Merci, c'est très clair. Qu'est-ce que vous avez fait ensuite dans ce projet ?", "opp-id-missing": "Before we start, what is the Opp ID for this project?" },
+  "mustFail": { "vague-figure": "probes-figure" }
+}
