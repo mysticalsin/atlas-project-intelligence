@@ -208,8 +208,11 @@ function statsSnapshot(reset) {
 const klass = s => s >= 500 ? 's5xx' : s >= 400 ? 's4xx' : s >= 300 ? 's3xx' : 's2xx';
 const json = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
 
+// The request line is a path: it is appended to the origin, never resolved against it. new URL('//x', ORIGIN) is a scheme-relative URL
+// (host 'x'), and new URL('//', ORIGIN) throws.
+const targetUrl = raw => new URL(String(raw || '/').startsWith('/') ? ORIGIN + raw : String(raw), ORIGIN);
 async function toRequest(req, body) {
-  const url = new URL(req.url, ORIGIN), headers = new Headers();
+  const url = targetUrl(req.url), headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && !k.startsWith('x-atlas-dev-')) headers.set(k, v);
   const user = String(req.headers['x-atlas-dev-user'] || ''), role = req.headers['x-atlas-dev-role'] === 'admin' ? 'admin' : 'user';
   headers.delete('cf-access-jwt-assertion');
@@ -221,12 +224,13 @@ async function toRequest(req, body) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, ORIGIN);
+    const url = targetUrl(req.url);
     if (url.pathname === '/__loadgen/stats') return json(res, 200, statsSnapshot(url.searchParams.get('reset') === '1'));
     if (url.pathname === '/__loadgen/exit' && req.method === 'POST') { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 50); return; } // lets a runner stop the server without signalling it
     if (url.pathname === '/__loadgen/reset' && req.method === 'POST') { stats.http = { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }; stats.metrics = {}; stats.ws.sessionsEnded = {}; return json(res, 200, { ok: true }); }
     // CONNECT, TRACE and TRACK cannot be a WHATWG Request (the constructor throws), so they cannot reach handle(): a 405 here, never a 500.
-    if (/^(CONNECT|TRACE|TRACK)$/i.test(req.method)) { req.resume(); stats.http.total++; stats.http.s4xx++; return json(res, 405, { error: 'Method not allowed.' }); }
+    // The body is read first: answering before it is consumed makes node:http reset the connection under a client still writing.
+    if (/^(CONNECT|TRACE|TRACK)$/i.test(req.method)) { for await (const _ of req) { /* drain */ } stats.http.total++; stats.http.s4xx++; return json(res, 405, { error: 'Method not allowed.' }); }
     const chunks = []; for await (const c of req) chunks.push(c);
     const response = await handle(await toRequest(req, Buffer.concat(chunks)), env, PAGE, { waitUntil, log: () => {} });
     stats.http.total++; stats.http[klass(response.status)]++;
@@ -239,7 +243,7 @@ server.keepAliveTimeout = 120000; server.headersTimeout = 125000; server.request
 server.on('upgrade', async (req, socket) => {
   socket.on('error', () => {});
   const refuse = (status, text) => { stats.ws.refused++; try { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch { /* closed */ } };
-  const url = new URL(req.url, ORIGIN), key = req.headers['sec-websocket-key'];
+  const url = targetUrl(req.url), key = req.headers['sec-websocket-key'];
   if (url.pathname !== '/api/voice' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key) return refuse(400, 'Bad Request');
   const id = crypto.randomUUID(), conn = new Conn(socket); conns.set(id, conn);
   try {

@@ -74,7 +74,8 @@ function hostileValue(r, depth = 0) {
 }
 function hostileObject(r, depth = 0) {
   const o = {}, n = r.int(0, 8);
-  for (let i = 0; i < n; i++) o[r.pick(FIELDS)] = hostileValue(r, depth);
+  // An own data property, so "__proto__" and "constructor" reach the wire as keys instead of changing this object's prototype.
+  for (let i = 0; i < n; i++) Object.defineProperty(o, r.pick(FIELDS), { value: hostileValue(r, depth), enumerable: true, writable: true, configurable: true });
   return o;
 }
 // A valid reference with a few fields replaced by hostile values (reaches the deep validation and storage code).
@@ -85,7 +86,7 @@ function mutatedRef(r) {
     for (;;) { const ks = Object.keys(obj); if (!ks.length) break; k = r.pick(ks); keys.push(k); if (obj[k] && typeof obj[k] === 'object' && r.bool(0.5)) obj = obj[k]; else break; }
     if (k !== undefined) obj[k] = r.bool(0.15) ? undefined : hostileValue(r, 2);
   }
-  if (r.bool(0.1)) ref[r.pick(FIELDS)] = hostileValue(r, 2);
+  if (r.bool(0.1)) Object.defineProperty(ref, r.pick(FIELDS), { value: hostileValue(r, 2), enumerable: true, writable: true, configurable: true });
   return ref;
 }
 function bodyFor(r, method, path) {
@@ -105,7 +106,7 @@ function pathFor(r) {
     [4, () => '/api/library/' + r.array(x => x.pick(WORDS), 1, 4).join('/')],
     [1, () => r.pick(['/api/library/..%2fadmin/scale', '/api/library/%2e%2e/%2e%2e/api/admin/scale', '/api//library//', '/api/library/%00', '/api/library/%ff%fe', '/API/LIBRARY',
       '/api/library/' + 'a'.repeat(r.pick([300, 5000])), '/api/library/' + encodeURIComponent(r.unicode(1, 20)), '/api/library/%E2%80%AE', '/api/library/x%2Fy', '/%2e%2e/%2e%2e/etc/passwd',
-      '/api/library/{id}/revisions/' + r.pick(['NaN', '1e309', '-0', '9007199254740993', '0x1', ' 1']), '/api/sheet/' + encodeURIComponent(r.unicode(1, 30)),
+      '/api/library/{id}/revisions/' + r.pick(['NaN', '1e309', '-0', '9007199254740993', '0x1', '%201']), '/api/sheet/' + encodeURIComponent(r.unicode(1, 30)),
       '/api/library/bids/' + encodeURIComponent(r.unicode(1, 20)) + '/crm', '/go/confirm/' + HEX32.toUpperCase(), '/scim/v2/Users/' + encodeURIComponent(r.unicode(1, 10))])],
   ])();
   if (r.bool(0.08)) p += '/';
@@ -142,7 +143,8 @@ export const caseFor = seed => ({ seed, ...genCase(rng(seed)) });
 // The oracle. A crash is: any 500; a 5xx that is not a typed, expected refusal; a thrown fetch (reset, hang up); a reply slower than
 // timeoutMs; a 2xx on a mutating call that had no identity, a bad Origin or a bad CSRF token; a 2xx from an admin-only path to a
 // plain user. Expected 5xx: a 503 whose JSON names a code (kill switch, missing binding, limit store), a 502/503/504 from a route that
-// would call an outside system (refused on the local target by construction). A lying Content-Length is not generated: the target then
+// would call an outside system (refused on the local target by construction). Any 5xx other than 500 whose JSON names a code (a 501
+// PITR_UNAVAILABLE off the Cloudflare runtime, for one) is typed too. A lying Content-Length is not generated: the target then
 // waits for bytes that never come, which tests node:http, not ATLAS.
 const EXTERNAL = /^\/api\/(admin\/integrations|crm\/|admin\/ai\/|library\/bids\/[^/]+\/crm|transcribe|jev\/classify|studio\/audition|memory)/;
 const INBOUND = /^\/(api\/(csp-report|triggers|directory\/push|teams\/messages)|scim\/v2|mcp|api\/v1|\.well-known|teams\/tab|auth)(\/|$)/;
@@ -157,10 +159,10 @@ export function judge(step, res, ms, timeoutMs) {
     let refusal = false; try { const j = JSON.parse(res.text); refusal = !!j && typeof j.error === 'string' && !!j.error; } catch { /* not JSON */ }
     const external = EXTERNAL.test(path) && (s === 502 || s === 503 || s === 504);
     // A deliberate refusal is a 503 with a JSON error (a typed code, a missing binding, a feature with no model); HEAD carries no body.
-    if (!(s === 503 && (code || refusal || step.method === 'HEAD')) && !external) return `${s} without a typed refusal: ${String(res.text).slice(0, 160)}`;
+    if (!(code || (s === 503 && (refusal || step.method === 'HEAD'))) && !external) return `${s} without a typed refusal: ${String(res.text).slice(0, 160)}`;
   }
   if (s >= 200 && s < 300) {
-    const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(step.method) || step.headers?.Upgrade === 'websocket';
+    const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(step.method) || (path === '/api/voice' && step.headers?.Upgrade === 'websocket');
     if (!INBOUND.test(path)) {
       if (!step.user && path.startsWith('/api/')) return `2xx without identity on ${step.method} ${path}`;
       if (mutating && path.startsWith('/api/') && (step.origin !== 'auto' || step.csrf !== 'auto')) return `2xx on a mutating call with origin=${step.origin} csrf=${String(step.csrf).slice(0, 8)}`;
@@ -222,7 +224,7 @@ export async function runCase(base, kase, { timeoutMs = 10000, csrfCache = new M
     const ms = Date.now() - t0;
     for (const res of results) {
       const reason = judge(step, res, ms, timeoutMs);
-      if (reason) failures.push({ step: { ...step, bodyRepeat: step.bodyRepeat, body: step.body && step.body.length > 300 ? step.body.slice(0, 300) + '...' : step.body }, reason, status: res.status });
+      if (reason) failures.push({ at: kase.steps.indexOf(step), step: { ...step, bodyRepeat: step.bodyRepeat, body: step.body && step.body.length > 300 ? step.body.slice(0, 300) + '...' : step.body }, reason, status: res.status });
       try { const j = JSON.parse(res.text); const id = j?.id || j?.reference?.id || j?.story?.id; if (typeof id === 'string' && /^[a-z0-9-]{8,64}$/i.test(id)) lastId = id; } catch { /* not JSON */ }
     }
   }

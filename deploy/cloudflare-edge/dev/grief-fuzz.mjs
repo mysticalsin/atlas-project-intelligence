@@ -35,7 +35,7 @@ if (!TARGET) await boot();
 const crashes = []; let done = 0, maxRss = 0, next = 0;
 const save = (seed, failures, extra = {}) => {
   const file = path.join(OUT, `seed-${seed}.json`);
-  fs.writeFileSync(file, JSON.stringify({ seed, reasons: failures.map(f => f.reason), ...caseFor(seed), ...extra }, null, 1));
+  fs.writeFileSync(file, JSON.stringify({ seed, reasons: failures.map(f => (f.at >= 0 ? `step ${f.at}: ` : '') + f.reason), ...caseFor(seed), ...extra }, null, 1));
   crashes.push({ seed, reasons: failures.map(f => f.reason) });
 };
 const monitor = setInterval(async () => {
@@ -47,9 +47,9 @@ async function worker() {
   for (;;) {
     if (died) return;
     const i = next++; if (i >= CASES) return;
-    const seed = (SEED + Math.imul(i, 0x9e3779b1)) >>> 0, kase = caseFor(seed);
-    let out;
-    try { out = await runCase(TARGET, kase, { timeoutMs: TIMEOUT, csrfCache }); } catch (e) { out = { failures: [{ reason: 'runner threw: ' + (e?.message || e) }] }; }
+    const seed = (SEED + Math.imul(i, 0x9e3779b1)) >>> 0;
+    let out, kase;
+    try { kase = caseFor(seed); out = await runCase(TARGET, kase, { timeoutMs: TIMEOUT, csrfCache }); } catch (e) { out = { failures: [{ reason: 'runner threw: ' + (e?.message || e) }] }; }
     if (died) out.failures.push({ reason: `server died: ${JSON.stringify(died)}` });
     if (out.failures.length) { save(seed, out.failures); console.error(`crash seed ${seed}: ${out.failures.map(f => f.reason).join(' | ').slice(0, 300)}`); }
     if (++done % 500 === 0) console.log(`${done}/${CASES} cases, ${crashes.length} crashing, ${Math.round(done / ((Date.now() - t0) / 1000))} cases/s`);

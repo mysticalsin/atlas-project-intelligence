@@ -8,6 +8,7 @@
 // Tools are read only and run as the caller (api-caller.js): same stories, same masking as the page. By the interview and evidence
 // contract no tool can approve, publish, edit, grant access or write memory; test/mcp.test.js pins the list to exactly three.
 // Tool failures are `isError` results with a short code; protocol failures are JSON-RPC errors. Never a stack, path, SQL or token.
+import { boundedText } from './bounded.js';
 import { authenticate, spend, jsonResponse, libraryFailure, originOf, BRIEF_MAX, LIMIT_ALL, LIMIT_MATCH } from './api-caller.js';
 
 export const LATEST_PROTOCOL = '2026-07-28';
@@ -81,8 +82,9 @@ export async function handleMcp(request, { verifier, env = {}, lib, rateLimit, n
   if (header !== null && !SUPPORTED_PROTOCOLS.includes(header.trim())) return jsonResponse(400, rpcError(null, -32600, 'unsupported_protocol_version'));
   if (!/^application\/json(\s*;|$)/i.test(request.headers.get('content-type') || '')) return jsonResponse(415, rpcError(null, -32600, 'content_type_must_be_application_json'));
 
-  const text = await request.text();
-  if (text.length > BODY_MAX) return jsonResponse(413, rpcError(null, -32600, 'request_too_large'));
+  // A chunked flood is never read whole: at most 3 UTF-8 bytes per UTF-16 unit, so the BODY_MAX length check below is unchanged.
+  const text = await boundedText(request, BODY_MAX * 3);
+  if (text === null || text.length > BODY_MAX) return jsonResponse(413, rpcError(null, -32600, 'request_too_large'));
   let msg;
   try { msg = JSON.parse(text); } catch { return jsonResponse(400, rpcError(null, -32700, 'parse_error')); }
   if (Array.isArray(msg)) return jsonResponse(400, rpcError(null, -32600, 'batch_not_supported'));

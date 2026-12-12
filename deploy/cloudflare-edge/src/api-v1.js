@@ -6,6 +6,7 @@
 // Output is exactly what the Library returns for that user: the same stories, masking and fields the page shows them. Read only.
 // Entra bearer tokens only (api-caller.js). No cookies are read or set, CORS is closed (no Access-Control-* header anywhere),
 // every answer is JSON. handleApiV1 returns null for a path outside /api/v1 so the Worker can route on.
+import { boundedText } from './bounded.js';
 import { authenticate, spend, jsonResponse, libraryFailure, originOf, BRIEF_MAX, LIMIT_ALL, LIMIT_MATCH } from './api-caller.js';
 
 const BODY_MAX = 16_384;
@@ -51,8 +52,9 @@ export function openapiDocument(origin) {
 const allow = method => jsonResponse(405, { error: 'method_not_allowed' }, { Allow: method });
 
 async function readJson(request) {
-  const text = await request.text();
-  if (text.length > BODY_MAX) return { refusal: jsonResponse(413, { error: 'too_large' }) };
+  // A chunked flood is never read whole: at most 3 UTF-8 bytes per UTF-16 unit, so the BODY_MAX length check below is unchanged.
+  const text = await boundedText(request, BODY_MAX * 3);
+  if (text === null || text.length > BODY_MAX) return { refusal: jsonResponse(413, { error: 'too_large' }) };
   const bad = message => ({ refusal: jsonResponse(400, { error: 'invalid_request', message }) });
   try { const value = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? { value } : bad('Send a JSON object.'); } catch { return bad('Body is not valid JSON.'); }
 }
