@@ -1,0 +1,40 @@
+{
+  "name": "two windows reach the Interview object in the other order than the gate admitted them",
+  "finding": "lease_uncounted",
+  "story": "Window A acquires a lease, then window B acquires (the gate rotates the token, so A's is stale). A's Interview object is slow before the slot (resolving its interaction config), so B installs first and goes live. A then arrives and replaces B as the newest window. B's socket close gives back B's token, which is the gate's CURRENT token: the person's lease is released while A's interview runs. A's heartbeats and its final release use the stale token and change nothing, so the gate counts one interview fewer than are live and admits one more than the cap.",
+  "origin": "found by reasoning over worker.js (Interview.fetch: the gate's acquire order versus SessionSlot.install order), confirmed by swarm-session-lease.test.js on the real Interview and VoiceGate objects",
+  "schedule": [
+    [
+      "acquire",
+      "A"
+    ],
+    [
+      "acquire",
+      "B"
+    ],
+    [
+      "arriveSlow",
+      "A"
+    ],
+    [
+      "arrive",
+      "B"
+    ],
+    [
+      "unpark",
+      "A"
+    ],
+    [
+      "beat",
+      ""
+    ],
+    [
+      "close",
+      "A"
+    ],
+    [
+      "close",
+      "B"
+    ]
+  ]
+}

@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import { runCase, INVARIANTS } from './swarm-session-sim.js';
 
 const DIR = new URL('./fixtures/swarm-seeds/session/', import.meta.url);
-const seeds = fs.readdirSync(DIR).filter(f => f.endsWith('.json')).sort();
+const seeds = fs.readdirSync(DIR).filter(f => f.endsWith('.json') && !f.startsWith('lease-')).sort(); // lease-*: Interview and gate schedules (swarm-session-lease.test.js)
 
 test('the seed directory is not empty and every seed names a known invariant', () => {
   assert.ok(seeds.length >= 1);
