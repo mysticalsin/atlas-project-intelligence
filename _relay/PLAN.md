@@ -1,6 +1,6 @@
 # ATLAS plan: what is left, in order
 
-Updated 2026-12-12 16:35 America/Toronto by claude-code. Live status is in `_relay/HANDOFF.md`; full history is in `handoff/BUILD_STATUS.md`. Tony also keeps a visual tracker (the "Atlas Floor Map" Claude artifact); this file is the copy other agents can read.
+Updated 2026-12-12 18:20 America/Toronto by claude-code. Live status is in `_relay/HANDOFF.md`; full history is in `handoff/BUILD_STATUS.md`. Tony also keeps a visual tracker (the "Atlas Floor Map" Claude artifact); this file is the copy other agents can read.
 
 How every ticket is built (Code Factory Procedure, mandatory): branch or worktree from `main`, a test that fails first, the fix, all gates (see HANDOFF "Gates"), an independent review with every finding fixed test-first, push, PR against `main`, CI green. Tony approves each merge; merge only at the reviewed head (`gh pr merge N --merge --match-head-commit <sha>`). Nothing is deployed without Tony.
 
@@ -22,7 +22,7 @@ How every ticket is built (Code Factory Procedure, mandatory): branch or worktre
 
 ## C. Next build work an agent can start now
 
-1. Triage the 30 open `cursor/*` PRs (#132 to #169, from a Cursor agent). Each is a small fix. For each: rebase on `main`, check it has a failing-first test, run gates, review, then list it for Tony to merge or close. Do not merge them yourself.
+1. Land the open `cursor/*` PR fixes (140 open, #2 to #169). #132 to #169 are triaged with an order in `_relay/CURSOR_PR_TRIAGE.md`: fold groups 1 and 2 into one cherry-pick branch, rework #153 / #139 / #144, batch the frontend three. Then triage #2 to #131 the same way. Never merge or close them yourself: list them for Tony.
 2. ATL-68: Studio sandbox interview that runs a draft interaction config. `src/studio-ui.js` waits on `bootstrap.studioSandbox === true` (default false). ATL-130 Try live is a separate provider showcase and does not cover this.
 3. ATL-71/73: streaming speech, then the Flux English turn engine (sandbox only).
 4. ATL-01/02: staging and production environments on a Mantu domain, deploy only CI-green commits, rollback runbook (needs D1 platform decision in `handoff/decisions/ATL-00-platform-and-scope.md`).
