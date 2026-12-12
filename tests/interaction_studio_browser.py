@@ -116,20 +116,21 @@ def make_draft(p):
 
 with sync_playwright() as pw:
     b = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH') or None)
-    # 1. four tabs (Scale added by ATL-113), Operations unchanged and selected first
+    # 1. six tabs (Scale added by ATL-113, Integrations by ATL-120, AI providers by ATL-130), Operations unchanged and selected first
     p = new_page(b); p.goto(ORIGIN + '/'); p.locator('#adminNav').wait_for(state='visible'); p.locator('#adminNav').click()
     p.locator('#admin .metric-grid').wait_for()
     tabs = p.locator('#admin [role=tablist] [role=tab]')
-    check('an admin sees a tablist with the four tabs', p.locator('#admin [role=tablist]').count() == 1 and tabs.all_inner_texts() == ['Operations', 'Interaction Studio', 'Voice health', 'Scale'])
+    TABS = ['Operations', 'Interaction Studio', 'Voice health', 'Scale', 'Integrations', 'AI providers']
+    check('an admin sees a tablist with the six tabs', p.locator('#admin [role=tablist]').count() == 1 and tabs.all_inner_texts() == TABS)
     check('Operations is selected and shows the existing metrics', tabs.nth(0).get_attribute('aria-selected') == 'true' and tabs.nth(1).get_attribute('aria-selected') == 'false'
           and p.locator('#admin h1').inner_text() == 'Operations.' and p.locator('#admin .metric').count() == 10 and not CALLS)
     tabs.nth(0).focus(); p.keyboard.press('ArrowRight')
     check('ArrowRight moves to Interaction Studio and selects it', tabs.nth(1).get_attribute('aria-selected') == 'true' and p.evaluate("document.activeElement.textContent") == 'Interaction Studio')
     p.locator('#studioBanner').wait_for()
-    p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowRight'); p.keyboard.press('ArrowRight')
+    for _ in range(len(TABS) - 1): p.keyboard.press('ArrowRight')
     check('arrow keys wrap around to Operations', tabs.nth(0).get_attribute('aria-selected') == 'true')
     p.keyboard.press('End')
-    check('End goes to the last tab', tabs.nth(3).get_attribute('aria-selected') == 'true')
+    check('End goes to the last tab', tabs.nth(len(TABS) - 1).get_attribute('aria-selected') == 'true')
     # 2. non-admin keeps the denial
     p.close(); CALLS.clear(); n = new_page(b, 'user'); n.goto(ORIGIN + '/#admin/studio'); n.locator('#admin h1').wait_for()
     check('a non-admin sees the denial and no tabs, and no studio call is made',

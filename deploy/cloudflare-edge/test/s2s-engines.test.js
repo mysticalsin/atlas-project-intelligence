@@ -37,7 +37,7 @@ const openAiReady = async r => { const p = r.engine.start(); await tick(); r.soc
 const geminiReady = async r => { const p = r.engine.start(); await tick(); r.socket.msg({ setupComplete: {} }); assert.equal(await p, true); };
 
 test('kinds and models: a missing key is not_configured and nothing connects; unknown kind, model or voice is refused', () => {
-  assert.deepEqual(Object.keys(ENGINES).sort(), ['gemini-live', 'openai-realtime']);
+  assert.deepEqual(Object.keys(ENGINES).sort(), ['gemini-live', 'openai-live', 'openai-realtime']);
   for (const e of Object.values(ENGINES)) assert.equal(e.sandbox_only, true);
   const connect = async () => { throw new Error('must not connect'); };
   const base = { sandbox: true, instructions: POLICY, connect, onAudio() {}, onTranscript() {}, onError() {}, onClose() {} };
@@ -47,7 +47,7 @@ test('kinds and models: a missing key is not_configured and nothing connects; un
   assert.throws(() => createEngine('gemini-live', { GEMINI_API_KEY: KEY }, { ...base, voice: 'marin' }), e => e.code === 'not_allowed');
   assert.throws(() => createEngine('openai-realtime', { OPENAI_API_KEY: KEY }, { ...base, voice: 'zeus' }), e => e.code === 'not_allowed');
   assert.throws(() => createEngine('elevenlabs', { OPENAI_API_KEY: KEY }, base), e => e.code === 'not_allowed');
-  assert.throws(() => createEngine('openai-live', { OPENAI_API_KEY: KEY }, base), e => e instanceof ProviderError && e.code === 'not_implemented');
+  assert.throws(() => createEngine('openai-live', { OPENAI_API_KEY: KEY }, base), e => e instanceof ProviderError && e.code === 'not_configured', 'ATL-130: built; its key comes from the caller only');
   assert.throws(() => createEngine('openai-realtime', { OPENAI_API_KEY: KEY }, { ...base, instructions: '  ' }), e => e.code === 'bad_request');
   for (const m of ['gpt-realtime-2.1', 'gpt-realtime-2.1-mini']) createEngine('openai-realtime', { OPENAI_API_KEY: KEY }, { ...base, model: m });
   for (const m of ['gemini-4-live', 'gemini-3.8-live']) createEngine('gemini-live', { GEMINI_API_KEY: KEY }, { ...base, model: m });

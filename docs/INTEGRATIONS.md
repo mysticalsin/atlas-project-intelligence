@@ -116,6 +116,55 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 - Graph data is directory data only: never evidence, never a customer claim. No batch refresh exists (the DNA pull has none either).
 - Code: `deploy/cloudflare-edge/src/graph.js` (client, config, test plan) and a delimited block in `src/profile.js`.
 
+## Admin AI provider keys (ATL-130 part 1): built, sandbox only
+- An admin of the operator tenant (`ATLAS_SYSTEM_TENANT`; the restore rule: no operator tenant set means nobody, the no-Entra local sandbox is
+  allowed) can enter an OpenAI or Google API key so the Studio sandbox can try their models. OpenAI and Google stay sandbox only, not
+  approved for consultant data (`docs/privacy/PROCESSORS.md`); nothing here puts them in a consultant interview. ElevenLabs stays an env secret.
+- Secret `AI_KEYS_SECRET` (at least 32 characters, `wrangler secret put`, by Tony). Missing or shorter: the vault is `BLOCKED_EXTERNAL` and
+  names `AI_KEYS_SECRET`; a key cannot be saved, and the env secrets `OPENAI_API_KEY` and `GEMINI_API_KEY` keep working.
+- Storage: the Worker encrypts the key (AES-GCM 256, key from HKDF-SHA256 over `AI_KEYS_SECRET` with salt `atlas-ai-keys-v1` and info
+  `provider:<id>`, a fresh 12-byte IV per write, AAD `<tenant>|<provider>`). The operator tenant's LibraryStore keeps the ciphertext in
+  `ai_keys` through the system word `ai-keys`, which no browser request reaches. The key is never returned, logged or written to an audit
+  row; answers and audit rows carry the last four characters at most. Each set, removal and test writes one hash-chained audit row and one
+  `audit_ai_keys` security-log line.
+- Resolution (`providerKey` in `src/ai-keys.js`): the admin key when set and decryptable, else the env secret, else none. An admin key that
+  no longer decrypts (`AI_KEYS_SECRET` rotated) counts as absent, logs `AI_KEYS:DECRYPT_FAILED` and shows `usable: false`.
+- Routes (admin of the operator tenant; Origin and CSRF on writes; PUT, DELETE and the test spend 20 per admin per hour, `RL_AI_KEYS_HOUR`):
+  `GET /api/admin/ai/providers` (vault status, `processorsApproved`, per provider the key source, last4, test result and the sandbox
+  engines with their models and voices), `PUT /api/admin/ai/providers/:id/key` with `{ key }`, `DELETE /api/admin/ai/providers/:id/key`,
+  `POST /api/admin/ai/providers/:id/test` (one `GET` of the provider's model list with the key in a header, 5 s timeout, no redirect
+  followed: `{ok, ms}` or `{ok: false, code}` with `auth`, `rate_limited`, `upstream` or `not_configured`). The OpenAI test proves the
+  key, not GPT-Live entitlement (UNVERIFIED).
+- `AI_PROCESSORS_APPROVED` (comma list, e.g. `openai`): set by the operator only after a signed processor decision. Shown to the admin
+  as each engine's status (`approved` or `sandbox`); no route publishes an engine to consultant interviews yet.
+- Decision note: `handoff/decisions/ATL-130-admin-ai-providers.md`. Nothing has been called against a live provider.
+
+## Admin live voice showcase (ATL-130 part 3): built, sandbox only
+- Same people as the key routes: admin role AND the operator tenant. OpenAI GPT-Live and Realtime, and Google Gemini Live, stay sandbox
+  only and are not approved for consultant data (`docs/privacy/PROCESSORS.md`). The AI kill switch (`ATLAS_AI_OFF`) refuses both routes.
+- `POST /api/admin/ai/live/ticket` (Origin and CSRF; spends the per-admin `ai-live` budget, 10 per hour, `RL_AI_LIVE_HOUR`) with
+  `{ engine, model?, voice? }`: engine `openai-live` (GPT-Live `gpt-live-1.1`), `openai-realtime` (`gpt-realtime-2.1`, `-mini`) or
+  `gemini-live`; voice from the engine allowlist; a custom model id only if it matches `^[a-z0-9][a-z0-9._:-]{1,80}$`. Answers
+  `{ ticket, expiresIn: 60 }`: HMAC-signed, bound to the admin, engine, model and voice, single use, 60 s. The ticket is base64url halves
+  joined by a dot, so it is a valid WebSocket subprotocol token.
+- Browser protocol: `new WebSocket(origin + '/api/admin/ai/live', ['atlas-live', 'ticket.' + ticket])`. The ticket travels only in
+  `Sec-WebSocket-Protocol`; a `ticket` in the query string is refused (400 `ticket_in_url`) and never consumed. Without `atlas-live` the
+  answer is 400 `protocol`. The 101 answers `Sec-WebSocket-Protocol: atlas-live`.
+  - Browser to server: binary PCM16 mono 24 kHz frames (at most 2 s each); text `{type:"stop"}`.
+  - Server to browser: binary PCM16 mono 24 kHz; text `{type:"ready"}`, `{type:"transcript", who:"you"|"atlas", text, final}`,
+    `{type:"interrupt"}` (the person started speaking over ATLAS: drop the queued playback; sent on Realtime `speech_started` while
+    ATLAS audio is pending and on Gemini `interrupted`; GPT-Live documents no such event, so none is sent for it), `{type:"end", reason}`
+    (`client_stop`, `client_closed`, `provider_closed`, `session_cap`, `idle`, `not_configured`, `error`) and `{type:"error", code}`.
+  - Caps: 5 minutes per session, 60 s without browser audio.
+- Single use across the fleet: the Worker consumes the ticket nonce in the operator tenant's LibraryStore (system word `ai-keys`,
+  `ticket-use`: one row per used nonce with its expiry in `ai_live_tickets`, 409 when present, expired rows purged on the next use). A store
+  that cannot answer refuses the upgrade (503 `unavailable`); nothing opens without that check.
+- Instructions: the published Studio interview instructions of the operator tenant (the same resolution as an interview: published, else
+  version 0), led by a sandbox notice. Nothing is recorded: audio and transcripts pass through. One `ai_live_session` security-log event per
+  session: engine, model (an allowlisted id, or `custom`), duration in ms and end reason; never content.
+- Data rights: an admin's own `/api/me/export` lists the AI provider keys they set (`aiProviderKeys`: provider and time, never the key or
+  last4); their erasure clears their pseudonym from those rows. The key stays, and the hash-chained audit rows are not rewritten.
+
 ## Claim confirmation page (F3)
 - A confirmation request gives the requester a `mailto:` draft whose body is only `<ORIGIN>/go/confirm/<request id>`
   (it answers 302 to `/confirm#<request id>`, also for an external confirmer): no claim text and no client name. The id

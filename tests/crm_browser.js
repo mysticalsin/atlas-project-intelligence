@@ -96,7 +96,7 @@ const callsTo = (p, who) => CALLS.filter(c => c.p === p && (!who || c.who === wh
     let pg = await open(A, '#admin/integrations');
     await pg.locator('#integList').waitFor();
     const tabs = await pg.locator('#adminTabs [role=tab]').allInnerTexts();
-    check('Integrations is the fifth admin tab, after Scale', tabs.length === 5 && tabs[3] === 'Scale' && tabs[4] === 'Integrations');
+    check('Integrations is the fifth admin tab, after Scale (AI providers follows, ATL-130)', tabs.length === 6 && tabs[3] === 'Scale' && tabs[4] === 'Integrations' && tabs[5] === 'AI providers');
     check('#admin/integrations deep link opens it', await pg.locator('#adminTab-integrations').getAttribute('aria-selected') === 'true' && await pg.locator('#adminTitle').innerText() === 'Integrations.');
     check('intro line is the specified copy', (await pg.locator('#admin .journey-head p:not(.eyebrow)').first().innerText()).startsWith('What ATLAS is connected to, and what IT still has to provide. Names only; secrets are never shown.'));
     const rows = await pg.locator('.integ-row').evaluateAll(n => n.map(r => ({ id: r.dataset.integ, status: r.dataset.status, text: r.innerText })));

@@ -1,6 +1,8 @@
-// ATL-75: whole speech-to-speech engines for the admin studio sandbox: OpenAI Realtime and Gemini Live. SANDBOX ONLY (Tony,
-// 2026-12-09): OpenAI and Google are not approved processors, so nothing here is wired into a consultant session. One interface:
-//   createEngine(kind, env, {sandbox: true (required), instructions, voice, language, model, connect, maxSessionMs, onAudio, onTranscript, onInterrupt, onError, onClose})
+// ATL-75: whole speech-to-speech engines for the admin studio sandbox: OpenAI Realtime and Gemini Live; ATL-130: OpenAI GPT-Live
+// (gpt-live-1.1). SANDBOX ONLY (Tony, 2026-12-09): OpenAI and Google are not approved processors, so nothing here is wired into a
+// consultant session. One interface:
+//   createEngine(kind, env, {sandbox: true (required), key, instructions, voice, language, model, customModel, backend, connect, maxSessionMs,
+//     onAudio, onTranscript, onInterrupt, onError, onClose})
 //     -> {start(): Promise<boolean>, sendAudio(pcm24k), interrupt(playedMs), close()}
 // Audio is 24 kHz mono 16-bit PCM both ways (Gemini takes 16 kHz in; the engine converts). `instructions` is Atlas's assembled talker
 // policy and is the provider's system prompt. In this mode the per-turn ledger and evidence tools are NOT in the loop: the provider's
@@ -8,11 +10,15 @@
 // The wire names are UNVERIFIED against the live docs (this build had no network); each lives in the OPENAI or GEMINI table below.
 // OpenAI is ready on session.updated (not on sending session.update); any provider error before ready ends the session.
 // Errors reach onError as {code} only: never a provider message, a URL or a key. A missing key is not_configured, with no connection.
+// The key: `key` from the caller (the admin key vault or the env secret, resolved by the route). openai-realtime and gemini-live still
+// fall back to their env secret; openai-live reads only `key`. `customModel: true` admits a model id outside the allowlist that matches
+// CUSTOM_MODEL (ATL-130: the admin sandbox may try a new model id without a code change); voices stay allowlisted.
 import { NotConfigured, ProviderError, b64encode, b64decode, resample, requireSandbox } from './voice-providers.js';
 import { PROVIDER_VOICES } from './interaction.js';
 import { to16k } from './speech.js';
 
 const HOUR_MS = 60 * 60 * 1000, HANDSHAKE_MS = 10000;
+export const CUSTOM_MODEL = /^[a-z0-9][a-z0-9._:-]{1,80}$/;
 
 export const OPENAI = Object.freeze({
   secret: 'OPENAI_API_KEY', url: 'wss://api.openai.com/v1/realtime', models: Object.freeze(['gpt-realtime-2.1', 'gpt-realtime-2.1-mini']),
@@ -30,8 +36,23 @@ export const GEMINI = Object.freeze({
   defaultVoice: 'Zephyr', maxSessionMs: HOUR_MS, inRate: 16000,
 });
 
+// GPT-Live (ATL-130; OpenAI pages read 2026-12-10). Its own protocol, not Realtime: no query string, `session.start` first, the voice
+// model talks and a delegated Responses model thinks. This round delegates to `responses` with no tools (tool_choice none).
+export const OPENAI_LIVE = Object.freeze({
+  secret: 'OPENAI_API_KEY', url: 'wss://api.openai.com/v1/live/sessions', models: Object.freeze(['gpt-live-1.1']),
+  // UNVERIFIED: the full voice list (live-conversations guide) and `marin` as the default.
+  voices: Object.freeze(['marin', 'pearl', 'quartz', 'ripple', 'halo', 'vesper', 'willow', 'stone', 'gleam', 'meridian', 'bossa', 'tempo', 'beacon', 'delta', 'cinder']),
+  defaultVoice: 'marin', maxSessionMs: HOUR_MS,
+  // UNVERIFIED: the delegation backend model names (the guides disagree) and the default.
+  backends: Object.freeze(['gpt-6-luna', 'gpt-6-sol', 'gpt-5.6-luna']), defaultBackend: 'gpt-6-luna',
+  ev: Object.freeze({ start: 'session.start', started: 'session.started', append: 'session.input_audio.append', close: 'session.close',
+    audioDelta: 'session.output_audio.delta', userDelta: 'session.input_transcript.delta', textDelta: 'session.output_transcript.delta',
+    closed: 'session.closed', error: 'error' }),
+});
+
 // Sandbox only. `processor` names who receives the audio. There is no publish path for any engine.
 export const ENGINES = Object.freeze({
+  'openai-live': Object.freeze({ spec: OPENAI_LIVE, processor: 'openai', sandbox_only: true }),
   'openai-realtime': Object.freeze({ spec: OPENAI, processor: 'openai', sandbox_only: true }),
   'gemini-live': Object.freeze({ spec: GEMINI, processor: 'google', sandbox_only: true }),
 });
@@ -100,17 +121,20 @@ export function makeDownsampler() {
 
 export function createEngine(kind, env, h = {}) {
   requireSandbox(h);
-  if (kind === 'openai-live') throw new ProviderError('not_implemented', 'GPT-Live (gpt-live-1.1) is a named stub: its wire shape is UNVERIFIED and it is not built');
-  const entry = ENGINES[kind];
+  const entry = Object.hasOwn(ENGINES, kind) ? ENGINES[kind] : null;
   if (!entry) throw new ProviderError('not_allowed', 'this engine kind is not on the sandbox allowlist');
-  const { spec } = entry, gemini = kind === 'gemini-live';
+  const { spec } = entry, gemini = kind === 'gemini-live', live = kind === 'openai-live';
   const model = h.model ?? spec.models[0];
-  if (!spec.models.includes(model)) throw new ProviderError('not_allowed', 'this model is not on the sandbox allowlist');
+  const custom = h.customModel === true && typeof model === 'string' && CUSTOM_MODEL.test(model);
+  if (!spec.models.includes(model) && !custom) throw new ProviderError('not_allowed', 'this model is not on the sandbox allowlist');
   const ownPrefix = gemini ? /^google:/ : /^openai:/; // only this engine's own prefix: openai:Zephyr is not a Gemini voice
   const voice = String(h.voice ?? spec.defaultVoice).replace(ownPrefix, '');
   if (!spec.voices.includes(voice)) throw new ProviderError('not_allowed', 'this voice is not on the sandbox allowlist');
+  const backend = live ? h.backend ?? OPENAI_LIVE.defaultBackend : null;
+  if (live && !OPENAI_LIVE.backends.includes(backend)) throw new ProviderError('not_allowed', 'this delegation model is not on the sandbox allowlist');
   if (typeof h.instructions !== 'string' || !h.instructions.trim()) throw new ProviderError('bad_request', 'instructions (the talker policy) are required');
-  const key = typeof env?.[spec.secret] === 'string' ? env[spec.secret].trim() : '';
+  const given = typeof h.key === 'string' ? h.key.trim() : '';
+  const key = given || (!live && typeof env?.[spec.secret] === 'string' ? env[spec.secret].trim() : '');
   if (!key) throw new NotConfigured(spec.secret);
 
   const language = langOf(h.language);
@@ -128,9 +152,10 @@ export function createEngine(kind, env, h = {}) {
   const providerError = code => { fail(code); if (!ready) finish('error'); };
   const finish = (reason, closeSocket = true) => {
     if (closed) return;
+    const wasReady = ready;
     closed = true; ready = false;
     clearTimeout(limitTimer); clearTimeout(handshakeTimer);
-    if (closeSocket && sock) { try { sock.close(1000, reason); } catch { /* already closed */ } }
+    if (closeSocket && sock) { if (reason === 'client' && wasReady) proto.bye?.(); try { sock.close(1000, reason); } catch { /* already closed */ } }
     resolveStart?.(false); resolveStart = null;
     onClose(reason);
   };
@@ -220,7 +245,35 @@ export function createEngine(kind, env, h = {}) {
     },
     interrupt() {}, // Gemini has no truncate: the server cuts the turn and the host drops its queue
   };
-  const proto = gemini ? gem : openai;
+  // ---- OpenAI GPT-Live --------------------------------------------------------------------------------------------------------
+  const L = OPENAI_LIVE.ev;
+  const gptLive = {
+    url: OPENAI_LIVE.url, headers: { Authorization: 'Bearer ' + key },
+    onOpen() {
+      send({ type: L.start, session: { model, instructions, audio: { format: { type: 'audio/pcm', rate: 24000 }, output: { voice } },
+        delegation: { type: 'responses', responses: { model: backend, tool_choice: 'none' } } } });
+    },
+    message(m) {
+      switch (m.type) {
+        case L.started: markReady(); break;
+        case L.audioDelta: {
+          if (!ready || typeof m.delta !== 'string' || !m.delta) break;
+          let bytes; try { bytes = b64decode(m.delta); } catch { fail('bad_response'); break; }
+          if (bytes.length >= 2) onAudio(bytes.length % 2 ? bytes.subarray(0, bytes.length - 1) : bytes);
+          break;
+        }
+        case L.userDelta: onTranscript({ role: 'user', text: String(m.delta ?? ''), final: false }); break;
+        case L.textDelta: onTranscript({ role: 'assistant', text: String(m.delta ?? ''), final: false }); break;
+        case L.error: fail(openaiCode(m.error?.code)); finish('error'); break; // any GPT-Live error ends the session
+        case L.closed: finish('server_closed'); break;
+        default: break;
+      }
+    },
+    audio(pcm) { send({ type: L.append, audio: b64encode(pcm) }); },
+    interrupt() {}, // UNVERIFIED: no client truncate is documented; the provider handles barge-in itself
+    bye() { send({ type: L.close }); }, // a client close of a ready session says goodbye first
+  };
+  const proto = live ? gptLive : gemini ? gem : openai;
 
   const onFrame = e => {
     if (closed) return;

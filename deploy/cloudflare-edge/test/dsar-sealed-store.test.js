@@ -50,7 +50,7 @@ test('global routing: response keeps exactly the store export keys plus complete
   const out = await (await exp(ada)).json();
   assert.equal(out.sealedStore, undefined); assert.equal(out.sealedStoreIncluded, undefined); assert.equal(out.source, undefined);
   assert.equal(out.complete, false); assert.ok(Array.isArray(out.notCovered));
-  assert.deepEqual(Object.keys(out).sort(), ['approvalsMade', 'audit', 'bids', 'complete', 'confirmationRequests', 'consentReceipts', 'evidence', 'exportedAt', 'gapRequests', 'invitations', 'listedOn', 'namedAsN1On', 'notCovered', 'note', 'outreach', 'privacyFlags', 'profile', 'references', 'revisions', 'schema', 'scim', 'staffing', 'subject', 'validatedByMeOn']); // scim: ATL-125b follow-up
+  assert.deepEqual(Object.keys(out).sort(), ['aiProviderKeys', 'approvalsMade', 'audit', 'bids', 'complete', 'confirmationRequests', 'consentReceipts', 'evidence', 'exportedAt', 'gapRequests', 'invitations', 'listedOn', 'namedAsN1On', 'notCovered', 'note', 'outreach', 'privacyFlags', 'profile', 'references', 'revisions', 'schema', 'scim', 'staffing', 'subject', 'validatedByMeOn']); // scim: ATL-125b follow-up; aiProviderKeys: ATL-130
 });
 
 // A scripted store: one row per page per source so the boundary can be walked without writing thousands of rows.

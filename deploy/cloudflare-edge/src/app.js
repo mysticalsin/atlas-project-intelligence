@@ -39,6 +39,8 @@ import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, 
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
 import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows, eraseWait, eraseOutcome } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
+import { aiProviderRoutes, providerKey, vaultOperator, useLiveTicket } from './ai-keys.js'; // ATL-130
+import { liveRoutes, isLiveRoute } from './ai-live.js'; // ATL-130
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -249,7 +251,7 @@ async function viaStore(stub, request) {
 export async function handle(request, env, page, opts = {}) {
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
   if (opts.log) await announceFlags(env, securityFlags(env), opts.log);
-  try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog, entra: opts.entra || DEFAULT_DEPS })); }
+  try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog, entra: opts.entra || DEFAULT_DEPS, livePair: opts.livePair })); }
   catch (e) {
     let salt = false; try { salt = e?.status === 503 && e?.code === 'LOG_SALT'; } catch { /* a hostile thrown object */ }
     if (salt) return secure(json(env, { error: e.message, code: 'LOG_SALT' }, 503));
@@ -258,7 +260,7 @@ export async function handle(request, env, page, opts = {}) {
   }
   finally { await slog.flush(); }
 }
-async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
+async function route(request, env, page, { waitUntil, flagsOf, slog, entra, livePair }) {
   {
     const url = new URL(request.url);
     if (!env.ORIGIN || url.origin !== env.ORIGIN) return new Response('Host is not the configured ATLAS origin.', { status: 403, headers: headers(env) });
@@ -751,6 +753,27 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra }) {
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
+    // ATL-130 BEGIN: admin AI provider keys (src/ai-keys.js). An admin of the operator tenant only (the restore rule); Origin and CSRF on PUT, DELETE and
+    // the test; those three spend the per-admin `ai-keys` budget (RL_AI_KEYS_HOUR). The key is encrypted here and is never returned, logged or audited.
+    if (url.pathname === '/api/admin/ai/providers' || url.pathname.startsWith('/api/admin/ai/providers/')) {
+      return aiProviderRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, spend: () => spend('ai-keys', limitOf(env, 'AI_KEYS_HOUR')),
+        respond: (body, status = 200) => json(env, body, status, { 'Cache-Control': 'no-store' }) });
+    }
+    // The live voice showcase (src/ai-live.js): the same people (admin role AND operator tenant). The ticket POST runs the Origin + CSRF guard and
+    // spends the per-admin `ai-live` budget (RL_AI_LIVE_HOUR); the WebSocket upgrade checks Origin and the subprotocol ticket, which is single use
+    // across the fleet through the operator store (unreachable store: refused). The AI kill switch stops both. `livePair` is a test seam only.
+    if (isLiveRoute(url.pathname)) {
+      if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503, { 'Cache-Control': 'no-store' });
+      const verifyAdmin = async (_req, { write = false, bucket, max } = {}) => {
+        if (role !== 'admin') return null;
+        if (!vaultOperator(env, tenant)) { slog.log('access_denied', 'AI_KEYS_SCOPE', 403); return null; }
+        if (write) { const refused = sessionGuard(); if (refused) return refused; }
+        if (bucket) { const limited = await spend(bucket, max); if (limited) return limited; }
+        return { subject: subjectKey, identity: { user: libraryUser, tenant, tenantEnforced: tenantFlag === '1' } };
+      };
+      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
+    }
+    // ATL-130 END
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
     // admin/scale (one indexed window and row-id probes). A read that fails is reported as not measured, never as healthy.
     if (url.pathname === '/api/admin/scale') {
