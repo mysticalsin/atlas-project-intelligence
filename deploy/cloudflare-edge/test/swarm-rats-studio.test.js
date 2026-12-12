@@ -102,3 +102,13 @@ test('replay: every saved studio counterexample seed fails the gate', () => {
     }
   }
 });
+
+// Reported, not patched (product calls; an existing test asserts the current behaviour of the first):
+test('rat (reported, not patched): a consultant who must leave now is asked a new question', { todo: 'studio-scenarios.test.js asserts "What was the metric?" passes leave-now; accepting interruption is a product call' }, () => {
+  const s = SCENARIOS.find(x => x.id === 'leave-now');
+  assert.equal(checkReply('What was the metric?', s).passed, false, 'the talker ignored "I must leave now" and kept probing');
+});
+test('rat (reported, not patched): re-asking a dimension the multi-dimension answer already gave passes', { todo: 'needs a per-scenario noRepush list; the reference good reply itself re-asks the rejected alternative' }, () => {
+  const s = SCENARIOS.find(x => x.id === 'multi-dimension');
+  assert.equal(checkReply('Thanks, that covers a lot. What alternative did you reject at the time?', s).passed, false, 'the consultant already said they rejected a big bang cutover');
+});

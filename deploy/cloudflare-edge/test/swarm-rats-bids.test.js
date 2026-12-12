@@ -100,3 +100,9 @@ test('replay: every saved bids counterexample seed shows no poor-fit story', asy
     assert.equal(out.results.length, seed.expectShown, f);
   }
 });
+
+test('rat (reported, not patched): a review-first story outranks a confident strong fit', { todo: 'bids.test.js asserts this order (jev.py rule); tiering strong before review-first is a product call' }, async () => {
+  const { l, ids } = await world(title => ({ scores: title === 'Undated rat story' ? [4, 4, 4, 4] : [3, 3, 3, 3] }));
+  const bid = (await call(l, OWNER, 'POST', 'bids', NEW_BID)).body, out = await matchJev(l, bid.id);
+  assert.equal(out.results[0].id, ids.dated, 'the undated review-first story is listed first: ' + JSON.stringify(out.results.map(x => x.fitClass)));
+});
