@@ -40,6 +40,12 @@ SCENARIOS = {
    R('c2', D('contribution', 'u1', 'The client wanted to know')), ['plan'],
    ['t', 'u2', 'We probably saved 10 hours a week.'], R('c3', D('outcome', 'u2', 'We probably saved 10 hours a week.')),
    ['plan'], ['t', 'u3', 'Not sure.'], ['plan'], ['t', 'u4', 'Still not sure.'], ['plan'], ['t', 'u5', 'No idea.'], ['plan'], ['inspect']]),
+ 'cue_substrings_are_not_a_basis': ('Delivery', [
+   ['t', 'u1', 'Throughput went up 40% across the board.'], R('c1', D('outcome', 'u1', 'Throughput went up 40% across the board.')),
+   ['t', 'u2', 'Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.'],
+   R('c2', D('measurement', 'u2', 'Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.')), ['plan'], ['inspect'],
+   ['t', 'u3', 'Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.'],
+   R('c3', D('measurement', 'u3', 'Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.')), ['inspect']]),
 }
 
 def run(stage, ops):

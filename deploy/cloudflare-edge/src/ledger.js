@@ -54,12 +54,13 @@ export class InterviewLedger {
 
   measurementGaps(active) {
     const text = active.filter(x => x.field === 'measurement').map(x => x.quote).join(' ');
+    // Cues start a word (swarm rats: "accurate" is not a rate, "opportunity" not a unit, "steam" not a team). Parity: quality.py.
     const checks = [
-      ['measure', /median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy/i.test(text)],
-      ['before/after', /before|baseline/i.test(text) && /after|pilot|later|production/i.test(text) && (text.match(/\d+(?:[.,]\d+)?/g) || []).length >= 2],
-      ['unit', /minute|second|hour|day|%|percent|dollar|ticket|case|unit/i.test(text)],
-      ['period', /20\d\d|week|month|period|january|february|march|april|may|june|july|august|september|october|november|december/i.test(text)],
-      ['population', /cohort|sample|population|team|queue|ticket|case|observation|region/i.test(text)],
+      ['measure', /\b(?:median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy)/i.test(text)],
+      ['before/after', /\b(?:before|baseline)/i.test(text) && /\b(?:after|pilot|later|production)/i.test(text) && (text.match(/\d+(?:[.,]\d+)?/g) || []).length >= 2],
+      ['unit', /\b(?:minute|second|hour|day|percent|dollar|ticket|case|unit)|%/i.test(text)],
+      ['period', /20\d\d|\b(?:week|month|period|january|february|march|april|may|june|july|august|september|october|november|december)/i.test(text)],
+      ['population', /\b(?:cohort|sample|population|team|queue|ticket|case|observation|region)/i.test(text)],
     ];
     return checks.filter(([, v]) => !v).map(([k]) => k);
   }

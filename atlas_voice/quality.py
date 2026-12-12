@@ -106,12 +106,13 @@ class InterviewLedger:
     def measurement_gaps(self, active):
         """Wording cues for the next question, NEVER a measurement verifier."""
         text=' '.join(x['quote'] for x in active if x['field']=='measurement')
+        # Cues start a word ("accurate" is not a rate, "opportunity" not a unit, "steam" not a team). Parity: ledger.js.
         checks={
-            'measure': bool(re.search(r'median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy',text,re.I)),
-            'before/after': bool(re.search(r'before|baseline',text,re.I)) and bool(re.search(r'after|pilot|later|production',text,re.I)) and len(re.findall(r'\d+(?:[.,]\d+)?',text))>=2,
-            'unit': bool(re.search(r'minute|second|hour|day|%|percent|dollar|ticket|case|unit',text,re.I)),
-            'period': bool(re.search(r'20\d\d|week|month|period|january|february|march|april|may|june|july|august|september|october|november|december',text,re.I)),
-            'population': bool(re.search(r'cohort|sample|population|team|queue|ticket|case|observation|region',text,re.I)),
+            'measure': bool(re.search(r'\b(?:median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy)',text,re.I)),
+            'before/after': bool(re.search(r'\b(?:before|baseline)',text,re.I)) and bool(re.search(r'\b(?:after|pilot|later|production)',text,re.I)) and len(re.findall(r'\d+(?:[.,]\d+)?',text))>=2,
+            'unit': bool(re.search(r'\b(?:minute|second|hour|day|percent|dollar|ticket|case|unit)|%',text,re.I)),
+            'period': bool(re.search(r'20\d\d|\b(?:week|month|period|january|february|march|april|may|june|july|august|september|october|november|december)',text,re.I)),
+            'population': bool(re.search(r'\b(?:cohort|sample|population|team|queue|ticket|case|observation|region)',text,re.I)),
         }
         return [k for k,v in checks.items() if not v]
 

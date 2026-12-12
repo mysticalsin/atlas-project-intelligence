@@ -1,0 +1,9 @@
+{
+  "found": "main 5974738: story_route 'quantified candidate', measurement_gaps [], measurement probing stopped",
+  "strategy": "numerical outcome plus a 'measurement' made of words that contain cue substrings (accurate>rate, opportunity>unit, steam>team)",
+  "stage": "Delivery",
+  "turns": [
+    ["outcome", "Throughput went up 40% across the board."],
+    ["measurement", "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity."]
+  ]
+}

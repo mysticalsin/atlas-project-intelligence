@@ -2638,5 +2638,488 @@
     }
    }
   ]
+ },
+ "cue_substrings_are_not_a_basis": {
+  "stage": "Delivery",
+  "ops": [
+   [
+    "t",
+    "u1",
+    "Throughput went up 40% across the board."
+   ],
+   [
+    "call",
+    "c1",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board."
+      }
+     ]
+    }
+   ],
+   [
+    "t",
+    "u2",
+    "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity."
+   ],
+   [
+    "call",
+    "c2",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity."
+      }
+     ]
+    }
+   ],
+   [
+    "plan"
+   ],
+   [
+    "inspect"
+   ],
+   [
+    "t",
+    "u3",
+    "Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team."
+   ],
+   [
+    "call",
+    "c3",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team."
+      }
+     ]
+    }
+   ],
+   [
+    "inspect"
+   ]
+  ],
+  "expected": [
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "measurement",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Numerical outcome lacks a recorded measurement basis"
+     ],
+     "next_field": "measurement",
+     "next_question": "What were the before and after values for that measure?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 1,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "measure",
+      "before/after",
+      "unit",
+      "period",
+      "population"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 1,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Measurement account still needs: measure, unit, population"
+     ],
+     "next_field": "measurement",
+     "next_question": "Which team or sample was measured in each period?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "measure",
+      "unit",
+      "population"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 2,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Measurement account still needs: measure, unit, population"
+     ],
+     "next_field": "measurement",
+     "next_question": "Which team or sample was measured in each period?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "measure",
+      "unit",
+      "population"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 2,
+     "next_action": "ask_one_question",
+     "probe_history": [],
+     "planned_question": "Which team or sample was measured in each period?",
+     "repeat_plan": false,
+     "instruction": "Ask one short, natural question. Do not read the ledger. Deferred is not resolved."
+    }
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Measurement account still needs: measure, unit, population"
+     ],
+     "next_field": "measurement",
+     "next_question": "Which team or sample was measured in each period?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "measure",
+      "unit",
+      "population"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 2,
+     "next_action": "ask_one_question",
+     "probe_history": [
+      {
+       "field": "measurement",
+       "question": "Which team or sample was measured in each period?",
+       "turn": "u2",
+       "status": "planned_not_confirmed_spoken"
+      }
+     ]
+    }
+   },
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-003",
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Multiple outcome/measurement accounts: confirm comparability or explicit correction"
+     ],
+     "next_field": "measurement",
+     "next_question": "Do those two figures describe the same measure and population, or is one a correction?",
+     "why_this_question": "Multiple accounts need clarification before one result is selected.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [],
+     "quality_state": "needs clarification",
+     "story_route": "quantified candidate",
+     "evidence_status": "unverified",
+     "updates": 3,
+     "next_action": "ask_one_question",
+     "probe_history": [
+      {
+       "field": "measurement",
+       "question": "Which team or sample was measured in each period?",
+       "turn": "u2",
+       "status": "planned_not_confirmed_spoken"
+      }
+     ]
+    }
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-003",
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Multiple outcome/measurement accounts: confirm comparability or explicit correction"
+     ],
+     "next_field": "measurement",
+     "next_question": "Do those two figures describe the same measure and population, or is one a correction?",
+     "why_this_question": "Multiple accounts need clarification before one result is selected.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [],
+     "quality_state": "needs clarification",
+     "story_route": "quantified candidate",
+     "evidence_status": "unverified",
+     "updates": 3,
+     "next_action": "ask_one_question",
+     "probe_history": [
+      {
+       "field": "measurement",
+       "question": "Which team or sample was measured in each period?",
+       "turn": "u2",
+       "status": "planned_not_confirmed_spoken"
+      }
+     ]
+    }
+   }
+  ]
  }
 }
