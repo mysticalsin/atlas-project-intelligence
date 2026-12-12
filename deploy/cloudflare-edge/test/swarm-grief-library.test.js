@@ -43,3 +43,21 @@ test('the fuzz seed: two concurrent saves without localId by one owner both succ
   const [a, b] = await Promise.all([save(lib, user, { reference: { ...REF(), title: 'Second' } }), save(lib, user, { reference: { ...REF(), title: 'Third' } })]);
   assert.deepEqual([a.status, b.status], [201, 201]);
 });
+
+// POST bodies that are valid JSON but not an object (fuzz seed 2534377927, then a sweep of every POST route: journey, validate, withdraw and
+// studio simulate answered 500 on the JSON text null). Property over the real library routes: no such body is ever a 500.
+const ROUTES = ['', 'journey', '{id}/validate', '{id}/withdraw', '{id}/reinstate', '{id}/review', '{id}/slides', 'recommend', 'merge', 'insights', 'import', 'invitations', 'invitations/x',
+  'admin/studio/drafts/x/simulate', 'admin/studio/drafts/x/eval', 'admin/studio/drafts', 'admin/chain/acknowledge', 'erasure-holds/x/resolve', 'privacy/delete', 'profile', 'profile/consent',
+  'profile/delete', 'people', 'directory/import', 'bids', 'ask', 'wins', 'gaps', 'claims', 'outreach', 'staffing', 'voice-runs', 'trigger', 'scan-stale', 'verify-chain', 'registry/walk'];
+test('no POST route answers 500 to a JSON body that is not an object (property)', async () => {
+  const lib = new Library(memorySql(':memory:'), { auditKey: 'salt' });
+  const owner = { email: 'owner@mantu.com', tenant: '' };
+  const made = await (await save(lib, owner, { localId: 'x', reference: REF() })).json();
+  await forAll('non-object bodies', r => ({ route: r.pick(ROUTES), body: r.pick(['null', '[]', '[null]', '1', '-0', '"x"', 'true', 'false', '""']), role: r.pick(['user', 'reviewer', 'admin']), owner: r.bool() }), async ({ route, body, role, owner: own }) => {
+    const email = own ? owner.email : 'other@mantu.com';
+    const res = await libraryRoutes(new Request('https://atlas.internal/api/library' + (route ? '/' + route.replace('{id}', made.id) : ''), { method: 'POST', body,
+      headers: { 'Content-Type': 'application/json', 'x-atlas-user': email, 'x-atlas-role': role, 'x-atlas-email': email, 'x-atlas-tenant': '', 'x-atlas-tenant-enforced': '0' } }),
+    lib, { waitUntil: () => {}, env: { ATLAS_TENANT_ISOLATION: 'local-synthetic' }, log: () => {} });
+    assert.notEqual(res.status, 500, JSON.stringify(await res.json()));
+  }, { seed: 2534377927, runs: 400 });
+});
