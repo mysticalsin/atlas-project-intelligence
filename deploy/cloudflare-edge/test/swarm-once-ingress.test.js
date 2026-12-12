@@ -98,6 +98,23 @@ test('D1 counterexample: part 1 of a two-part push is retried after a timeout; t
   await pushRun({ parts: [8, 3], copies: [2, 1], together: [false, false], finalAgain: false, jitter: [0] });
 });
 
+// I2 under a crash: the object dies after the webhook's invitation committed and before its outreach rows did. Without a redelivery the
+// invitation must not be left without its Teams and email draft rows: the invitation and its rows commit together, or not at all.
+test('I2 crash: an invitation from a webhook is never left without its outreach rows when the object dies between them', async () => {
+  const outreach = await import('../src/outreach.js');
+  for (let k = 1; k <= 4; k++) {
+    const lib = new Library(memorySql(), { auditKey: 'synthetic-log-salt' });
+    const user = { email: 'pm-system', role: 'system', tenant: TID, tenantEnforced: true };
+    const realRecorded = lib.recorded, realTx = lib.transactionSync; let n = 0;
+    lib.recorded = fn => { if (++n === k) throw new Error('the object died'); return realRecorded(fn); };
+    try { outreach.onTrigger(lib, user, { email: 'ana@example.com', projectId: 'PRJ-9', reason: 'project_end', title: 'Rollout' }); } catch { /* died */ }
+    lib.recorded = realRecorded; lib.transactionSync = realTx;
+    const q = sql => sqlOf(lib).exec(sql).toArray();
+    const inv = q("SELECT id FROM invitations WHERE reason = 'project_end'"), rows = q("SELECT name FROM sqlite_master WHERE name = 'outreach'").length ? q('SELECT channel FROM outreach') : [];
+    assert.ok(inv.length === 0 ? rows.length === 0 : rows.length === 2, `crash at write ${k}: ${inv.length} invitation(s) with ${rows.length} outreach row(s)`);
+  }
+});
+
 // Replay every saved counterexample of this area (fixtures/swarm-seeds/once/ingress-*.json).
 test('replay seeds: every saved ingress counterexample now holds', async () => {
   const dir = new URL('./fixtures/swarm-seeds/once/', import.meta.url);

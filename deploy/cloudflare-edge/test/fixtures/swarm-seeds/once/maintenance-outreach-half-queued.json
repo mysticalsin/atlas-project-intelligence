@@ -1,0 +1,7 @@
+{
+  "area": "maintenance",
+  "found": "main 5974738, property \"maintenance resume\" seed 929 case 10",
+  "invariant": "A nightly pass resumed after crashes ends in the state of one uninterrupted pass: no invitation or outreach row twice, none skipped.",
+  "counterexample": "The object dies inside the outreach daily after a due staffing row's invitation and its Teams outreach row committed, before the email draft row: on resume the daily sees the project_end invitation and skips the row, so the email draft outreach row is never queued.",
+  "input": { "crashes": [{ "at": 6, "kind": "mid" }, { "at": 28, "kind": "save" }, { "at": 90, "kind": "mid" }, { "at": 192, "kind": "save" }, { "at": 219, "kind": "save" }] }
+}
