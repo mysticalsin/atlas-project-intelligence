@@ -1,0 +1,8 @@
+{
+  "area": "scim",
+  "kind": "lockout",
+  "found": "main 5974738, property \"lockout never older than an acknowledged write\" seed 1473 case 51",
+  "invariant": "A request that starts within the TTL of this isolate's latest acknowledged verdict answers exactly that verdict.",
+  "counterexample": "After the TTL a check starts and reads 'active'; writes land on another isolate and on this one (acknowledged: deprovisioned); the stale answer overwrites the verdict and the last request answers 'not deprovisioned'.",
+  "input": [["answer"],["note"],["req"],["read"],["answer"],["note"],["req"],["read"],["fail"],["fail"],["answer"],["write",true],["answer"],["req"],["answer"],["read"],["req"],["req"],["ext",true],["req"],["write",true],["ext",false],["write",true],["note"],["write",false],["read"],["write",false],["read"],["read"],["tick",60001],["req"],["read"],["ext",true],["write",true],["note"],["read"],["req"],["write",true],["answer"],["req"]]
+}
