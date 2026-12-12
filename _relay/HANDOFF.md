@@ -1,11 +1,11 @@
 ---
 project: atlas-project-intelligence
-shift: 1
+shift: 2
 agent: claude-code
-updated: 2026-12-12 16:40 America/Toronto
+updated: 2026-12-12 18:20 America/Toronto
 status: ready-for-review
 branch: main
-head: a8d4586
+head: 5974738
 ---
 
 # Handoff: ATLAS project intelligence
@@ -16,15 +16,16 @@ Read first: this file, then `_relay/PLAN.md` (ordered plan), then `CLAUDE.md` (p
 Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloudflare-edge`) plus a single built HTML page. Done for the pilot when the exit criteria E1 to E12 in `_relay/PLAN.md` section E have evidence, and Tony signs go-live.
 
 ## Current state
-- `main` at `a8d4586`. PRs #172 to #176 merged. Nothing deployed from them.
+- `main` at `5974738`. PRs #172 to #177 merged (#177 added this baton). Nothing deployed.
 - Latest feature: ATL-130 admin AI providers (#176). Admins paste an OpenAI or Google key (AES-GCM, last 4 only), and Studio Try live talks to GPT-Live 1.1, gpt-realtime-2.1 / mini or Gemini Live through an admin-only WebSocket bridge. Sandbox only: never reaches a consultant interview.
-- 30 open `cursor/*` PRs (#132 to #169) from a Cursor agent, not triaged.
+- 140 open `cursor/*` PRs (#2 to #169) from a Cursor agent. The newest 30 (#132 to #169) are triaged in `_relay/CURSOR_PR_TRIAGE.md`; #2 to #131 are not.
 
 ## Done this shift (2026-12-10 to 12)
 - #174 SCIM follow-ups, merged at `6ca6cfd`.
 - #175 admin export and erasure for leavers, merged at `52ee43d`.
 - #176 ATL-130, merged at `a8d4586`. Independent review: no key leak, no access bypass; 1 high, 1 medium, 6 low, all fixed test-first in `cf48c87`.
 - `tests/interaction_studio_browser.py` fixed for six admin tabs (`cebc35f`).
+- #177 relay baton merged at `5974738`. Read-only triage of cursor PRs #132 to #169: all 29 code PRs fix real bugs still on main, each with a regression test; see `_relay/CURSOR_PR_TRIAGE.md`.
 
 ## Tests actually run (on 55cef52, the head merged as a8d4586)
 - `node --test tests/*.test.js`: 511 pass, 0 fail.
@@ -41,17 +42,18 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 4. Browser suites. JS suites need `NODE_PATH` pointing at a `node_modules` with `playwright-core` and `CHROMIUM_PATH` set to a Chromium headless shell; Python suites need Playwright for Python.
 
 ## Executed side effects: do NOT repeat
-- Merged #174, #175, #176 on GitHub (2026-12-10 to 12). Pushed `feat/atl-130-ai-providers`.
+- Merged #174, #175, #176, #177 on GitHub (2026-12-10 to 12). Pushed `feat/atl-130-ai-providers`, `docs/relay-baton`. No cursor PR was merged, closed or commented on.
 - No deploys, no provider calls, no secrets set, no messages sent.
 
 ## Blockers
 - Live provider tests: need Tony (keys, `AI_KEYS_SECRET`) and IT (Entra, Graph, Dynamics). See `_relay/PLAN.md` A and B. Mark such work `BLOCKED_EXTERNAL`, do not simulate it.
 
 ## Next steps (in order)
-1. Triage the `cursor/*` PRs (`_relay/PLAN.md` C1). Report a merge or close list to Tony; do not merge.
-2. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`).
-3. ATL-71/73 streaming speech and the Flux turn engine, sandbox only.
-4. Update this baton and `handoff/BUILD_STATUS.md` after each merged PR.
+1. Cursor PRs, group 1 and 2 of `_relay/CURSOR_PR_TRIAGE.md`: one branch from `main` that cherry-picks #161, #145, #133, #140, #137 then #149, #148, #150, #146, #142, #147, #138, #134, #132 (source and test files only; regenerate `MANIFEST.json` once), full gates, independent review, one PR. Tony merges and closes the originals.
+2. Triage cursor PRs #2 to #131 the same way (read-only), append to `_relay/CURSOR_PR_TRIAGE.md`.
+3. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`).
+4. ATL-71/73 streaming speech and the Flux turn engine, sandbox only.
+5. Update this baton and `handoff/BUILD_STATUS.md` after each merged PR.
 
 ## Decisions made (don't relitigate)
 - Voice: Cloudflare Workers AI, ElevenLabs for languages Workers AI cannot speak. Python gateway frozen. Decision note: `handoff/decisions/ATL-60-interaction-studio.md`.
