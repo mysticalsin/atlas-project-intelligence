@@ -23,6 +23,7 @@ export const INVARIANTS = {
   played_ahead: 'an item counts more played audio than was sent (or a negative amount)',
   sent_mismatch: 'the per-item sent accounting or spokenMs differs from the bytes that left',
   barge_in_missed: 'an utterance began while ATLAS was audible (not the protected greeting) and her audio was not cleared',
+  echo_gate_overreach: 'an utterance that began after her audio had been silent for 0.6 s (browser and server) was judged possible echo',
   talk_over: 'her audio (not the protected greeting) kept going out over the consultant\'s continuous speech longer than a barge-in takes',
   event_after_ended: 'an event other than a late quality note was sent after ended',
   double_terminal: 'ended, close or error was sent more than once',
@@ -104,7 +105,7 @@ function isolateTimers() {
 
 // The modelled browser output path (voice-client.js + voice-worklet.js), in milliseconds of audio.
 class Browser {
-  constructor(acks) { Object.assign(this, { acks, ring: [], count: 0, playing: false, consumed: new Map(), lastPlayed: null, outputItem: null, dropped: 0, lastAck: -1e9, halted: false }); }
+  constructor(acks) { Object.assign(this, { acks, ring: [], count: 0, playing: false, consumed: new Map(), lastPlayed: null, outputItem: null, dropped: 0, lastAck: -1e9, halted: false, playedAt: -1e9, clockMs: 0 }); }
   audio(ms) { // a binary message: tagged with the item of the last audio_turn, dropping the oldest on overflow (ring = 350 ms)
     this.ring.push({ item: this.outputItem, ms }); this.count += ms;
     while (this.count > 350 + 1e-9) { const head = this.ring[0], cut = Math.min(head.ms, this.count - 350); head.ms -= cut; this.count -= cut; this.dropped += cut; if (head.ms <= 1e-9) this.ring.shift(); }
@@ -118,6 +119,7 @@ class Browser {
       const head = this.ring[0], take = Math.min(head.ms, left);
       head.ms -= take; this.count -= take; left -= take;
       if (head.item) { this.lastPlayed = head.item; this.consumed.set(head.item, (this.consumed.get(head.item) || 0) + take); }
+      if (take > 0) this.playedAt = this.clockMs;
       if (head.ms <= 1e-9) this.ring.shift();
     }
     if (!this.count) this.playing = false;
@@ -133,16 +135,19 @@ class Browser {
 // Picks a provider behaviour for the n-th call from a plan: the list, then `rest`, or 'ok' once the world healed.
 const planned = (plan, n, healed) => healed ? 'ok' : (plan?.list?.[n] ?? plan?.rest ?? 'ok');
 
-// One random case (r: the seeded PRNG of test/prop.js). Mostly an ordinary interview, with griefing sprinkled in.
+// One random case (r: the seeded PRNG of test/prop.js). Mostly an ordinary interview, with griefing sprinkled in. A lethal case may
+// also end the session from the client side (End, Discard, a second start, garbage, a close, a newer window, a lockout, a bad frame, a
+// burst over the realtime budget, a 12 s microphone stall); the others only grief it, so most of them live on past the heal and the
+// liveness check runs (without the split about one case in five reached it).
 export function genCase(r, over = {}) {
   const plan = (pairs, n) => ({ list: r.array(rr => rr.weighted(pairs.map(([w, k]) => [w, k])), n, n) });
-  const healAt = r.int(20, 70), script = [];
+  const lethal = r.bool(0.4), healAt = r.int(20, 70), script = [];
   for (let t = r.float(0.5, 6); t < healAt;) {
-    const roll = r.next();
+    const roll = lethal ? r.next() : r.next() * 0.9;
     if (roll < 0.62) { const dur = r.weighted([[3, r.float(0.05, 0.4)], [6, r.float(0.6, 4)], [1, r.float(4, 9)]]); script.push({ kind: 'speak', at: +t.toFixed(3), dur: +dur.toFixed(3), amp: +r.float(0.15, 0.5).toFixed(3) }); t += dur + r.weighted([[3, r.float(0.1, 1)], [5, r.float(1, 4)], [2, r.float(4, 9)]]); continue; }
     if (roll < 0.72) script.push({ kind: 'halt', at: +t.toFixed(3), dur: +r.float(0.2, 4).toFixed(3) });
-    else if (roll < 0.78) script.push({ kind: 'micStall', at: +t.toFixed(3), dur: +r.weighted([[4, r.float(0.3, 4)], [1, r.float(12.5, 15)]]).toFixed(3) });
-    else if (roll < 0.9) script.push({ kind: 'client', at: +t.toFixed(3), msg: r.weighted([[3, 'bogusAck'], [3, 'staleAck'], [2, 'bigAck'], [1, 'start'], [1, 'unknown'], [1, 'end'], [1, 'discard']]) });
+    else if (roll < 0.78) script.push({ kind: 'micStall', at: +t.toFixed(3), dur: +r.weighted([[4, r.float(0.3, 4)], [lethal ? 1 : 0, r.float(12.5, 15)]]).toFixed(3) });
+    else if (roll < 0.9) script.push({ kind: 'client', at: +t.toFixed(3), msg: r.weighted([[3, 'bogusAck'], [3, 'staleAck'], [2, 'bigAck'], ...(lethal ? [[1, 'start'], [1, 'unknown'], [1, 'end'], [1, 'discard']] : [])]) });
     else if (roll < 0.93) script.push({ kind: 'client', at: +t.toFixed(3), raw: r.pick(['{', '[]', 'null', '{"type":"end","x":1}', '{"type":"playback","item_id":"agent-1","played_ms":-5,"x":1}']) });
     else if (roll < 0.95) script.push({ kind: r.pick(['close', 'replace', 'lockout']), at: +t.toFixed(3) });
     else if (roll < 0.97) script.push({ kind: 'badFrame', at: +t.toFixed(3), len: r.pick([0, 1, 3, 3842]) });
@@ -155,7 +160,7 @@ export function genCase(r, over = {}) {
     turnModel: r.weighted([[4, 'none'], [1, 'sure'], [1, 'unsure'], [1, 'unfinished'], [1, 'hang'], [1, 'throw'], [2, 'mixed']]),
     acks: { mode: r.weighted([[8, 'acks'], [2, 'none']]) }, echo: r.bool(0.35) ? +r.float(0.02, 0.06).toFixed(3) : 0,
     msPerChar: r.int(6, 18), frameBytes: r.weighted([[7, 960], [2, 1920], [1, 3840]]), healAt, script,
-    stt: plan([[12, 'ok'], [1, 'fail'], [0.5, 'hang'], [1.5, 'slow'], [1, 'french'], [0.3, 'weird']], r.int(0, 12)),
+    stt: plan([[12, 'ok'], [1, 'fail'], [0.5, 'hang'], [1.5, 'slow'], [1, 'french'], [0.3, 'weird'], [2, 'parrot']], r.int(0, 12)),
     talker: plan([[12, 'ok'], [1, 'failBefore'], [1, 'failAfter'], [0.5, 'hang'], [0.5, 'empty'], [0.7, 'slow'], [0.3, 'drip'], [1, 'end'], [0.4, 'endq'], [0.3, 'markup']], r.int(0, 12)),
     tts: plan([[14, 'ok'], [1, 'fail'], [1.5, 'flaky'], [0.3, 'hang'], [0.5, 'slow']], r.int(0, 30)),
     analyst: plan([[8, 'ok'], [1, 'fail'], [0.6, 'hang']], r.int(0, 8)), report: plan([[6, 'ok'], [1, 'fail'], [1, 'hang']], 2),
@@ -188,6 +193,7 @@ export async function runCase(c, { trace = null } = {}) {
       if (kind === 'slow') await clk.sleep(2500); else await clk.sleep(150);
       if (kind === 'french') return { text: p >= 0.1 ? FRENCH : text, language: 'fr' };
       if (kind === 'weird') return { text: 42 };
+      if (kind === 'parrot' && p >= 0.1) { const q = (lastAgentText.match(/[^.?!]*\?/g) || ['']).at(-1).trim(); return { text: q ? 'Yes, ' + q + ' I can answer that.' : text, language: 'en' }; } // their answer reuses her question's words
       return { text, language: 'en' };
     },
     async *chatStream(messages, o = {}) {
@@ -214,7 +220,7 @@ export async function runCase(c, { trace = null } = {}) {
       if (kind === 'hang') { await abortable(o.signal); return new Uint8Array(0); }
       await clk.sleep(kind === 'slow' ? 5000 : 80);
       if (o.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      return new Uint8Array(Math.round(text.length * (c.msPerChar ?? 12)) * 48).fill(1);
+      return new Uint8Array(Math.max(150, Math.round(text.length * (c.msPerChar ?? 12))) * 48).fill(1); // a spoken word is never shorter than 150 ms
     },
     async analyst() {
       const kind = planned(c.analyst, calls.analyst++, healed);
@@ -242,7 +248,7 @@ export async function runCase(c, { trace = null } = {}) {
   const gaps = c.gap ? async () => { await clk.sleep(c.gap === 'slow' ? 4000 : 100); return c.gap === 'none' ? null : { asks: [{ id: 'a1', field: 'outcome', ask: 'What changed for the service desk, in numbers?' }, { id: 'a2', field: 'evidence', ask: 'What supports that figure?' }] }; } : null;
 
   // ---- the session, with worker.js-style io --------------------------------------------------------------------------------------
-  let bytesSent = 0, stepHerBytes = 0, overlapMs = 0;
+  let bytesSent = 0, stepHerBytes = 0, overlapMs = 0, micAtSend = -1e9, micAtPlay = -1e9;
   const io = {
     send(e) {
       stats.events++;
@@ -251,7 +257,8 @@ export async function runCase(c, { trace = null } = {}) {
       if (e.type === 'error') { if (++errors > 1) find('double_terminal', 'error x' + errors); }
       if (e.type === 'audio_stopped') audioStopped = true;
       if (e.type === 'audio_turn') browser.outputItem = e.item_id;
-      if (e.type === 'clear_audio') browser.flush();
+      // a flush drops what the browser held: as the gate does for a cut, count that unplayed lead as if it could still have played
+      if (e.type === 'clear_audio') { if (browser.count > 0) micAtPlay = Math.max(micAtPlay, s.bytesIn + browser.count * 48); browser.flush(); }
       if (e.type === 'agent_text') lastAgentText = (lastAgentText + e.text).slice(-400);
       events.push({ at: clk.ms, type: e.type, ...(e.type === 'error' ? { code: e.code } : {}) });
       if (trace && e.type !== 'quality') log('event', e.type, e.item_id || e.text || e.message || '', 'phase', s?.phase, 'gen', s?.gen);
@@ -262,19 +269,21 @@ export async function runCase(c, { trace = null } = {}) {
       const d = s.turnDetector;
       if (!s.greetingPlaying()) stepHerBytes += b.length; // composed speech (or an acknowledgement), not the protected greeting
       if (trace && (s.currentItem !== io.lastItem || d.active !== io.lastActive)) { io.lastItem = s.currentItem; io.lastActive = d.active; log('audio', s.currentItem, 'active', d.active, 'spoken', d.spoken.toFixed(2), 'greeting', s.greetingPlaying(), 'protected', s.protectedItem, s.protectedMs); }
-      bytesSent += b.length; stats.bytes += b.length; browser.audio(b.length / 48);
+      bytesSent += b.length; stats.bytes += b.length; browser.audio(b.length / 48); micAtSend = s.bytesIn;
     },
     close() { if (++closes > 1) find('double_terminal', 'close x' + closes); },
   };
   const metrics = [];
   s = new Session({ io, ai, csrf: 'tok', voice: 'asteria', model: 'sim', admin: !!c.admin, maxSeconds: c.maxSeconds, speakingLimit: c.speakingLimit, memory, gaps,
-    now, sleep: clk.sleep, metric: (name, v) => { metrics.push({ name, at: clk.ms, ...v }); if (name === 'machine_rejected') find('machine_rejected', JSON.stringify(v)); } });
+    now, sleep: clk.sleep, metric: (name, v) => { metrics.push({ ...v, error: v.name, name, at: clk.ms }); // an error's own name must not overwrite the metric's
+      if (name === 'machine_rejected') find('machine_rejected', JSON.stringify(v)); } });
   // Every write of the phase is checked against the lifecycle table (go() is the only writer; a skipped check would hide an edge).
   let phaseNow = s.phase;
   Object.defineProperty(s, 'phase', { configurable: true, enumerable: true, get: () => phaseNow, set: v => {
     if (v !== phaseNow) { let ok = false; for (const t of ['begin', 'open', 'end', 'finish']) { const r = phaseTransition(phaseNow, { type: t }); if (r.ok && r.phase === v) ok = true; } if (!ok) find('phase_edge', phaseNow + ' -> ' + v); }
     phaseNow = v;
   } });
+  if (trace) { const play = s.play.bind(s); s.play = (type, v = {}) => { const from = s.playback.phase, ok = play(type, v); if (s.playback.phase !== from || !ok) log('gate', from, '->', s.playback.phase, type, ok ? '' : 'REJECTED', 'ackStalled', s.ackStalled); return ok; }; }
   const call = (fn, what) => { try { const r = fn(); if (r?.catch) r.catch(e => find('unhandled', what + ': ' + (e?.stack || e))); } catch (e) { find('exception', what + ': ' + (e?.stack || e)); } };
   const checkAccounting = () => {
     let sent = 0;
@@ -284,7 +293,7 @@ export async function runCase(c, { trace = null } = {}) {
   };
 
   // ---- the script ------------------------------------------------------------------------------------------------------------------
-  const frameBytes = c.frameBytes || 960, frameMs = frameBytes / 48;
+  const frameBytes = c.frameBytes || 960, frameMs = frameBytes / 48, STEP = 20; // the world moves in 20 ms steps; the microphone sends a frame every frameMs
   const speech = (c.script || []).filter(x => x.kind === 'speak');
   const stalls = (c.script || []).filter(x => x.kind === 'micStall');
   const halts = (c.script || []).filter(x => x.kind === 'halt');
@@ -299,7 +308,7 @@ export async function runCase(c, { trace = null } = {}) {
   let lastFrameAt = 0, nextDiscrete = 0, serviceCheck = null, quietSince = null, frameTick = 0;
   while (clk.ms < endMs()) {
     const t = clk.ms;
-    if (!healed && t >= healAt) { healed = true; for (const h of halts) h.dur = 0; browser.halted = false; }
+    if (!healed && t >= healAt) { healed = true; browser.halted = false; } // the case object is never mutated: it must replay as saved
     // out-of-band and client events due now
     while (nextDiscrete < discrete.length && discrete[nextDiscrete].at * 1000 <= t) {
       const x = discrete[nextDiscrete++];
@@ -309,17 +318,19 @@ export async function runCase(c, { trace = null } = {}) {
       else if (x.kind === 'replace') { if (s.alive) call(() => s.fail('This interview continued in another window. Nothing was approved.', 'voice-contract', 'newest_window'), 'replace'); }
       else if (x.kind === 'lockout') call(() => s.fail('Your access was removed.', 'voice-contract', 'subject_blocked'), 'lockout');
       else if (x.kind === 'badFrame') call(() => s.onBinary(new Uint8Array(x.len)), 'badFrame');
-      else if (x.kind === 'burst') for (let i = 0; i < x.n; i++) call(() => s.onBinary(frameFor(QUIET, frameBytes)), 'burst');
+      else if (x.kind === 'burst') { for (let i = 0; i < x.n; i++) call(() => s.onBinary(frameFor(QUIET, frameBytes)), 'burst'); lastFrameAt = t; } // frames did arrive
     }
     // the browser plays, halts, reports
-    browser.halted = !healed && halts.some(h => t >= h.at * 1000 && t < (h.at + h.dur) * 1000);
-    browser.play(frameMs);
+    // A halt or a microphone stall is a suspended AudioContext: the one worklet that plays her audio also captures the microphone
+    // and sends the playback reports, so all three stop together (the echo gate counts positions in microphone bytes for that reason).
+    const stalled = !healed && stalls.some(x => t >= x.at * 1000 && t < (x.at + x.dur) * 1000);
+    browser.halted = stalled || (!healed && halts.some(h => t >= h.at * 1000 && t < (h.at + h.dur) * 1000));
+    browser.clockMs = t; browser.play(STEP); if (browser.playedAt === t) micAtPlay = s.bytesIn;
     const rep = c.acks?.mode === 'none' ? null : browser.report(t);
     if (rep && !s.finished) call(() => s.onText(JSON.stringify(rep)), 'ack');
     // the microphone: speech, else ATLAS's echo when the speaker is loud and there is no echo canceller, else room quiet
-    const stalled = !healed && stalls.some(x => t >= x.at * 1000 && t < (x.at + x.dur) * 1000);
     const service = serviceCheck && t >= serviceCheck.at && t < serviceCheck.at + 1200;
-    if (!stalled && !s.finished) {
+    if (!browser.halted && !s.finished && t % frameMs === 0) {
       const a = healed ? (service ? 0.3 : null) : ampAt(t), amp = a ?? (c.echo && browser.audible() ? c.echo : QUIET);
       const d = s.turnDetector, wasActive = d.active, audible = s.audible(), greeting = s.greetingPlaying(), before = events.length;
       call(() => s.onBinary(frameFor(amp, frameBytes)), 'onBinary');
@@ -327,6 +338,10 @@ export async function runCase(c, { trace = null } = {}) {
       if (trace && wasActive !== d.active) log(d.active ? 'ONSET' : 'utterance-end', 'amp', amp, 'audible', audible, 'greeting', greeting, 'continuing', s.continuing, 'sttBusy', s.sttBusy, 'replyTurn', s.replyTurn, 'turns', s.turns);
       // barge-in: an utterance that begins while her audio is audible (and not the protected greeting) clears it at once
       if (!wasActive && d.active && audible && !greeting && s.phase === 'open' && !events.slice(before).some(e => e.type === 'clear_audio')) find('barge_in_missed', `at onset: continuing ${s.continuing}, replyTurn ${s.replyTurn}, turns ${s.turns}, sttBusy ${s.sttBusy}`);
+      // echo gate (ATL-76 row 23): speech that began once nothing of hers had played or left for 0.6 s cannot be her echo. Measured on
+      // the gate's own clock, microphone bytes (a suspended worklet stops both, and buffered audio may resume with it).
+      const began = s.bytesIn - d.loud * BPS;
+      if (!wasActive && d.active && s.echoable && micAtPlay <= began - 0.6 * BPS && micAtSend <= began - 0.6 * BPS) find('echo_gate_overreach', `gate ${JSON.stringify(s.playback)}, began at mic byte ${Math.round(began)} (${(t / 1000).toFixed(2)} s), last played at ${micAtPlay} (${(browser.playedAt / 1000).toFixed(2)} s), ackStalled ${s.ackStalled}, dropped ${Math.round(browser.dropped)} ms, stranded in the browser ${Math.round(browser.count)} ms, ${s.currentItem} played ${Math.round(s.playedMs[s.currentItem] || 0)} of ${Math.round(s.sentMs[s.currentItem] || 0)} ms`);
     }
     if (s.phase === 'open' && t - lastFrameAt > 13500 && t - (s.startedAt - 1000) * 1000 > 13500) find('mic_silence_not_enforced', `${(t - lastFrameAt) / 1000} s without a frame`);
     // liveness once the world healed: back to listening while quiet, then a new turn gets an audible reply
@@ -345,11 +360,11 @@ export async function runCase(c, { trace = null } = {}) {
     checkAccounting();
     if (s.finished && ended && !clk.pending()) break;
     stepHerBytes = 0;
-    try { await clk.advanceTo(t + frameMs, drain); } catch (e) { find('stuck', e.message); break; }
+    try { await clk.advanceTo(t + STEP, drain); } catch (e) { find('stuck', e.message); break; }
     // Ground truth, not the detector's view: the consultant is really speaking (a scripted segment, no echo in the room to lift the
     // detector's floor) and her non-greeting audio keeps leaving. A barge-in needs 0.45 s of sustained speech, plus a frame or two.
-    const speaking = !healed && !c.echo && (ampAt(t) ?? 0) >= 0.15 && !stalls.some(x => t >= x.at * 1000 && t < (x.at + x.dur) * 1000);
-    overlapMs = speaking && stepHerBytes > 0 && s.phase === 'open' ? overlapMs + frameMs : 0;
+    const speaking = !healed && !c.echo && (ampAt(t) ?? 0) >= 0.15 && !browser.halted; // a suspended worklet neither hears them nor plays her
+    overlapMs = speaking && stepHerBytes > 0 && s.phase === 'open' ? overlapMs + STEP : 0;
     if (overlapMs > 450 + 2 * frameMs + 60) find('talk_over', `item ${s.currentItem}, ${overlapMs} ms over continuous speech`);
     frameTick++;
   }
@@ -357,6 +372,7 @@ export async function runCase(c, { trace = null } = {}) {
   stats.replies = s.replies; stats.turns = s.turns; stats.endReason = metrics.find(m => m.name === 'session_end')?.reason || '';
   stats.phase = s.phase; stats.virtualS = Math.round(clk.ms) / 1000; stats.bargeIns = s.tallies.barge_ins; stats.withdrawals = s.tallies.withdrawals; stats.echo = s.tallies.echo_ignored;
   stats.served = !!serviceCheck?.done; stats.metricNames = [...new Set(metrics.map(m => m.name))];
+  stats.errors = metrics.filter(m => m.error).map(m => `${m.name}:${m.error}${m.phase ? ':' + m.phase : ''}@${(m.at / 1000).toFixed(2)}`);
   stats.sentMs = Object.fromEntries(Object.entries(s.sentMs).map(([k, v]) => [k, Math.round(v)])); stats.clears = events.filter(e => e.type === 'clear_audio').map(e => e.at / 1000);
   stats.history = s.history.map(m => m.role + ': ' + m.content);
   if (!s.finished) { try { s.end(false, 'sim'); await clk.advanceTo(clk.ms + 60000, drain); } catch { /* best effort */ } }

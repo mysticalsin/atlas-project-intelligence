@@ -1,0 +1,181 @@
+{
+ "name": "the browser dropped part of her reply: the echo gate must still see that her audio ended",
+ "finding": "echo_gate_overreach",
+ "story": "A short AudioContext halt overflowed the browser ring and dropped 46 ms of reply agent-3. Its played_ms then stopped 46 ms short of what was sent, so ack_all_played (which needs played >= sent - 40) never fired, and a report back within the lead had cleared ackStalled, so wallclock_done never fired either. The gate stayed playing_acked: every consultant onset for the next 20 s (and until the next reply completed) was judged possible echo, so an answer that reused 70 percent of her words would be dropped (ATL-76 row 23 class).",
+ "origin": "genCase, swarm seed 9100, case 323",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 26.32,
+   "detail": "gate {\"phase\":\"playing_acked\",\"everAcked\":true,\"doneAt\":581760,\"tailS\":0.2,\"resumedAt\":939840}, began at mic byte 1004160 (26.32 s), last played at 975360 (25.66 s), ackStalled false, dropped 46 ms, stranded in the browser 0 ms, agent-3 played 710 of 756 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 200,
+  "speakingLimit": 600,
+  "capture": true,
+  "admin": false,
+  "french": false,
+  "memory": "hang",
+  "gap": false,
+  "turnModel": "unfinished",
+  "acks": {
+   "mode": "acks"
+  },
+  "echo": 0,
+  "msPerChar": 12,
+  "frameBytes": 960,
+  "healAt": 55,
+  "script": [
+   {
+    "kind": "speak",
+    "at": 5.496,
+    "dur": 0.351,
+    "amp": 0.155
+   },
+   {
+    "kind": "speak",
+    "at": 9.562,
+    "dur": 1.364,
+    "amp": 0.391
+   },
+   {
+    "kind": "speak",
+    "at": 17.439,
+    "dur": 2.578,
+    "amp": 0.425
+   },
+   {
+    "kind": "halt",
+    "at": 23.475,
+    "dur": 1.835
+   },
+   {
+    "kind": "speak",
+    "at": 26.245,
+    "dur": 3.032,
+    "amp": 0.187
+   },
+   {
+    "kind": "speak",
+    "at": 29.51,
+    "dur": 2.425,
+    "amp": 0.392
+   },
+   {
+    "kind": "speak",
+    "at": 33.085,
+    "dur": 0.213,
+    "amp": 0.448
+   },
+   {
+    "kind": "halt",
+    "at": 41.836,
+    "dur": 2.046
+   },
+   {
+    "kind": "client",
+    "at": 42.398,
+    "msg": "bigAck"
+   },
+   {
+    "kind": "client",
+    "at": 43.79,
+    "msg": "bigAck"
+   },
+   {
+    "kind": "speak",
+    "at": 46.199,
+    "dur": 0.265,
+    "amp": 0.212
+   },
+   {
+    "kind": "speak",
+    "at": 46.757,
+    "dur": 3.097,
+    "amp": 0.241
+   },
+   {
+    "kind": "client",
+    "at": 52.393,
+    "msg": "bogusAck"
+   },
+   {
+    "kind": "speak",
+    "at": 53.135,
+    "dur": 0.4,
+    "amp": 0.281
+   }
+  ],
+  "stt": {
+   "list": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "parrot",
+    "ok",
+    "slow"
+   ]
+  },
+  "talker": {
+   "list": [
+    "ok",
+    "ok",
+    "failAfter",
+    "hang",
+    "ok",
+    "slow",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "tts": {
+   "list": [
+    "hang",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "hang",
+    "ok",
+    "ok",
+    "ok",
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "slow",
+    "ok",
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "flaky",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "analyst": {
+   "list": [
+    "fail",
+    "ok",
+    "ok"
+   ]
+  },
+  "report": {
+   "list": [
+    "ok",
+    "ok"
+   ]
+  }
+ }
+}

@@ -172,7 +172,7 @@ export class Session {
     // The detector ends a turn only at THINKING_PAUSE; the session applies END_SILENCE itself unless the turn model heard an unfinished thought.
     this.sttChain = Promise.resolve(); this.turnDetector = new EnergyTurns(THINKING_PAUSE); this.bytesIn = 0; this.startedAt = 0; this.lastInput = 0;
     this.nextTime = 0; this.currentItem = null; this.timer = null; this.lastAudio = -1e9; this.cutOff = false; this.sentMs = {}; this.playedMs = {};
-    this.ackStalled = false; this.mute = 0; this.ttsFails = 0; this.ctls = new Map(); this.wrapped = false;
+    this.ackStalled = false; this.lastAck = null; this.sentAtBytes = 0; this.mute = 0; this.ttsFails = 0; this.ctls = new Map(); this.wrapped = false;
     this.applyConfig(cfg, configVersion);
     if (refused) this.hashing = hashConfig(DEFAULT_V0).then(h => { this.configHash = h; }, () => {}); // the hash of the compiled v0 that runs instead (awaited in start())
     // One line per interview: which config it was handed and where it came from (numbers and an enum label; no tenant, no person, no text).
@@ -242,13 +242,20 @@ export class Session {
       // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it.
       const { item_id: item, played_ms: ms } = value;
       if (Object.keys(value).length === 3 && typeof item === 'string' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= (this.sentMs[item] || 0) + 1) {
+        const current = item === this.currentItem, sent = this.sentMs[item] || 0;
         this.playedMs[item] = Math.max(this.playedMs[item] || 0, ms);
-        // Acknowledgements are flowing (again) only once this item is back within the lead. After an AudioContext halt the browser
-        // dropped what it could not play, so that item stays behind for good: it keeps the wall-clock pacing; a new item starts level.
-        if ((this.sentMs[item] || 0) - this.playedMs[item] <= LEAD_MS) this.ackStalled = false;
+        // Acknowledgements are flowing (again) only once the item she is sending is back within the lead: a report about another item, or
+        // an id she never sent, says nothing about it (swarm seed echo-gate-stale-report). After an AudioContext halt the browser dropped
+        // what it could not play, so that item stays behind for good: it keeps the wall-clock pacing; a new item starts level.
+        if (current && sent - this.playedMs[item] <= LEAD_MS) this.ackStalled = false;
         this.play('ack', { stalled: this.ackStalled });
-        // Everything sent has been played: from this point of the microphone stream on, only the short tail can be her echo.
-        if (isPlaying(this.playback) && item === this.currentItem && !this.queue.some(c => c.bytes.length) && this.playedMs[item] >= (this.sentMs[item] || 0) - 40) this.play('ack_all_played', { at: this.bytesIn });
+        // Her playback of this item is over, and from this point of the microphone stream on only the short tail can be her echo, when
+        // everything sent has been played, or when nothing more is queued and the report has not moved since the last one while half a
+        // second of microphone audio arrived after her last chunk (audio the browser dropped never plays: swarm seed echo-gate-dropped-audio).
+        const idle = current && !this.queue.some(c => c.bytes.length);
+        const still = this.lastAck?.item === item && this.lastAck.ms === this.playedMs[item] && this.bytesIn - this.sentAtBytes >= ECHO_WINDOW * 48000;
+        if (isPlaying(this.playback) && idle && (this.playedMs[item] >= sent - 40 || still)) this.play('ack_all_played', { at: this.bytesIn });
+        this.lastAck = { item, ms: this.playedMs[item] };
       }
       return;
     }
@@ -573,7 +580,11 @@ export class Session {
   // Her audio was cut (clear_audio): the browser drops what it had not played, so its playback ends within the unplayed
   // lead. Mark that point in the microphone stream (the browser keeps reporting the cut item, which never completes).
   stopped() {
-    const item = this.currentItem, lead = Math.max(0, (this.sentMs[item] || 0) - (this.playedMs[item] || 0));
+    const item = this.currentItem;
+    let lead = Math.max(0, (this.sentMs[item] || 0) - (this.playedMs[item] || 0));
+    // Paced by the wall clock, the reports are stale or absent (playedMs 0): what can still play is the rest of the wall-clock schedule,
+    // which the browser may lag by at most the lead it holds, not everything sent (swarm seed echo-gate-unacked-cut).
+    if (this.playback.phase === 'playing_unacked') lead = Math.min(lead, Math.max(0, (this.nextTime - this.now()) * 1000 + LEAD_MS));
     if (isPlaying(this.playback)) this.play('cut', { at: this.bytesIn + lead * 48 });
   }
 
@@ -1026,7 +1037,7 @@ export class Session {
         this.askHeard = { item, id, before: this.openAsk }; if (id) this.gapAttempts[id] = (this.gapAttempts[id] || 0) + 1; this.openAsk = id;
       }
       this.play('send_audio', { at: this.bytesIn, stalled: this.ackStalled }); // where in the microphone stream her audio starts (again)
-      this.io.sendBytes(bytes); this.spokenMs += bytes.length / 48; this.lastAudio = this.now(); this.sentMs[item] = (this.sentMs[item] || 0) + bytes.length / 48;
+      this.io.sendBytes(bytes); this.spokenMs += bytes.length / 48; this.lastAudio = this.now(); this.sentAtBytes = this.bytesIn; this.sentMs[item] = (this.sentMs[item] || 0) + bytes.length / 48;
       this.nextTime = Math.max(this.nextTime, this.now()) + bytes.length / 48000;
       await this.sleep(Math.max(0, this.nextTime - this.now()) * 1000);
       // Paced by the wall clock (no usable acknowledgements) and nothing more queued: her audio has ended, whatever the browser reports.
