@@ -214,7 +214,9 @@ async function toRequest(req, body) {
   const user = String(req.headers['x-atlas-dev-user'] || ''), role = req.headers['x-atlas-dev-role'] === 'admin' ? 'admin' : 'user';
   headers.delete('cf-access-jwt-assertion');
   if (user) headers.set('cf-access-jwt-assertion', await tokenFor(user, role));
-  return new Request(url, { method: req.method, headers, body: body && body.length ? body : undefined });
+  // A GET or HEAD body is dropped: the Request constructor refuses one (it would otherwise be a 500 before handle() runs).
+  const bodyless = req.method === 'GET' || req.method === 'HEAD';
+  return new Request(url, { method: req.method, headers, body: !bodyless && body && body.length ? body : undefined });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -223,6 +225,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/__loadgen/stats') return json(res, 200, statsSnapshot(url.searchParams.get('reset') === '1'));
     if (url.pathname === '/__loadgen/exit' && req.method === 'POST') { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 50); return; } // lets a runner stop the server without signalling it
     if (url.pathname === '/__loadgen/reset' && req.method === 'POST') { stats.http = { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }; stats.metrics = {}; stats.ws.sessionsEnded = {}; return json(res, 200, { ok: true }); }
+    // CONNECT, TRACE and TRACK cannot be a WHATWG Request (the constructor throws), so they cannot reach handle(): a 405 here, never a 500.
+    if (/^(CONNECT|TRACE|TRACK)$/i.test(req.method)) { req.resume(); stats.http.total++; stats.http.s4xx++; return json(res, 405, { error: 'Method not allowed.' }); }
     const chunks = []; for await (const c of req) chunks.push(c);
     const response = await handle(await toRequest(req, Buffer.concat(chunks)), env, PAGE, { waitUntil, log: () => {} });
     stats.http.total++; stats.http[klass(response.status)]++;
