@@ -1,0 +1,14 @@
+{
+  "found": "main 5974738: completeness 100, no 'Missing:' blocker, status 'ready' (score 84) with a lenient review agent (score 70, client value clear)",
+  "strategy": "one generic paragraph pasted into all six answers",
+  "answers": [
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result."
+  ],
+  "agent": { "score": 70, "client_value_clear": true, "issues": [], "recommendations": [], "summary": "Fine." },
+  "maxCompleteness": 74
+}

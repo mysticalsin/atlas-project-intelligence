@@ -12,25 +12,28 @@ export const ISSUE_KINDS = ['vague', 'too_technical', 'unsupported_claim', 'valu
 
 const has = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(v).trim() !== '';
 const long = (v, n) => typeof v === 'string' && v.trim().length >= n;
+// Swarm rats: an answer that repeats an earlier answer (case and spacing ignored) fills no second template field.
+const key = v => typeof v === 'string' ? v.split(/\s+/).filter(Boolean).join(' ').toLowerCase() : '';
+const answer = (r, i, n) => { const a = r.answers?.[i]; return long(a, n) && !(r.answers || []).slice(0, i).some(b => key(b) === key(a)) ? a : ''; };
 
 // The brief's template. core=true fields count double and block 'ready' when missing.
 export const REQUIRED = [
   { key: 'client', label: 'Client name (confidential)', core: true, ok: r => has(r.client?.name) },
-  { key: 'context', label: 'Client context and business challenge', core: true, ok: r => long(r.answers?.[0], 40) },
+  { key: 'context', label: 'Client context and business challenge', core: true, ok: r => !!answer(r, 0, 40) },
   { key: 'industry', label: 'Industry / business domain', ok: r => has(r.sector) },
   { key: 'service_lines', label: 'Service lines or expertise', ok: r => has(r.details?.serviceLines) || has(r.jev?.primary?.label) },
-  { key: 'contribution', label: 'Scope and activities performed', core: true, ok: r => long(r.answers?.[1], 40) },
-  { key: 'approach', label: 'Approach, methods and capabilities', ok: r => long(r.answers?.[2], 40) },
+  { key: 'contribution', label: 'Scope and activities performed', core: true, ok: r => !!answer(r, 1, 40) },
+  { key: 'approach', label: 'Approach, methods and capabilities', ok: r => !!answer(r, 2, 40) },
   { key: 'deliverables', label: 'Key deliverables', ok: r => has(r.details?.deliverables) },
-  { key: 'outcome', label: 'Client benefits and outcomes', core: true, ok: r => long(r.answers?.[3], 40) },
-  { key: 'evidence', label: 'Supporting evidence or links', ok: r => long(r.answers?.[4], 20) || has(r.details?.links) || has(r.sources) },
+  { key: 'outcome', label: 'Client benefits and outcomes', core: true, ok: r => !!answer(r, 3, 40) },
+  { key: 'evidence', label: 'Supporting evidence or links', ok: r => !!answer(r, 4, 20) || has(r.details?.links) || has(r.sources) },
   { key: 'timeline', label: 'Timeline and duration', ok: r => has(r.details?.start) || has(r.details?.end) || has(r.details?.duration) },
   { key: 'team', label: 'Team composition and roles', ok: r => has(r.details?.teamSize) || has(r.details?.teamRoles) },
   { key: 'technologies', label: 'Technologies or methods', ok: r => has(r.details?.technologies) },
   { key: 'project_id', label: 'Project identifier', ok: r => has(r.details?.projectId) },
   { key: 'consultants', label: 'Consultants involved', ok: r => has(r.consultant?.name) },
   { key: 'country', label: 'Country', ok: r => has(r.details?.country) },
-  { key: 'customer_relevance', label: 'Commercial relevance for future clients', core: true, ok: r => long(r.answers?.[5], 30) },
+  { key: 'customer_relevance', label: 'Commercial relevance for future clients', core: true, ok: r => !!answer(r, 5, 30) },
 ];
 
 export function completeness(record) {
