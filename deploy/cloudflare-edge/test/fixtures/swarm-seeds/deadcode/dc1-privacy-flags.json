@@ -1,0 +1,12 @@
+{
+  "finding": "DC-1",
+  "found_on": "main 5974738",
+  "claim": "Restriction and objection flags are stored (POST /api/privacy/flags) but no scoring path reads them: Library.jevAllowed stays true.",
+  "owner": "ada@example.test",
+  "tenant": "11111111-1111-4111-8111-111111111111",
+  "consents": { "jevRating": { "version": 1 } },
+  "cases": [
+    { "flags": { "objectScoring": true }, "expect_jevAllowed": false, "observed_on_main": true },
+    { "flags": { "restricted": true }, "expect_jevAllowed": false, "observed_on_main": true }
+  ]
+}
