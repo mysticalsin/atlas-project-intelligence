@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { caseFor, runCase } from './swarm-grief-cases.js';
+import { caseFor, runCase, tenantMapper, REF } from './swarm-grief-cases.js';
 import http from 'node:http';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..'), SEEDS = path.join(HERE, 'fixtures/swarm-seeds/grief');
@@ -79,5 +79,23 @@ test('grief memory: concurrent chunked 64 MB floods stay bounded on the local ta
     polling = false; await poll; peak = Math.max(peak, await st());
     assert.ok(codes.every(c => c === 413), `every flood is refused as too large: ${codes}`);
     assert.ok(peak - base < 300, `rss grew ${peak - base} MB (base ${base}, peak ${peak})`);
+  } finally { await stop(s); }
+});
+
+// Isolation oracle (tenant mode): a story is readable by its creator, never by an identity the target puts in another tenant. The oracle's own
+// positive control: told that every identity is its own tenant, it must flag the creator's own (legitimate) 200.
+test('grief tenant oracle: cross-tenant story reads are refused, and the oracle is not vacuous', { timeout: 120000 }, async () => {
+  const T = '11111111-1111-4111-8111-111111111111', s = await start(['--tenant', T, '--tenants', '3']);
+  try {
+    const tenantOf = tenantMapper(T, 3), users = ['alice@mantu.com', 'bob@mantu.com', 'carol@mantu.com', 'dave@mantu.com', 'erin@mantu.com', 'frank@mantu.com'];
+    const owner = users[0], stranger = users.find(u => tenantOf(u) !== tenantOf(owner)), neighbour = users.slice(1).find(u => tenantOf(u) === tenantOf(owner));
+    assert.ok(stranger, 'some identity lands in another tenant');
+    const step = (user, method, path, body) => ({ method, path, user, role: 'user', csrf: 'auto', origin: 'auto', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : null, repeat: 1 });
+    const kase = { steps: [step(owner, 'POST', '/api/library', { localId: 'iso', reference: REF() }), step(owner, 'GET', '/api/library/{id}'), step(stranger, 'GET', '/api/library/{id}'),
+      step(stranger, 'POST', '/api/library/{id}/withdraw', { reason: 'x' }), step(stranger, 'GET', '/api/library/{id}/revisions/1'), ...(neighbour ? [step(neighbour, 'GET', '/api/library/{id}')] : [])] };
+    assert.deepEqual((await runCase(s.base, kase, { tenantOf })).failures.map(f => f.reason), []);
+    const control = await runCase(s.base, { steps: kase.steps.slice(0, 2) }, { tenantOf: u => 'tenant-of-' + u + Math.random() });
+    assert.equal(control.failures.length, 1, 'the oracle flags a 2xx it is told is cross-tenant');
+    assert.match(control.failures[0].reason, /cross-tenant 2xx/);
   } finally { await stop(s); }
 });

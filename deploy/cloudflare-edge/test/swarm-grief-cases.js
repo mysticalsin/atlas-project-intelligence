@@ -211,8 +211,18 @@ export async function bootstrapCsrf(base, user, role, cache) {
   cache.set(key, csrf);
   return csrf;
 }
-export async function runCase(base, kase, { timeoutMs = 10000, csrfCache = new Map() } = {}) {
-  const failures = []; let lastId = '';
+// The tenant dev/local-server.mjs gives an email in tenant mode (--tenant T --tenants N): the same derivation, so the fuzzer can tell
+// whether two identities share a tenant. null when the target is in local-synthetic mode (one sandbox).
+import crypto from 'node:crypto';
+export function tenantMapper(tenant, count) {
+  if (!tenant) return null;
+  const list = Array.from({ length: count }, (_, i) => i === 0 ? tenant : tenant.slice(0, 24) + (parseInt(tenant.slice(24), 16) + i).toString(16).padStart(12, '0').slice(-12));
+  return email => list[crypto.createHash('sha256').update(email).digest().readUInt32BE(0) % count];
+}
+// tenantOf (from tenantMapper) adds the isolation oracle: a 2xx on /api/library/<story id>[/...] for an identity in another tenant than
+// the story's creator is a crash (cross-tenant read or write).
+export async function runCase(base, kase, { timeoutMs = 10000, csrfCache = new Map(), tenantOf = null } = {}) {
+  const failures = []; let lastId = '', lastOwner = '';
   for (const step of kase.steps) {
     const headers = { ...(step.headers || {}) };
     for (const k of Object.keys(headers)) headers[k] = safeHeader(headers[k]);
@@ -231,9 +241,11 @@ export async function runCase(base, kase, { timeoutMs = 10000, csrfCache = new M
     const results = await Promise.all(Array.from({ length: Math.max(1, step.repeat || 1) }, () => send(base, { method: step.method, path, headers, body }, timeoutMs)));
     const ms = Date.now() - t0;
     for (const res of results) {
-      const reason = judge(step, res, ms, timeoutMs);
+      let reason = judge(step, res, ms, timeoutMs);
+      if (!reason && tenantOf && lastId && lastOwner && step.user && res.status >= 200 && res.status < 300 && /^\/api\/library\/\{id\}(\/|$|\?)/.test(step.path)
+        && tenantOf(safeHeader(lastOwner)) !== tenantOf(safeHeader(step.user))) reason = `cross-tenant 2xx: ${step.method} ${step.path} by another tenant than the story's creator`;
       if (reason) failures.push({ at: kase.steps.indexOf(step), step: { ...step, bodyRepeat: step.bodyRepeat, body: step.body && step.body.length > 300 ? step.body.slice(0, 300) + '...' : step.body }, reason, status: res.status });
-      try { const j = JSON.parse(res.text); const id = j?.id || j?.reference?.id || j?.story?.id; if (typeof id === 'string' && /^[a-z0-9-]{8,64}$/i.test(id)) lastId = id; } catch { /* not JSON */ }
+      try { const j = JSON.parse(res.text); const id = j?.id || j?.reference?.id || j?.story?.id; if (typeof id === 'string' && /^[a-z0-9-]{8,64}$/i.test(id) && step.method === 'POST' && step.path.split('?')[0] === '/api/library' && (res.status === 200 || res.status === 201)) { lastId = id; lastOwner = step.user; } } catch { /* not JSON */ }
     }
   }
   return { failures };

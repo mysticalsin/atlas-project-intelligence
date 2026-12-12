@@ -9,12 +9,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { caseFor, runCase } from '../test/swarm-grief-cases.js';
+import { caseFor, runCase, tenantMapper } from '../test/swarm-grief-cases.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const CASES = Number(arg('--cases', 5000)), SEED = Number(arg('--seed', 1)), CONC = Number(arg('--concurrency', 16)), TIMEOUT = Number(arg('--timeout', 10000));
-const MAX_RSS = Number(arg('--max-rss', 1500)), OUT = arg('--out', path.join(process.env.TMPDIR || os.tmpdir(), 'grief-seeds')), TENANT = arg('--tenant', '');
+const MAX_RSS = Number(arg('--max-rss', 1500)), OUT = arg('--out', path.join(process.env.TMPDIR || os.tmpdir(), 'grief-seeds')), TENANT = arg('--tenant', ''), TENANTS = Number(arg('--tenants', 1));
+const tenantOf = tenantMapper(TENANT, TENANTS);
 let TARGET = arg('--target', '');
 if (TARGET && !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(TARGET)) throw new Error('grief-fuzz: loopback targets only.');
 fs.mkdirSync(OUT, { recursive: true });
@@ -23,7 +24,7 @@ const freePort = () => new Promise((res, rej) => { const s = net.createServer();
 let child = null, log = '', died = null;
 async function boot() {
   const port = await freePort(), db = path.join(process.env.TMPDIR || os.tmpdir(), `grief-${process.pid}-${port}.sqlite`);
-  child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'dev/local-server.mjs'), '--port', String(port), '--db', db, ...(TENANT ? ['--tenant', TENANT] : [])], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+  child = spawn(process.execPath, ['--no-warnings', path.join(ROOT, 'dev/local-server.mjs'), '--port', String(port), '--db', db, ...(TENANT ? ['--tenant', TENANT, '--tenants', String(TENANTS)] : [])], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.on('data', d => { log = (log + d).slice(-20000); }); child.stderr.on('data', d => { log = (log + d).slice(-20000); });
   child.once('exit', (code, sig) => { died = { code, sig }; });
   TARGET = `http://127.0.0.1:${port}`;
@@ -49,7 +50,7 @@ async function worker() {
     const i = next++; if (i >= CASES) return;
     const seed = (SEED + Math.imul(i, 0x9e3779b1)) >>> 0;
     let out, kase;
-    try { kase = caseFor(seed); out = await runCase(TARGET, kase, { timeoutMs: TIMEOUT, csrfCache }); } catch (e) { out = { failures: [{ reason: 'runner threw: ' + (e?.message || e) }] }; }
+    try { kase = caseFor(seed); out = await runCase(TARGET, kase, { timeoutMs: TIMEOUT, csrfCache, tenantOf }); } catch (e) { out = { failures: [{ reason: 'runner threw: ' + (e?.message || e) }] }; }
     if (died) out.failures.push({ reason: `server died: ${JSON.stringify(died)}` });
     if (out.failures.length) { save(seed, out.failures); console.error(`crash seed ${seed}: ${out.failures.map(f => f.reason).join(' | ').slice(0, 300)}`); }
     if (++done % 500 === 0) console.log(`${done}/${CASES} cases, ${crashes.length} crashing, ${Math.round(done / ((Date.now() - t0) / 1000))} cases/s`);
