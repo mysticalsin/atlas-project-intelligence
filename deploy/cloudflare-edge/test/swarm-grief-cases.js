@@ -181,11 +181,14 @@ export function bodyOf(step) {
 // runCase(base, kase, { timeoutMs, csrfCache }) -> { failures: [{ step, reason, status }], ids }. base = 'http://127.0.0.1:port'.
 // Uses node:http directly: fetch would refuse TRACE, a GET body and some header values before they reach the target.
 import http from 'node:http';
+// One keep-alive pool: a fresh connection per request (agent: false) left thousands of client ports in TIME_WAIT and the fuzzer itself
+// failed with EADDRNOTAVAIL after about 60,000 requests.
+const AGENT = new http.Agent({ keepAlive: true, maxSockets: 256 });
 function send(base, { method, path, headers, body }, timeoutMs) {
   return new Promise(resolve => {
     const u = new URL(base);
     let done = false; const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
-    const req = http.request({ host: u.hostname, port: u.port, method, path, headers, agent: false }, res => {
+    const req = http.request({ host: u.hostname, port: u.port, method, path, headers, agent: AGENT }, res => {
       const chunks = []; let n = 0;
       res.on('data', c => { n += c.length; if (n < 2e6) chunks.push(c); });
       res.on('end', () => finish({ status: res.statusCode, text: Buffer.concat(chunks).toString(), headers: res.headers }));
