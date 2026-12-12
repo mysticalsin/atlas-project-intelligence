@@ -1,0 +1,108 @@
+// swarm/once: the two bearer ingresses under at-least-once delivery, through the real Worker `handle` and the real library object.
+//   /api/triggers (project-management webhook) invariants:
+//     I1 one open invitation per (person, reason, project, reference, tenant), however often and however concurrently the event is delivered;
+//        a redelivery while it is open answers that same invitation.
+//     I2 one outreach row per (invitation, channel), and one staffing row per (project, consultant): a redelivery queues and stores nothing new.
+//   /api/directory/push (DNA push) invariants:
+//     D1 a part delivered twice (a pusher retry after a timeout, in a row or at once) leaves the directory, the import record (rows, rejected) and
+//        the row numbers of rejections exactly as one delivery does.
+//     D2 a final part delivered again after the batch was applied changes nothing.
+// No network, no secret: the bearer values are synthetic.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { Library, sqlOf } from './hold.js';
+import { memorySql } from './sqlite.js';
+import { libraryRoutes } from '../src/library-routes.js';
+import { handle } from '../src/app.js';
+import { ORIGIN, ENV } from './security-harness.js';
+import { forAll } from './prop.js';
+
+const TID = '11111111-1111-4111-8111-111111111111';
+const pause = ms => new Promise(r => setTimeout(r, ms));
+export function ingress({ jitter = [0] } = {}) {
+  const lib = new Library(memorySql(), { auditKey: 'synthetic-log-salt' });
+  let step = 0;
+  const env = { ...ENV, TRIGGER_SECRET: 'trigger-secret-not-real', DIRECTORY_PUSH_SECRET: 'push-secret-not-real', ATLAS_SYSTEM_TENANT: TID };
+  env.LIBRARY = { idFromName: n => n, get: () => ({ fetch: async r => { await pause(jitter[step++ % jitter.length] || 0); return libraryRoutes(r, lib, { env }); } }) };
+  const post = (path, secret, body) => handle(new Request(ORIGIN + path, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + secret } }), env, '', { log: () => {} });
+  const trigger = async body => { const r = await post('/api/triggers', env.TRIGGER_SECRET, body); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const push = async body => { const r = await post('/api/directory/push', env.DIRECTORY_PUSH_SECRET, body); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  const q = (sql, ...p) => sqlOf(lib).exec(sql, ...p).toArray();
+  const has = t => q("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", t).length > 0;
+  return { lib, env, trigger, push, q, has };
+}
+
+// ---- triggers ----
+const PEOPLE = ['ana@example.com', 'ben@example.com'], PROJECTS = ['PRJ-1', 'PRJ-2'], REASONS = ['project_end', 'milestone'];
+const EVENT = r => ({ email: r.pick(PEOPLE), projectId: r.pick(PROJECTS), reason: r.pick(REASONS), title: 'Rollout', ...(r.bool(0.6) ? { managerEmail: 'boss@example.com', managerName: 'Boss', endDate: '2026-12-20' } : {}) });
+export async function triggerRun(plan) {
+  const w = ingress({ jitter: plan.jitter });
+  const answers = [];
+  for (const wave of plan.waves) answers.push(...await Promise.all(wave.map(i => w.trigger(plan.events[i]).then(a => ({ ...a, i })))));
+  for (const a of answers) assert.ok([200, 201].includes(a.status), `trigger answered ${a.status} ${JSON.stringify(a.body)}`);
+  const open = w.q("SELECT lower(email) AS e, reason, lower(project_id) AS p, reference_id AS ref, COUNT(*) AS n FROM invitations WHERE status IN ('open', 'scheduled') GROUP BY 1, 2, 3, 4");
+  for (const g of open) assert.equal(g.n, 1, `I1: ${g.n} open invitations for one (${g.e}, ${g.reason}, ${g.p})`);
+  const byEvent = new Map();
+  for (const a of answers) {
+    const k = JSON.stringify([plan.events[a.i].email, plan.events[a.i].reason, plan.events[a.i].projectId]);
+    if (!byEvent.has(k)) byEvent.set(k, a.body.id); else assert.equal(a.body.id, byEvent.get(k), 'I1: a redelivery while open answers the same invitation');
+  }
+  if (w.has('outreach')) for (const g of w.q('SELECT kind, subject_id AS s, channel, COUNT(*) AS n FROM outreach GROUP BY 1, 2, 3')) assert.equal(g.n, 1, 'I2: one outreach row per invitation and channel');
+  if (w.has('staffing')) for (const g of w.q('SELECT lower(project_id) AS p, lower(consultant_email) AS c, COUNT(*) AS n FROM staffing GROUP BY 1, 2')) assert.equal(g.n, 1, 'I2: one staffing row');
+  return { w, answers };
+}
+test('property I1/I2: webhook events delivered once, twice or three times, some at the same moment, make one invitation, one outreach row per channel, one staffing row', async () => {
+  await forAll('trigger redelivery', r => {
+    const events = r.array(EVENT, 1, 4), deliveries = events.flatMap((_, i) => Array(r.int(1, 3)).fill(i));
+    const order = r.shuffle(deliveries), waves = [];
+    for (let k = 0; k < order.length;) { const n = r.int(1, 3); waves.push(order.slice(k, k + n)); k += n; }
+    return { events, waves, jitter: r.array(rr => rr.int(0, 2), 2, 6) };
+  }, async plan => { await triggerRun(plan); }, { seed: 0x7a1, runs: 40 });
+});
+
+// ---- directory push ----
+const ROWS = n => Array.from({ length: n }, (_, i) => (i % 5 === 4 ? { email: 'not-an-address-' + i } : { email: `p${i}@example.com`, name: 'Person ' + i }));
+export async function pushRun(plan) {
+  const one = ingress(), many = ingress({ jitter: plan.jitter });
+  const batch = 'b'.repeat(32), parts = plan.parts.map((n, k) => ({ batch, part: k + 1, final: k === plan.parts.length - 1, rows: ROWS(n).map(r => ({ ...r, email: `k${k}.${r.email}` })) }));
+  // `one`: every part delivered once, in order. `many`: the same parts, every part delivered as plan.copies[k] says (1 to 3 times; `together`:
+  // the copies at the same moment), the final part last.
+  const onceAnswers = []; for (const p of parts) onceAnswers.push(await one.push(p));
+  const manyAnswers = [];
+  for (let k = 0; k < parts.length; k++) {
+    const copies = Array(plan.copies[k]).fill(parts[k]);
+    const got = plan.together[k] ? await Promise.all(copies.map(p => many.push(p))) : await (async () => { const out = []; for (const p of copies) out.push(await many.push(p)); return out; })();
+    manyAnswers.push(got);
+  }
+  if (plan.finalAgain) manyAnswers.push([await many.push(parts.at(-1))]);
+  const dir = w => w.q("SELECT key, source, name, manager_email AS m FROM directory ORDER BY key");
+  const imp = w => w.q('SELECT batch, source, rows, rejected, state FROM directory_imports');
+  assert.deepEqual(dir(many), dir(one), 'D1: the directory equals one delivery of every part');
+  assert.deepEqual(imp(many), imp(one), 'D1: the import record (rows, rejected, state) equals one delivery of every part');
+  for (let k = 0; k < parts.length; k++) {
+    const ok = manyAnswers[k].filter(a => a.status === 200);
+    assert.ok(ok.length >= 1, `part ${k + 1} was accepted (${JSON.stringify(manyAnswers[k].map(a => a.status))})`);
+    for (const a of ok) assert.deepEqual(a.body.rejected, onceAnswers[k].body.rejected, `D1: the rejections of part ${k + 1} keep their row numbers`);
+  }
+  return { one, many };
+}
+test('property D1/D2: a DNA push whose parts are delivered more than once (in a row or at once) imports exactly what one delivery imports', async () => {
+  await forAll('push part redelivery', r => {
+    const parts = r.array(rr => rr.int(1, 12), 1, 4);
+    return { parts, copies: parts.map(() => r.int(1, 3)), together: parts.map(() => r.bool()), finalAgain: r.bool(0.3), jitter: r.array(rr => rr.int(0, 2), 2, 6) };
+  }, async plan => { await pushRun(plan); }, { seed: 0xd1a, runs: 40 });
+});
+
+test('D1 counterexample: part 1 of a two-part push is retried after a timeout; the import record and the row numbers stay those of one delivery', async () => {
+  await pushRun({ parts: [8, 3], copies: [2, 1], together: [false, false], finalAgain: false, jitter: [0] });
+});
+
+// Replay every saved counterexample of this area (fixtures/swarm-seeds/once/ingress-*.json).
+test('replay seeds: every saved ingress counterexample now holds', async () => {
+  const dir = new URL('./fixtures/swarm-seeds/once/', import.meta.url);
+  for (const f of readdirSync(dir).filter(x => /^ingress-.*\.json$/.test(x))) {
+    const seed = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
+    if (seed.kind === 'push') await pushRun(seed.input); else await triggerRun(seed.input);
+  }
+});

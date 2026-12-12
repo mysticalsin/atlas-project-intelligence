@@ -92,6 +92,7 @@ const HOUSEKEEPING = freezeMap({
     "DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ? AND source = 'dna' AND batch = 'pull' AND fetched_at < ?",
     "DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?",
     "UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?",
+    'DELETE FROM directory_import_parts WHERE batch = ? AND tenant = ?', // swarm/once: the part answers of a purged staged batch
   ],
   telemetry: [
     `INSERT INTO telemetry (id, at, tenant, persona, kind, feature, outcome, latency_ms, tokens_in, tokens_out, token_status, model, error_class)
@@ -382,6 +383,8 @@ const KNOWN_TABLES = Object.freeze([
   'ai_live_tickets',
   // swarm/once: the send lock of an approved CRM note (src/bids.js)
   'bid_crm_claims',
+  // swarm/once: the answer of each part of a staged directory import (src/profile.js), so a redelivered part counts once
+  'directory_import_parts',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
