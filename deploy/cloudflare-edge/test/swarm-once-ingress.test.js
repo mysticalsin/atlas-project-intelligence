@@ -7,6 +7,8 @@
 //     D1 a part delivered twice (a pusher retry after a timeout, in a row or at once) leaves the directory, the import record (rows, rejected) and
 //        the row numbers of rejections exactly as one delivery does.
 //     D2 a final part delivered again after the batch was applied changes nothing.
+//     D3 a final part numbered n applies only after parts 1..n-1 of its batch arrived (none lost, none still in flight); then the batch is
+//        exactly one ordered delivery.
 // No network, no secret: the bearer values are synthetic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,6 +100,47 @@ test('D1 counterexample: part 1 of a two-part push is retried after a timeout; t
   await pushRun({ parts: [8, 3], copies: [2, 1], together: [false, false], finalAgain: false, jitter: [0] });
 });
 
+// D3 no skipped part: a final part numbered n that arrives before parts 1..n-1 of its batch all did (one lost, or still in flight from a pusher
+// that sends in parallel) applies nothing: 409 PARTS_MISSING, the earlier push stays in place and the batch stays staged. Once the missing
+// parts arrive, the final part sent again applies every part, exactly what one ordered delivery applies.
+export async function lostPartRun(plan) {
+  const one = ingress(), w = ingress({ jitter: plan.jitter });
+  const earlier = { batch: 'c'.repeat(32), part: 1, final: true, rows: [{ email: 'earlier.p0@example.com', name: 'Earlier Person' }] };
+  for (const x of [one, w]) assert.equal((await x.push(earlier)).status, 200, 'the earlier push applies');
+  const batch = 'd'.repeat(32), parts = plan.parts.map((n, k) => ({ batch, part: k + 1, final: k === plan.parts.length - 1, rows: ROWS(n).map(r => ({ ...r, email: `k${k}.${r.email}` })) }));
+  for (const p of parts) assert.equal((await one.push(p)).status, 200, 'one ordered delivery applies');
+  const applied = x => x.q("SELECT key, source, name FROM directory WHERE source NOT LIKE 'staged:%' ORDER BY key");
+  const before = applied(w);
+  for (const p of parts.slice(0, -1)) if (!plan.lost.includes(p.part)) assert.equal((await w.push(p)).status, 200);
+  const early = await w.push(parts.at(-1));
+  assert.equal(early.status, 409, `D3: a final part with part(s) ${plan.lost} missing answered ${early.status}`);
+  assert.equal(early.body.code, 'PARTS_MISSING');
+  assert.deepEqual(applied(w), before, 'D3: nothing was applied, the earlier push stays');
+  assert.equal(w.q('SELECT state FROM directory_imports WHERE batch = ?', batch)[0]?.state ?? 'staged', 'staged', 'D3: the batch stays staged');
+  let late;
+  if (plan.together) { // the missing parts and the final part again, all at the same moment: the final part applies only after all of them
+    const got = await Promise.all([...plan.lost.map(k => w.push(parts[k - 1])), w.push(parts.at(-1))]);
+    for (const a of got.slice(0, -1)) assert.equal(a.status, 200);
+    late = got.at(-1);
+    if (late.status !== 200) { assert.equal(late.body.code, 'PARTS_MISSING', JSON.stringify(late.body)); late = await w.push(parts.at(-1)); }
+  } else {
+    for (const k of plan.lost) assert.equal((await w.push(parts[k - 1])).status, 200);
+    late = await w.push(parts.at(-1));
+  }
+  assert.equal(late.status, 200, JSON.stringify(late.body));
+  const dir = x => x.q('SELECT key, source, name FROM directory ORDER BY key'), imp = x => x.q('SELECT batch, source, rows, rejected, state FROM directory_imports ORDER BY batch');
+  assert.deepEqual(dir(w), dir(one), 'D3: the directory equals one ordered delivery'); assert.deepEqual(imp(w), imp(one), 'D3: the import records equal one ordered delivery');
+}
+test('D3 counterexample: part 2 of three is lost; the final part must not apply the batch without it', async () => {
+  await lostPartRun({ parts: [6, 6, 3], lost: [2] });
+});
+test('property D3: any earlier parts lost when the final part arrives: nothing applied until they arrive, then exactly one ordered delivery', async () => {
+  await forAll('push no skipped part', r => {
+    const parts = r.array(rr => rr.int(1, 8), 2, 5), earlier = Array.from({ length: parts.length - 1 }, (_, i) => i + 1);
+    return { parts, lost: r.shuffle(earlier).slice(0, r.int(1, earlier.length)).sort((a, b) => a - b), together: r.bool(), jitter: r.array(rr => rr.int(0, 2), 2, 6) };
+  }, async plan => lostPartRun(plan), { seed: 0xd3, runs: 40 });
+});
+
 // I2 under a crash: the object dies after the webhook's invitation committed and before its outreach rows did. Without a redelivery the
 // invitation must not be left without its Teams and email draft rows: the invitation and its rows commit together, or not at all.
 test('I2 crash: an invitation from a webhook is never left without its outreach rows when the object dies between them', async () => {
@@ -120,6 +163,6 @@ test('replay seeds: every saved ingress counterexample now holds', async () => {
   const dir = new URL('./fixtures/swarm-seeds/once/', import.meta.url);
   for (const f of readdirSync(dir).filter(x => /^ingress-.*\.json$/.test(x))) {
     const seed = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
-    if (seed.kind === 'push') await pushRun(seed.input); else await triggerRun(seed.input);
+    if (seed.kind === 'push') await pushRun(seed.input); else if (seed.kind === 'push-lost') await lostPartRun(seed.input); else await triggerRun(seed.input);
   }
 });

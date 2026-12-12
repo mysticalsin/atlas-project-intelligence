@@ -204,6 +204,8 @@ recorded deviation from WOW rule 7); no token ever goes in a path. A page naviga
   (≤ 262,144 bytes) to `POST https://<atlas>/api/directory/push` with `Authorization: Bearer <DIRECTORY_PUSH_SECRET>`
   (compared in constant time). Add an Access **bypass** for `/api/directory/push` only. The final part replaces the
   earlier DNA rows; a final part that would shrink the directory below 80% is refused (409), and a push cannot confirm it.
+  Number the parts 1, 2, 3 and so on: a final part numbered n is refused (409, `code: PARTS_MISSING`, nothing applied, the
+  batch stays staged) until parts 1 to n-1 of its batch have arrived; send the missing parts, then the final part again.
   Unknown keys are rejected per row, by row number only. Without the secret: 401; in test mode: `BLOCKED_EXTERNAL`.
 - **Pull (shape ASSUMED, nothing confirmed by Mantu IT):** `DNA_PROFILE_URL` (https template with exactly one `{email}` or
   `{oid}`, no credential in the query), `DNA_AUTH_HEADER` (default `Authorization`), `DNA_FIELD_MAP` (JSON: `root`, `name`,

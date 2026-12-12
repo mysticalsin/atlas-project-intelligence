@@ -652,6 +652,14 @@ function importPart(lib, env, user, body, source) {
   if (!verdict.ok) { const err = fail(409, 'The audit chain is tampered.'); err.code = verdict.reason; throw err; }
   let imp = lib.rows('SELECT * FROM directory_imports WHERE batch = ? AND lower(COALESCE(tenant, \'\')) = ?', batch, tenant)[0];
   if (imp && (imp.state !== 'staged' || imp.source !== source)) throw fail(409, 'This import batch is already finished.');
+  // swarm/once: a final part numbered n applies only once parts 1..n-1 of its batch have arrived. A lost part, or one still in flight from a
+  // pusher that sends in parallel, would otherwise remove its people silently (up to the 20% the shrink guard lets through). Nothing is
+  // staged or applied; the sender delivers the missing parts, then the final part again.
+  if (final && part > 1) {
+    const have = new Set(lib.rows('SELECT part FROM directory_import_parts WHERE batch = ? AND tenant = ? AND part < ?', batch, tenant, part).map(r => Number(r.part)));
+    const missing = Array.from({ length: part - 1 }, (_, i) => i + 1).filter(n => !have.has(n));
+    if (missing.length) { const err = fail(409, `This batch is missing part ${missing.join(', ')}. Send the missing parts, then the final part again.`); err.code = 'PARTS_MISSING'; throw err; }
+  }
   const stage = 'staged:' + batch, production = env.DATA_MODE === 'production';
   const done = lib.recorded(() => {
     if (!imp) {
