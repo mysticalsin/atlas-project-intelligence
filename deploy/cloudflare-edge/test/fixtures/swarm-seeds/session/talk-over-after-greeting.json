@@ -1,0 +1,8 @@
+{
+  "name": "the consultant starts over the protected greeting and keeps talking: the rest of the opening must not play over them",
+  "finding": "talk_over",
+  "story": "The greeting is protected, so an onset during it is not a barge-in. The opening's composed sentences were queued behind it before the onset, and the barge-in decision is taken only at the onset: once the greeting had played, ATLAS spoke her whole opening question over a consultant who was still talking (2 s in swarm case seed 7001 #58), until their turn ended.",
+  "case": {"maxSeconds":120,"speakingLimit":600,"capture":true,"memory":"none","turnModel":"none","acks":{"mode":"acks"},"echo":0,"msPerChar":16,"frameBytes":960,"healAt":30,
+    "script":[{"kind":"speak","at":0.3,"dur":3.0,"amp":0.4}],
+    "stt":{"list":[]},"talker":{"list":[]},"tts":{"list":[]},"analyst":{"list":[]},"report":{"list":[]}}
+}

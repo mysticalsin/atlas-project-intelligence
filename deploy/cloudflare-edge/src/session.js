@@ -31,6 +31,7 @@ export const BLIP_QUIET = 0.45; // such a sound is closed after this much quiet 
 // Measured on the microphone stream itself: playback reports arrive on the same ordered socket as the microphone
 // audio, so network delays cannot move one relative to the other. Browsers without reports: wall-clock fallback.
 export { ECHO_TAIL, ECHO_WINDOW }; // defined with the echo-gate machine (playback-machine.js)
+export const HELD_BARGE_IN_S = 0.45; // sustained speech that takes the floor while she is audible (the EnergyTurns onset rule, speech.js)
 export const BLIP_JOIN = 1.0; // ...but kept this long: speech starting again joins it (nothing lost); if none, it is transcribed when idle
 export const TTS_TIMEOUT_MS = 4000; // one phrase of synthesis; a hung provider call is a failed one (retried once, then the phrase is skipped)
 export const LLM_FIRST_TIMEOUT_MS = 10000; // no first token from the talker
@@ -163,7 +164,7 @@ export class Session {
     this.mode = 'full'; this.wrapS = WRAP_S; this.winNote = ''; this.phase = 'new'; // lifecycle: session-phase.js is the only writer (go())
     this.gapAsks = []; this.gapRequest = null; this.askByItem = new Map(); this.gapAttempts = {}; this.gapAnswers = {}; this.openAsk = null; this.lastAnswer = null; this.askHeard = null;
     this.memoryNote = ''; this.language = 'en'; this.languageCandidate = null; this.dry = false; this.affinity = 'atlas-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-    this.pause = ''; this.checkId = 0; this.continuing = false; this.replyTurn = -1; this.replyItem = null; this.shown = { item: null, chars: 0 }; this.discarded = new Set(); this.fillerMs = {}; this.committed = null; this.live = null; this.recorded = new Set(); this.voiced = 0; this.blip = null; this.echoable = false; this.playback = initialPlayback(); // echo gate: playback-machine.js is the only writer (play())
+    this.pause = ''; this.checkId = 0; this.continuing = false; this.replyTurn = -1; this.replyItem = null; this.shown = { item: null, chars: 0 }; this.discarded = new Set(); this.fillerMs = {}; this.committed = null; this.live = null; this.recorded = new Set(); this.voiced = 0; this.blip = null; this.echoable = false; this.heldOnset = false; this.heldLoud = 0; this.playback = initialPlayback(); // echo gate: playback-machine.js is the only writer (play())
     this.lastFiller = -1; this.fillerTurn = -2; this.protectedItem = null; this.protectedMs = 0; this.protectedDeadline = 0;
     this.spokenMs = 0; this.timeUp = false; this.ending = null; this.sttBusy = 0;
     this.capture = false; this.history = []; this.queue = []; this.waiter = null;
@@ -289,16 +290,23 @@ export class Session {
       // the acknowledgement word and without the time it took to notice them speaking.
       const heard = replying ? (this.playedMs[item] ?? Math.max(0, (this.sentMs[item] || 0) - LEAD_MS)) - (this.fillerMs[item] || 0) - d.loud * 1000 : 0;
       this.continuing = carried || this.sttBusy > 0 || (replying && heard <= CONTINUE_MS);
+      // The short greeting is not interruptible (room noise must not cut the introduction); everything after it is. An onset
+      // over the greeting is held, and taken below if they are still speaking once the greeting has played.
+      this.heldOnset = audible && this.greetingPlaying(); this.heldLoud = 0;
       if (this.continuing) {
-        // Audible and not the reply to their turn (the opening or a re-ask still playing while their last words are being
-        // transcribed): withdraw() does not apply, so it is a barge-in like any other. Swarm seed barge-in-while-transcribing.
-        if (audible && !this.greetingPlaying() && !this.withdraw()) { this.interrupt(); this.cutOff = true; this.metric('barge_in', {}); }
+        if (audible && !this.heldOnset) this.giveFloor();
         this.metric('turn_resumed', { heard_ms: replying ? Math.round(heard) : -1, filler_ms: replying ? Math.round(this.fillerMs[item] || 0) : -1, transcribing: this.sttBusy > 0 ? 1 : 0 });
         this.event('user_speaking');
-      } else if (audible && !this.greetingPlaying()) {
+      } else if (audible && !this.heldOnset) {
         // Barge-in only stops audio the consultant can actually hear; noise cannot cancel a reply still being composed.
-        // The short greeting is not interruptible (room noise must not cut the introduction); everything after it is.
-        this.interrupt(); this.cutOff = true; this.metric('barge_in', {}); this.event('user_speaking');
+        this.giveFloor(); this.event('user_speaking');
+      }
+    } else if (this.heldOnset && d.active && !this.greetingPlaying()) {
+      // The greeting has played and they are still speaking over the rest of her reply (queued behind the greeting before they
+      // began): the same sustained sound a barge-in needs while she is audible takes the floor now. Swarm seed talk-over-after-greeting.
+      if (!audible) this.heldOnset = false; // nothing of hers is audible: deliver() already holds the rest while they speak
+      else if ((this.heldLoud = d.quiet === 0 ? this.heldLoud + bytes.length / 48000 : 0) >= HELD_BARGE_IN_S) {
+        this.heldOnset = false; this.giveFloor(); if (!this.continuing) this.event('user_speaking');
       }
     }
     if (utterance) {
@@ -361,6 +369,14 @@ export class Session {
 
   // What is known about the utterance that just ended, taken once (the next utterance starts fresh).
   takeUtterance() { const u = { continuing: this.continuing, echoable: this.echoable }; this.continuing = false; this.echoable = false; return u; }
+
+  // They are speaking over her audible reply: the reply to the turn they are continuing is taken back (withdraw); anything else
+  // they can hear (a reply to an earlier turn, the opening or a re-ask while their last words are still being transcribed) is
+  // interrupted as a barge-in. Swarm seed barge-in-while-transcribing: withdraw() alone left the opening playing over them.
+  giveFloor() {
+    if (this.continuing && this.withdraw()) return;
+    this.interrupt(); this.cutOff = true; this.metric('barge_in', {});
+  }
 
   // Take back the reply to the consultant's last turn: they had not finished. Not an interruption, not in the history,
   // and its text is removed from the on-screen transcript.

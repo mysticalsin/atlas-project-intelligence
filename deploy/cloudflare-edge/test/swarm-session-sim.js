@@ -23,7 +23,7 @@ export const INVARIANTS = {
   played_ahead: 'an item counts more played audio than was sent (or a negative amount)',
   sent_mismatch: 'the per-item sent accounting or spokenMs differs from the bytes that left',
   barge_in_missed: 'an utterance began while ATLAS was audible (not the protected greeting) and her audio was not cleared',
-  talk_over: 'composed (non-greeting) audio was sent while the consultant had been speaking for a while',
+  talk_over: 'her audio (not the protected greeting) kept going out over the consultant\'s continuous speech longer than a barge-in takes',
   event_after_ended: 'an event other than a late quality note was sent after ended',
   double_terminal: 'ended, close or error was sent more than once',
   cap_not_enforced: 'the session was still open past the interview limit',
@@ -242,7 +242,7 @@ export async function runCase(c, { trace = null } = {}) {
   const gaps = c.gap ? async () => { await clk.sleep(c.gap === 'slow' ? 4000 : 100); return c.gap === 'none' ? null : { asks: [{ id: 'a1', field: 'outcome', ask: 'What changed for the service desk, in numbers?' }, { id: 'a2', field: 'evidence', ask: 'What supports that figure?' }] }; } : null;
 
   // ---- the session, with worker.js-style io --------------------------------------------------------------------------------------
-  let bytesSent = 0;
+  let bytesSent = 0, stepHerBytes = 0, overlapMs = 0;
   const io = {
     send(e) {
       stats.events++;
@@ -260,8 +260,7 @@ export async function runCase(c, { trace = null } = {}) {
       if (s.phase !== 'open') find('audio_outside_open', 'phase ' + s.phase);
       if (audioStopped) find('audio_after_stop');
       const d = s.turnDetector;
-      // The consultant has been speaking for at least 0.3 s and this chunk is not the protected greeting.
-      if (d.active && d.spoken >= 0.3 && !s.greetingPlaying()) find('talk_over', `item ${s.currentItem}, spoken ${d.spoken.toFixed(2)} s`);
+      if (!s.greetingPlaying()) stepHerBytes += b.length; // composed speech (or an acknowledgement), not the protected greeting
       if (trace && (s.currentItem !== io.lastItem || d.active !== io.lastActive)) { io.lastItem = s.currentItem; io.lastActive = d.active; log('audio', s.currentItem, 'active', d.active, 'spoken', d.spoken.toFixed(2), 'greeting', s.greetingPlaying(), 'protected', s.protectedItem, s.protectedMs); }
       bytesSent += b.length; stats.bytes += b.length; browser.audio(b.length / 48);
     },
@@ -296,9 +295,9 @@ export async function runCase(c, { trace = null } = {}) {
   const CLIENT = { end: { type: 'end' }, discard: { type: 'discard' }, start: startMsg, unknown: { type: 'dance' }, bogusAck: { type: 'playback', item_id: 'agent-999', played_ms: 1 },
     staleAck: { type: 'playback', item_id: 'agent-1', played_ms: 0 }, bigAck: { type: 'playback', item_id: 'agent-1', played_ms: 1e12 } };
   call(() => s.onText(JSON.stringify(startMsg)), 'start');
-  const endMs = (c.maxSeconds + (c.tailS ?? 90)) * 1000;
+  const endMs = () => (Math.max(c.maxSeconds, s.maxSeconds || 0) + (c.tailS ?? 90)) * 1000; // gap mode runs on its own (longer) limit
   let lastFrameAt = 0, nextDiscrete = 0, serviceCheck = null, quietSince = null, frameTick = 0;
-  while (clk.ms < endMs) {
+  while (clk.ms < endMs()) {
     const t = clk.ms;
     if (!healed && t >= healAt) { healed = true; for (const h of halts) h.dur = 0; browser.halted = false; }
     // out-of-band and client events due now
@@ -345,13 +344,21 @@ export async function runCase(c, { trace = null } = {}) {
     if (s.phase === 'open' && s.startedAt && now() - s.startedAt > s.maxSeconds + 2.5) find('cap_not_enforced', `${(now() - s.startedAt).toFixed(1)} s open, limit ${s.maxSeconds}`);
     checkAccounting();
     if (s.finished && ended && !clk.pending()) break;
+    stepHerBytes = 0;
     try { await clk.advanceTo(t + frameMs, drain); } catch (e) { find('stuck', e.message); break; }
+    // Ground truth, not the detector's view: the consultant is really speaking (a scripted segment, no echo in the room to lift the
+    // detector's floor) and her non-greeting audio keeps leaving. A barge-in needs 0.45 s of sustained speech, plus a frame or two.
+    const speaking = !healed && !c.echo && (ampAt(t) ?? 0) >= 0.15 && !stalls.some(x => t >= x.at * 1000 && t < (x.at + x.dur) * 1000);
+    overlapMs = speaking && stepHerBytes > 0 && s.phase === 'open' ? overlapMs + frameMs : 0;
+    if (overlapMs > 450 + 2 * frameMs + 60) find('talk_over', `item ${s.currentItem}, ${overlapMs} ms over continuous speech`);
     frameTick++;
   }
   if (!s.finished) find('not_closed', 'phase ' + s.phase + ' at ' + (clk.ms / 1000).toFixed(1) + ' s');
   stats.replies = s.replies; stats.turns = s.turns; stats.endReason = metrics.find(m => m.name === 'session_end')?.reason || '';
   stats.phase = s.phase; stats.virtualS = Math.round(clk.ms) / 1000; stats.bargeIns = s.tallies.barge_ins; stats.withdrawals = s.tallies.withdrawals; stats.echo = s.tallies.echo_ignored;
   stats.served = !!serviceCheck?.done; stats.metricNames = [...new Set(metrics.map(m => m.name))];
+  stats.sentMs = Object.fromEntries(Object.entries(s.sentMs).map(([k, v]) => [k, Math.round(v)])); stats.clears = events.filter(e => e.type === 'clear_audio').map(e => e.at / 1000);
+  stats.history = s.history.map(m => m.role + ': ' + m.content);
   if (!s.finished) { try { s.end(false, 'sim'); await clk.advanceTo(clk.ms + 60000, drain); } catch { /* best effort */ } }
   for (let i = 0; i < 20; i++) await drain(); // let this case's aborted calls settle under its own timers
   process.off('unhandledRejection', onUnhandled);
