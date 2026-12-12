@@ -52,7 +52,6 @@ function cacheSet(key, pcm) {
   PCM_CACHE.set(key, pcm); pcmCacheSize += pcm.length;
   for (const [k, v] of PCM_CACHE) { if (pcmCacheSize <= PCM_CACHE_BYTES) break; PCM_CACHE.delete(k); pcmCacheSize -= v.length; }
 }
-export const pcmCacheStats = () => ({ entries: PCM_CACHE.size, bytes: pcmCacheSize });
 export function clearPcmCache() { PCM_CACHE.clear(); pcmCacheSize = 0; }
 export { SPEAKING_LIMIT_S, TIME_UP };
 export const MAX_SECONDS = INTERVIEW_LIMIT_S; // the whole interview (15 minutes); ATLAS's own speaking time is a second cap inside it

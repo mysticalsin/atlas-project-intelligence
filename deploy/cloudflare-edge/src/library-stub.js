@@ -11,7 +11,6 @@
 // The registry object ('registry', same class) lists the tenant objects that exist, for the daily cron. VoiceGate ('gate') and the Interview
 // objects (one per person) are not touched by this module.
 import { TENANT_ID, tenantEnforced } from './authz.js';
-import { secEvent } from './security-log.js';
 
 export const GLOBAL_NAME = 'global';
 export const REGISTRY_NAME = 'registry';
@@ -55,9 +54,3 @@ export function tenantObjectStub(env, tenant) {
   return env.LIBRARY.get(env.LIBRARY.idFromName(TENANT_PREFIX + tid));
 }
 export function globalStub(env) { return env.LIBRARY.get(env.LIBRARY.idFromName(GLOBAL_NAME)); }
-
-// A numbers-and-code security line for a routing refusal (no tenant id, no message). Safe to call on any error: only LibraryRoutingError is logged.
-export async function reportRouting(env, err, log) {
-  if (!(err instanceof LibraryRoutingError)) return;
-  await secEvent(env, 'internal_error', { route: '/api/library', status: err.status, reason: err.code === 'LIBRARY_ROUTING' ? 'CONFIG:LIBRARY_ROUTING' : 'CONFIG:' + err.code }, log);
-}
