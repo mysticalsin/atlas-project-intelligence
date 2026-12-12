@@ -290,7 +290,9 @@ export class Session {
       const heard = replying ? (this.playedMs[item] ?? Math.max(0, (this.sentMs[item] || 0) - LEAD_MS)) - (this.fillerMs[item] || 0) - d.loud * 1000 : 0;
       this.continuing = carried || this.sttBusy > 0 || (replying && heard <= CONTINUE_MS);
       if (this.continuing) {
-        if (audible && !this.greetingPlaying()) this.withdraw();
+        // Audible and not the reply to their turn (the opening or a re-ask still playing while their last words are being
+        // transcribed): withdraw() does not apply, so it is a barge-in like any other. Swarm seed barge-in-while-transcribing.
+        if (audible && !this.greetingPlaying() && !this.withdraw()) { this.interrupt(); this.cutOff = true; this.metric('barge_in', {}); }
         this.metric('turn_resumed', { heard_ms: replying ? Math.round(heard) : -1, filler_ms: replying ? Math.round(this.fillerMs[item] || 0) : -1, transcribing: this.sttBusy > 0 ? 1 : 0 });
         this.event('user_speaking');
       } else if (audible && !this.greetingPlaying()) {
@@ -362,8 +364,8 @@ export class Session {
 
   // Take back the reply to the consultant's last turn: they had not finished. Not an interruption, not in the history,
   // and its text is removed from the on-screen transcript.
-  withdraw() {
-    if (this.replyTurn !== this.turns || !this.replyItem || this.discarded.has(this.replyItem) || !this.busy()) return;
+  withdraw() { // true when a reply was taken back
+    if (this.replyTurn !== this.turns || !this.replyItem || this.discarded.has(this.replyItem) || !this.busy()) return false;
     const item = this.replyItem;
     this.discarded.add(item); this.gen += 1; this.queue = []; this.abortStale(); this.setStage('listening');
     this.stopped();
@@ -376,6 +378,7 @@ export class Session {
     if (this.shown.item === item && this.shown.chars) this.event('agent_retract', { item_id: item, chars: this.shown.chars });
     this.shown = { item: null, chars: 0 };
     this.metric('reply_withdrawn', { played_ms: Math.round(this.sentMs[item] || 0) });
+    return true;
   }
 
   async checkTurn() {

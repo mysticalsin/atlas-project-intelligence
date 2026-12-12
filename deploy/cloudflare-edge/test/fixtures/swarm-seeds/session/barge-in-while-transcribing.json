@@ -1,0 +1,8 @@
+{
+  "name": "barge-in while an earlier utterance is still being transcribed",
+  "finding": "barge_in_missed",
+  "story": "The consultant says a short hello over the protected greeting; it is still being transcribed (slow STT) when the opening's composed question plays. They start talking over it: continuing is true (sttBusy 1), withdraw() returns early because the opening is not the reply to their turn (replyTurn -1, turns 0), and nothing clears her audio until the first transcript lands 1.4 s later.",
+  "case": {"maxSeconds":120,"speakingLimit":600,"capture":true,"memory":"none","turnModel":"none","acks":{"mode":"acks"},"echo":0,"msPerChar":40,"frameBytes":960,"healAt":30,
+    "script":[{"kind":"speak","at":0.2,"dur":0.7,"amp":0.4},{"kind":"speak","at":2.7,"dur":2.0,"amp":0.4}],
+    "stt":{"list":["slow"]},"talker":{"list":["ok"]},"tts":{"list":[]},"analyst":{"list":[]},"report":{"list":[]}}
+}
