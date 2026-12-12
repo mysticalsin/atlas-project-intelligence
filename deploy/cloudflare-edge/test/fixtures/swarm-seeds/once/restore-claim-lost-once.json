@@ -1,0 +1,7 @@
+{
+  "area": "restore",
+  "found": "main 5974738, test \"R2 counterexample\"",
+  "invariant": "A retry after a lost ledger answer records the restore once.",
+  "counterexample": "One reconcile whose claim answer is lost after the registry acted; the next reconcile is refused ALREADY_RECORDED and no rewind row exists.",
+  "input": { "waves": [1], "ledger": ["after", "ok", "ok"] }
+}

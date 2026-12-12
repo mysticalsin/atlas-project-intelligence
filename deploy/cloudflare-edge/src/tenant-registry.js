@@ -52,13 +52,15 @@ export function ledgerGet(lib, key) {
   try { return row ? JSON.parse(row.value) : null; } catch { return null; }
 }
 export function ledgerPut(lib, key, record) { lib.housekeeping('tenant-registry', () => lib.exec(SQL.ledger, ledgerKey(key), JSON.stringify(record))); return { ok: true }; }
-// Claim: the record must exist, be 'armed', and name exactly this position and undo bookmark. Returns { ok, record } or { ok: false, code }.
+// Claim: the record must exist, be 'armed' (or already 'claimed'), and name exactly this position and undo bookmark. Returns { ok, record } or
+// { ok: false, code }. swarm/once: a claim of the same restore again is answered ok. A claim whose answer was lost, or whose object died before it
+// wrote the rewind row, would otherwise leave the restore claimed with no row, and it could never be recorded. The restored object is the one
+// that knows whether its row exists: it checks its own chain right before it writes, in the same synchronous step, so the row is written once.
 export function ledgerClaim(lib, key, { n, head, undo }) {
   const rec = ledgerGet(lib, key);
   if (!rec || rec.state === 'void') return { ok: false, code: 'NO_RESTORE_ARMED' };
-  if (rec.state === 'claimed') return { ok: false, code: 'ALREADY_RECORDED' };
-  if (rec.state !== 'armed' || !rec.undo || rec.undo !== String(undo ?? '') || rec.n !== n || rec.head !== String(head ?? '').toLowerCase()) return { ok: false, code: 'RESTORE_MISMATCH' };
-  ledgerPut(lib, key, { ...rec, state: 'claimed' });
+  if ((rec.state !== 'armed' && rec.state !== 'claimed') || !rec.undo || rec.undo !== String(undo ?? '') || rec.n !== n || rec.head !== String(head ?? '').toLowerCase()) return { ok: false, code: 'RESTORE_MISMATCH' };
+  if (rec.state === 'armed') ledgerPut(lib, key, { ...rec, state: 'claimed' });
   return { ok: true, record: rec };
 }
 export function ledgerRelease(lib, key) { const rec = ledgerGet(lib, key); if (rec?.state === 'claimed') ledgerPut(lib, key, { ...rec, state: 'armed' }); return { ok: true }; }

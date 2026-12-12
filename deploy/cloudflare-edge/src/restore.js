@@ -29,8 +29,10 @@
 // Proof that a restore really happened. The object cannot remember its own restore (the restore rewinds its storage), and the security log
 // is write-only from here. So arming writes a record into the REGISTRY object (the restore ledger, src/tenant-registry.js), which this route
 // never rewinds: { n, head } of the chain before the restore, the bookmark, the undo bookmark and the arming time. `reconcile` must present
-// the same { n, head } and `undo` (from the RESTORE_ARMED line), and claims the record once: no record, a different position, a different
-// undo bookmark or a second attempt is refused. A tenant that never armed a restore cannot write a rewind row at all.
+// the same { n, head } and `undo` (from the RESTORE_ARMED line), and claims the record: no record, a different position or a different undo
+// bookmark is refused, and a second attempt is refused by this object's own chain (the rewind row is there). A claim can be repeated (swarm/once):
+// a lost answer or a crash between the claim and the row must not strand an armed restore. A tenant that never armed a restore cannot write a
+// rewind row at all.
 import { deny } from './operate.js';
 import { fail, obj } from './util.js';
 import { secEvent } from './security-log.js';
@@ -142,6 +144,9 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
       await event('RESTORE_RECONCILE_REFUSED', { n: now.n, head: now.head });
       throw refuse(409, code, code === 'NO_RESTORE_ARMED' ? 'No restore of this object was armed, so there is nothing to record.' : code === 'ALREADY_RECORDED' ? 'That restore is already recorded.' : 'from and undo do not match the restore that was armed for this object.');
     }
+    // swarm/once: the claim is repeatable (a lost answer or a crash must not strand an armed restore), so this object decides whether its row
+    // exists. The check and the write are one synchronous step here: two reconciles of one restore never both write it.
+    if (rewinds(lib).some(r => r.fromHead === fromHead && r.fromN === from.n)) throw refuse(409, 'ALREADY_RECORDED', 'That rewind is already recorded.');
     try { lib.log('chain', user.email, REWIND, JSON.stringify({ fromN: from.n, fromHead, toN: now.n, restoredAt: Number(claim.record.armedAt), reason })); }
     catch (e) { try { await ledger({ op: 'release', key }); } catch { /* the operator can retry once the ledger answers */ } throw e; }
     const after = chainPos(lib);
