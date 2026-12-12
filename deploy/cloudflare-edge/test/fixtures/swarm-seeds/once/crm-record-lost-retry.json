@@ -1,0 +1,7 @@
+{
+  "area": "crm",
+  "found": "main 5974738, test \"a crash after the CRM accepted\"",
+  "invariant": "A retry after the CRM accepted a note that ATLAS could not record does not write it again while the lock is held.",
+  "counterexample": "First approval: CRM stored the note, the crm-sent record failed (500). A retry one second later passed the already_sent check and the CRM stored a second note.",
+  "input": { "rounds": [{ "k": 1, "dt": 0 }, { "k": 1, "dt": 1000 }], "jitter": [0], "crm": ["ok", "ok"], "record": ["fail"] }
+}

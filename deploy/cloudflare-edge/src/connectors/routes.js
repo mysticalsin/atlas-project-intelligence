@@ -93,6 +93,8 @@ export function crmOutcomePlan(ref, env = {}) {
 
 // The only caller of addOpportunityNote. The text is whatever the library built; the Worker route has already compared the approved digest to it.
 // One call. A write is never retried (connectorFetch does not retry a `.write` op) and a failure is the code only.
+// `stored` (swarm/once, never sent to the browser): 'yes' when the CRM accepted the note, 'no' when it certainly stored nothing, 'unknown' when the
+// answer cannot tell. The Worker releases its send lock only on 'no', so an unknown outcome is never followed at once by a second copy.
 export function crmNoteSendPlan(ref, text, env = {}) {
   const s = crmStatus(env);
   if (s.status !== 'on') return { refuse: blocked(s) };
@@ -100,8 +102,17 @@ export function crmNoteSendPlan(ref, text, env = {}) {
   if (!s.capabilities.includes('notes.write')) return { refuse: { status: 503, body: { error: 'The connected CRM is read only: ATLAS cannot add a note.', code: 'read_only' } } };
   const gone = changed(ref, s); if (gone) return { refuse: gone };
   return { async run(deps) {
-    try { await crmClient(env, deps).addOpportunityNote(ref.id, text); return { status: 200, body: { ok: true, at: new Date(deps?.now ? deps.now() : Date.now()).toISOString() }, headers: {} }; }
-    catch (e) { const f = failure(e); return { ...f, body: { ok: false, ...f.body } }; }
+    try { await crmClient(env, deps).addOpportunityNote(ref.id, text); return { status: 200, body: { ok: true, at: new Date(deps?.now ? deps.now() : Date.now()).toISOString() }, headers: {}, stored: 'yes' }; }
+    catch (e) { const f = failure(e); return { ...f, body: { ok: false, ...f.body }, stored: noteMayBeStored(e) ? 'unknown' : 'no' }; }
   } };
+}
+// Could the CRM hold the note after this error? Only the write call itself can have reached it: an error before it (the token, the id check, the
+// write switch, the host rule) stored nothing, and neither did an HTTP refusal (3xx: redirects are never followed; 4xx). No answer (a timeout, a
+// dropped connection), a 5xx, or a 2xx whose body could not be read leave it unknown. Anything that is not a ConnectorError: unknown.
+export function noteMayBeStored(e) {
+  if (!(e instanceof ConnectorError)) return true;
+  if (e.op !== 'notes.write') return false;
+  if (!e.status) return e.code === 'timeout' || e.code === 'upstream';
+  return e.status >= 500 || (e.status >= 200 && e.status < 300);
 }
 export const writeOff = () => ({ status: 503, body: { error: 'CRM write-back is off. The deployment setting CRM_WRITE_ENABLED must be 1.', setting: 'CRM_WRITE_ENABLED' } });

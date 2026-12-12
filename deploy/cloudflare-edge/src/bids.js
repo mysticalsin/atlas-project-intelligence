@@ -131,6 +131,8 @@ const DDL = [
   'CREATE INDEX IF NOT EXISTS bids_owner ON bids(owner)',
   `CREATE TABLE IF NOT EXISTS bid_references (bid_id TEXT, ref_id TEXT, revision INTEGER, proof_type TEXT, used_at TEXT, used_by TEXT,
     PRIMARY KEY (bid_id, ref_id))`,
+  // swarm/once: the send lock of an approved CRM note (crm-sent/claim). A bid id, a digest, a random token and a time: no content, no person.
+  'CREATE TABLE IF NOT EXISTS bid_crm_claims (bid_id TEXT PRIMARY KEY, digest TEXT NOT NULL, token TEXT NOT NULL, at TEXT NOT NULL)',
 ];
 const ensured = new WeakSet();
 export function ensure(lib) {
@@ -260,11 +262,44 @@ const notAuthor = () => Object.assign(fail(403, 'Only the bid author can use its
 // System word `crm-sent` (review fix 5). The Worker calls it with role `system` after the CRM accepted an approved note, and only then; a person's
 // request never carries that role (the Worker overwrites it), so a browser cannot reach this. One recorded write: the digest and time on the bid
 // and one hash-chained audit row naming the provider, the story ids and the digest. Never the note text.
-const SENT_DIGEST = /^[0-9a-f]{64}$/, SENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SENT_DIGEST = /^[0-9a-f]{64}$/, SENT_ID = /^[A-Za-z0-9_-]{1,64}$/, CLAIM_TOKEN = /^[0-9a-f]{32}$/;
+// swarm/once: the send lock. The Worker claims the bid's note (crm-sent/claim {bidId, digest}) BEFORE it calls the CRM, so two approvals of one
+// note (two tabs, a double submit, a client retry) cannot both reach it: the second is 409 `sending`, or 409 `already_sent` once the send is
+// recorded. The claim is one synchronous step of this object (read, decide, write), so it is atomic however many Workers ask. The Worker
+// releases it (crm-sent/release {bidId, token}) only when the CRM certainly stored nothing (a 4xx, or no write was attempted), so the person may
+// approve again. An accepted note turns it into the recorded send (crm-sent clears it). An answer that leaves the outcome unknown (no answer, a
+// dropped connection, a 5xx, an unreadable 2xx) and a Worker that dies mid-send keep it until the lease ends: a retry in that time sends nothing.
+// After the lease a deliberate approval may send again; without an idempotency key on the CRM side that is the residual risk (see notes).
+export const CRM_CLAIM_LEASE_MS = 5 * 60 * 1000; // over five times the longest send (token mint with its retries, then one write)
+function crmClaim(lib, user, op, b) {
+  const row = lib.rows('SELECT id, tenant, purged_at, crm_sent_digest FROM bids WHERE id = ?', String(b.bidId ?? ''))[0];
+  if (!row || !inBidTenant(row, user)) throw fail(404, 'Bid not found.');
+  if (op === 'release') {
+    const token = typeof b.token === 'string' && CLAIM_TOKEN.test(b.token) ? b.token : '';
+    if (!token) return { body: { released: false } };
+    const held = lib.rows('SELECT 1 AS x FROM bid_crm_claims WHERE bid_id = ? AND token = ?', row.id, token).length > 0;
+    if (held) lib.housekeeping('crm-claim', () => lib.exec('DELETE FROM bid_crm_claims WHERE bid_id = ? AND token = ?', row.id, token));
+    return { body: { released: held } };
+  }
+  const digest = typeof b.digest === 'string' && SENT_DIGEST.test(b.digest) ? b.digest : '';
+  if (!digest) throw fail(400, 'A CRM send lock needs the digest of the approved note.');
+  if (row.purged_at) throw fail(409, PURGED);
+  if (row.crm_sent_digest === digest) throw Object.assign(fail(409, 'This note was already sent to the CRM.'), { code: 'already_sent' });
+  const now = lib.now(), held = lib.rows('SELECT at FROM bid_crm_claims WHERE bid_id = ?', row.id)[0];
+  const at = held ? Date.parse(held.at) : NaN, t = Date.parse(now);
+  // A lock is live from its time until the lease ends. A time that does not parse, or one after this clock, is treated as live (never a free pass).
+  if (held && (!Number.isFinite(at) || !Number.isFinite(t) || t < at + CRM_CLAIM_LEASE_MS)) {
+    throw Object.assign(fail(409, 'A send of this note is in progress or did not finish. Check the CRM before you approve it again.'), { code: 'sending' });
+  }
+  const token = lib.newId();
+  lib.housekeeping('crm-claim', () => lib.exec('INSERT OR REPLACE INTO bid_crm_claims (bid_id, digest, token, at) VALUES (?, ?, ?, ?)', row.id, digest, token, now));
+  return { body: { claimed: true, token } };
+}
 export async function crmSent({ lib, user, method, parts, body }) {
-  if (method !== 'POST' || parts.length !== 1) throw fail(404, 'Not found.');
+  if (method !== 'POST' || parts.length > 2 || (parts.length === 2 && !['claim', 'release'].includes(parts[1]))) throw fail(404, 'Not found.');
   demandBidTenant(user);
   ensure(lib);
+  if (parts.length === 2) return crmClaim(lib, user, parts[1], obj(body));
   const b = obj(body), digest = typeof b.digest === 'string' && SENT_DIGEST.test(b.digest) ? b.digest : '', by = str(b.by, 200);
   const ids = Array.isArray(b.storyIds) && b.storyIds.length >= 1 && b.storyIds.length <= NOTE_MAX_STORIES && b.storyIds.every(x => typeof x === 'string' && SENT_ID.test(x)) ? b.storyIds : null;
   if (!digest || !ids || !by || typeof b.provider !== 'string') throw fail(400, 'A CRM send record needs the digest, the provider, the story ids and who approved it.');
@@ -276,6 +311,7 @@ export async function crmSent({ lib, user, method, parts, body }) {
   const at = lib.now();
   lib.recorded(() => {
     lib.exec('UPDATE bids SET crm_sent_digest = ?, crm_sent_at = ? WHERE id = ?', digest, at, row.id);
+    lib.exec('DELETE FROM bid_crm_claims WHERE bid_id = ? AND digest = ?', row.id, digest); // the lock of this note becomes the recorded send
     lib.log(row.id, by, 'bid crm note sent', `provider ${ref.provider}; stories ${ids.join(',')}; digest ${digest}`);
   });
   return { body: { recorded: true, at } };

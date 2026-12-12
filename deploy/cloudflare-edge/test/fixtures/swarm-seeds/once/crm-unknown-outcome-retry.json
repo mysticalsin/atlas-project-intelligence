@@ -1,0 +1,7 @@
+{
+  "area": "crm",
+  "found": "main 5974738, test \"an answer that leaves the outcome unknown\"",
+  "invariant": "After an answer that leaves the outcome unknown, a retry inside the lease does not reach the CRM.",
+  "counterexample": "The CRM stored the note and the connection dropped before the answer (502 upstream, ok false). The person approved again at once and the CRM stored a second note.",
+  "input": { "rounds": [{ "k": 1, "dt": 0 }, { "k": 1, "dt": 1 }], "jitter": [0], "crm": ["drop", "ok"], "record": [] }
+}

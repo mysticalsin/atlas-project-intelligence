@@ -114,6 +114,11 @@ const HOUSEKEEPING = freezeMap({
     'DELETE FROM ai_live_tickets WHERE exp <= ?',
     'INSERT INTO ai_live_tickets (id, exp) VALUES (?, ?)',
   ],
+  // swarm/once: the send lock of an approved CRM note (src/bids.js crm-sent/claim and release). A bid id, a digest, a random token and a time.
+  'crm-claim': [
+    'INSERT OR REPLACE INTO bid_crm_claims (bid_id, digest, token, at) VALUES (?, ?, ?, ?)',
+    'DELETE FROM bid_crm_claims WHERE bid_id = ? AND token = ?',
+  ],
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
   'tenant-registry': tr.HOUSEKEEPING, // ATL-107
@@ -375,6 +380,8 @@ const KNOWN_TABLES = Object.freeze([
   'ai_keys',
   // ATL-130: used live showcase ticket nonces until they expire (src/ai-keys.js ticket-use)
   'ai_live_tickets',
+  // swarm/once: the send lock of an approved CRM note (src/bids.js)
+  'bid_crm_claims',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
