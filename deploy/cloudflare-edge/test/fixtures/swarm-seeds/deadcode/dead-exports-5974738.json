@@ -1,6 +1,6 @@
 {
   "found_on": "main 5974738",
-  "rule": "An export of deploy/cloudflare-edge/src that no other code, test or dev file names, and that its own module never uses, is dead.",
+  "rule": "An export of deploy/cloudflare-edge/src (or of a test helper or dev tool) that no other code, test or dev file names, and that its own module never uses, is dead.",
   "seeds": [
     { "file": "src/bounded.js", "name": "boundedJson" },
     { "file": "src/journey.js", "name": "recipientEmail" },
@@ -12,6 +12,7 @@
     { "file": "src/scoring-backend.js", "name": "scoringThresholds" },
     { "file": "src/session.js", "name": "pcmCacheStats" },
     { "file": "src/talker-capacity.js", "name": "ANALYST" },
+    { "file": "test/write-lint.js", "name": "isMutatingSql" },
     { "file": "src/privacy.js", "name": "setBlocked", "kept": "DC-1: part of the unenforced restriction and objection design; needs a decision, not a deletion" },
     { "file": "src/privacy.js", "name": "processable", "kept": "DC-1: the restriction and objection check the privacy notice promises; it has no caller" },
     { "file": "src/privacy.js", "name": "blockedOwners", "kept": "DC-1: the many-rows form of the same check; it has no caller" }

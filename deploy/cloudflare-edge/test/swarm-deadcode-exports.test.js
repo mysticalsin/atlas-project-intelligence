@@ -1,4 +1,5 @@
-// Dead-code guard for the edge Worker (swarm/deadcode). Every export of deploy/cloudflare-edge/src must be used: by its own module, or named
+// Dead-code guard for the edge Worker (swarm/deadcode). Every export of deploy/cloudflare-edge/src, of the test helpers (test/*.js that are not
+// *.test.js) and of the dev tools (dev/**/*.mjs) must be used: by its own module, or named
 // by another code, test, dev or tooling file of the repository. Markdown does not count (a doc naming a function is not a caller).
 // The list of dead exports found on main is kept as replay seeds; each must stay gone, or stay on the KEPT list with its reason.
 import test from 'node:test';
@@ -45,8 +46,9 @@ function index() {
     const seen = new Set(tokens(readFileSync(f, 'utf8')));
     for (const t of seen) { let s = where.get(t); if (!s) where.set(t, s = new Set()); s.add(f); }
   }
-  const srcDir = path.join(EDGE, 'src');
-  const modules = walk(srcDir, []).filter(f => /\.js$/.test(f));
+  const modules = [...walk(path.join(EDGE, 'src'), []).filter(f => /\.js$/.test(f)),
+    ...readdirSync(path.join(EDGE, 'test')).filter(n => /\.js$/.test(n) && !/\.test\.js$/.test(n)).map(n => path.join(EDGE, 'test', n)),
+    ...walk(path.join(EDGE, 'dev'), []).filter(f => /\.mjs$/.test(f))];
   for (const f of modules) {
     const counts = new Map();
     for (const t of tokens(readFileSync(f, 'utf8'))) counts.set(t, (counts.get(t) || 0) + 1);
