@@ -1,0 +1,7 @@
+{
+ "finding": "A lane approval on an admin-bypassed story replaced the admin_bypass validation status with pending: an approval moved an admin-published story out of published (to awaiting_validation) and an admin test copy out of admin_test.",
+ "invariant": "a lane approval never takes a story out of published (no silent unpublish)",
+ "seed": 20261212,
+ "case": 6,
+ "ops": [{"op":"create","uk":"B","localId":"","v":1,"dt":1},{"op":"adminPublish","uk":"D","s":83,"test":true,"dt":0},{"op":"decide","uk":"M","s":23,"lane":"manager","approve":true,"note":0,"dt":2}]
+}

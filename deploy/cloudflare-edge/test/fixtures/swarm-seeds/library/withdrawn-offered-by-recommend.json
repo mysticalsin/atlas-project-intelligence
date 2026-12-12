@@ -1,0 +1,7 @@
+{
+ "finding": "A withdrawn story stayed in the recommend and Ask reuse pools for anyone with full access, and its text reached the model.",
+ "invariant": "a withdrawn story is never eligible for reuse",
+ "seed": 20261212,
+ "case": 1,
+ "ops": [{"op":"create","uk":"A","localId":"p2","v":0,"dt":1},{"op":"withdraw","uk":"A","s":18,"dt":2},{"op":"recommend","uk":"R","dt":2}]
+}

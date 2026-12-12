@@ -1,0 +1,7 @@
+{
+ "finding": "A story validated by both lanes (published) and then edited by its owner (validation back to pending) was tombstoned at once by the owner's erasure instead of being held for the DPO: the X1 'ever validated' check looked for an audit action 'validated' that validate() stopped writing in 300416e.",
+ "invariant": "a story that was ever validated is held for the DPO, never silently deleted",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"B","localId":"p0","v":0,"dt":1},{"op":"rate","uk":"B","s":0,"good":true,"dt":1},{"op":"decide","uk":"M","s":0,"lane":"manager","approve":true,"note":0,"dt":1},{"op":"decide","uk":"P","s":0,"lane":"presales","approve":true,"note":0,"dt":1},{"op":"edit","uk":"B","s":0,"v":1,"dt":1},{"op":"erase","uk":"B","dt":1}]
+}

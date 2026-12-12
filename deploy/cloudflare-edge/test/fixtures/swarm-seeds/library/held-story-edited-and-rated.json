@@ -1,0 +1,7 @@
+{
+ "finding": "A story held for the DPO after its owner's erasure request could still be edited (a new revision of the erased person's story) and rated (its text sent to the review agent) by a reviewer or an admin; slides of it reached the slide model too.",
+ "invariant": "a story held for the DPO is withdrawn from processing until the DPO decides",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"A","localId":"p0","v":0,"dt":1},{"op":"rate","uk":"A","s":0,"good":true,"dt":1},{"op":"adminPublish","uk":"D","s":0,"test":false,"dt":1},{"op":"erase","uk":"A","dt":1},{"op":"rate","uk":"R","s":0,"good":false,"dt":1},{"op":"edit","uk":"R","s":0,"v":2,"dt":1}]
+}

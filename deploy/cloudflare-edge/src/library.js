@@ -3,7 +3,7 @@
 // with exec(query, ...params) -> { toArray() } (Durable Object SQLite in production, node:sqlite in tests).
 // Confidential client details are visible only to the record's people and reviewers, and never reach a model.
 import { reviewReference, forModel, clientScrub, contactLead, READY_SCORE } from './review.js';
-import { searchText, cosine, lexical, TARGET_POLICY, parseTarget, RERANK_POLICY, parseRerankStrict, candidateCard, SLIDES_POLICY, parseSlides, INSIGHTS_POLICY, parseInsights } from './reuse.js';
+import { searchText, cosine, lexical, TARGET_POLICY, parseTarget, RERANK_POLICY, parseRerankStrict, candidateCard, SLIDES_POLICY, parseSlides, INSIGHTS_POLICY, parseInsights, reusable } from './reuse.js';
 import { str, para, list, email, https, obj, fail } from './util.js';
 import { validCrmRef } from './connectors/index.js';
 // Model input from a record goes through recordView (other library clients, contacts and PII masked too); text a
@@ -492,6 +492,10 @@ export const PRACTICES = { data_ai: 'Data & AI', web_app: 'Web & App Development
 export const STATUSES = ['in_review', 'needs_work', 'changes_requested', 'awaiting_validation', 'published', 'admin_test', 'withdrawn'];
 // Tony has not approved this sentence. It is one constant so the wording can change in one place.
 export const PUBLICATION_CHANGE_REFUSED = 'That publication change is not allowed.';
+// An erasure request holds a shared story for the DPO (subject-rights.js: withdrawn, erasure_pending_review), withdrawn from
+// processing until the DPO decides (erasure-holds/:id/resolve): no new revision, rating or slides, no reinstate, no merge.
+export const ERASURE_HOLD_REFUSED = 'This reference is held for the DPO after an erasure request.';
+const erasureHeld = row => !!row?.state?.erasure_pending_review;
 const REVIEW_DAYS = 180; // references are due for an update six months after their last change
 
 // ATL-122: the optional link from the client to a CRM account. Lives inside `client`, so every path that masks or drops the client
@@ -1291,9 +1295,18 @@ export class Library {
   // Synchronous. The status compare is the stored column, read again here so a merge can fold
   // the keeper in the same transaction as the story it retires.
   commitRevision(plan) {
+    // Two saves of one localId can both plan a new story before either commits (each awaits its content hash). The later
+    // one is the edit it would have been a moment later: it lands on the story the first one created, never on a 500.
+    if (!plan.existing && plan.localId) {
+      const twin = this.rows("SELECT id FROM refs WHERE owner = ? AND local_id = ? AND lower(COALESCE(tenant, '')) = ?", plan.user.email, plan.localId, plan.storyTenant)[0];
+      if (twin) plan = { ...plan, id: twin.id, existing: true };
+    }
     const row = plan.existing ? this.row(plan.id) : null;
     if (plan.existing && (!row || row.merged_into)) throw fail(409, 'This reference changed. Open it again.');
+    // A plan built from a known revision (merge) is written only on that revision, never over a newer one.
+    if (row && plan.base != null && row.revision !== plan.base) throw fail(409, 'This reference changed. Open it again.');
     if (row && row.content_hash === plan.hash) return { unchanged: true, id: row.id };
+    if (row && erasureHeld(row)) throw fail(409, ERASURE_HOLD_REFUSED);
     const id = row ? row.id : plan.id, revision = row ? row.revision + 1 : 1;
     const data = plan.data, members = ',' + data.details.consultants.map(c => c.email).filter(Boolean).join(',') + ',';
     // An empty tenant is left empty. Enforcement hides that row until an operator backfill
@@ -1308,7 +1321,7 @@ export class Library {
         data.title, status, revision, plan.hash, data.jev?.primary?.key || '', data.sector, data.details.country, data.validation.manager.email, members, plan.at, plan.user.email, next, JSON.stringify(data), JSON.stringify(state), id, row.revision, row.storedStatus);
       else this.writeStatus(`INSERT INTO refs (id, owner, local_id, title, status, revision, content_hash, practice, industry, country, manager_email, members, created_at, updated_at, updated_by, next_review, data, state, tenant)
         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM refs WHERE id = ?)`,
-        id, plan.user.email, plan.localId, data.title, status, revision, plan.hash, data.jev?.primary?.key || '', data.sector, data.details.country, data.validation.manager.email, members, plan.at, plan.at, plan.user.email, next, JSON.stringify(data), JSON.stringify(state), keptTenant, id);
+        id, plan.user.email, plan.localId || null, data.title, status, revision, plan.hash, data.jev?.primary?.key || '', data.sector, data.details.country, data.validation.manager.email, members, plan.at, plan.at, plan.user.email, next, JSON.stringify(data), JSON.stringify(state), keptTenant, id);
       this.exec('INSERT INTO revisions (id, revision, data, author, at) VALUES (?, ?, ?, ?, ?)', id, revision, JSON.stringify(data), plan.user.email, plan.at);
       const linkNote = JSON.stringify(row?.data?.client?.ref || null) === JSON.stringify(data.client.ref || null) ? '' : data.client.ref ? '; CRM account linked (' + data.client.ref.provider + ')' : '; CRM account link removed';
       this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + linkNote + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
@@ -1366,12 +1379,12 @@ export class Library {
     this.demandTenant(user);
     const row = this.row(id), level = this.access(row, user);
     if (!level) throw fail(404, 'Reference not found.');
-    const full = level === 'full';
+    const full = level === 'full', lane = this.validationLane(row, user);
     return { ...this.summary(row, level, user), data: full ? row.data : anonymise(row.data),
       state: { quality: full ? row.state.quality : publicQuality(row.state.quality), validation: full ? row.state.validation : { status: row.state.validation?.status }, withdrawn: !!row.state.withdrawn, duplicates: this.visibleDuplicates(row, user) },
       revisions: full ? this.rows('SELECT revision, author, at FROM revisions WHERE id = ? ORDER BY revision DESC', row.id) : [],
       audit: full ? this.auditLines(row.id) : [],
-      permissions: { edit: this.canEdit(row, user), validate: this.canValidate(row, user), validateLane: this.canManagerApprove(row, user) ? 'manager' : this.canPresalesApprove(row, user) ? 'presales' : '', withdraw: this.canEdit(row, user), review: this.canEdit(row, user), reinstate: ['admin', 'reviewer'].includes(user.role), merge: ['admin', 'reviewer'].includes(user.role) },
+      permissions: { edit: this.canEdit(row, user), validate: !!lane, validateLane: lane, withdraw: this.canEdit(row, user), review: this.canEdit(row, user), reinstate: ['admin', 'reviewer'].includes(user.role), merge: ['admin', 'reviewer'].includes(user.role) },
       rating: { running: this.inflight.has(row.id + ':' + row.revision) }, ...(full ? { jevAllowed: this.jevAllowed(row) } : {}) };
   }
 
@@ -1494,10 +1507,12 @@ export class Library {
       this.exec(IDX.delTags, id);
       this.exec(IDX.delPeople, id);
       const row = this.row(id);
+      // ref_people covers every stored story, a merged-away one too: erasure finds the stories that name a person here, and a
+      // story merged away still holds its people until an erasure scrubs them. Search terms and tags cover live stories only.
+      const people = row ? JSON.stringify(storyPeople(row)) : '[]';
+      if (people !== '[]') this.exec(IDX.addPeople, id, people);
       if (!row || row.merged_into) { if (prior) this.exec(IDX.del, id); }
       else {
-        const people = JSON.stringify(storyPeople(row));
-        if (people !== '[]') this.exec(IDX.addPeople, id, people);
         const terms = JSON.stringify(storyTerms(row.data, withConsultant(forModel(row.data), row.data)));
         if (terms !== '[]') this.exec(IDX.addTerms, id, terms);
         this.exec(IDX.put, id, terms);
@@ -1766,7 +1781,17 @@ export class Library {
     });
   }
 
-  canValidate(row, user) { return this.canManagerApprove(row, user) || this.canPresalesApprove(row, user); }
+  canValidate(row, user) { return !!this.validationLane(row, user); }
+  // The lane this person may decide on the current revision, or ''. Independent review: whoever wrote the current revision
+  // (a reviewer or an admin can edit any story of the tenant) does not approve it on either lane.
+  validationLane(row, user) {
+    const lane = this.canManagerApprove(row, user) ? 'manager' : this.canPresalesApprove(row, user) ? 'presales' : '';
+    return lane && !this.authoredCurrent(row, user) ? lane : '';
+  }
+  authoredCurrent(row, user) {
+    const author = this.rows('SELECT author FROM revisions WHERE id = ? AND revision = ?', String(row?.id || ''), Number(row?.revision))[0]?.author;
+    return !!author && this.identityAliases(user).includes(String(author).trim().toLowerCase());
+  }
   bindTrust(actor, spec = {}) {
     if (!actor || !['system', 'admin'].includes(actor.role)) throw fail(403, 'Only a verified admin or a directory import can bind a manager.');
     const source = spec.source === 'staffing' ? 'staffing' : spec.source === 'directory' ? 'directory' : '';
@@ -1818,6 +1843,7 @@ export class Library {
     const row = this.row(id);
     if (!row || !this.access(row, user)) throw fail(404, 'Reference not found.');
     if (user.email !== 'atlas' && !this.canEdit(row, user)) throw fail(403, 'You cannot review this reference.');
+    if (erasureHeld(row)) throw fail(409, ERASURE_HOLD_REFUSED);
     if (!this.complete && !this.rater?.available()) throw fail(503, 'The review agent is not available.');
     const engine = this.engineFor(row), key = row.id + ':' + row.revision, cur = this.inflight.get(key);
     if (cur && cur.engine === engine) {
@@ -1960,6 +1986,10 @@ export class Library {
     // two minutes and the stories with the same project id (by index), never the whole tenant. Otherwise it scans, as before.
     const near = vec && this.#vectorTenant(storyTenant) ? await vx.candidateIds(this, storyTenant, vec, { topK: vx.NEIGHBOURS }) : null;
     const done = this.recorded(() => {
+    // The awaits above let other writes in. If the story was erased, merged or revised meanwhile, this pass describes content
+    // that is gone: nothing of it is written (the next rating indexes the new revision).
+    const current = this.row(id);
+    if (!current || current.merged_into || current.revision !== row.revision || JSON.stringify(current.data) !== JSON.stringify(row.data)) return;
     const pidKey =String(row.data?.details?.projectId || '').toLowerCase();
     const others = near
       ? this.rows("SELECT id, title, data, state, embedding, tenant FROM refs WHERE merged_into IS NULL AND id != ? AND lower(COALESCE(tenant, '')) = ? AND id IN (SELECT value FROM json_each(?))", id, storyTenant,
@@ -2019,7 +2049,7 @@ export class Library {
     // minutes, each re-read from SQLite and passed through access(). Without it (or if Vectorize fails) every visible row is scanned.
     let qv = this.vectors && this.embed ? await this.embed(want).catch(() => null) : null;
     const near = qv ? await this.vectorPool(user, qv) : null;
-    const pool = (near ? near.rows : this.visibleRows(user)).filter(([r, level]) => r.status === 'published' || level === 'full');
+    const pool = (near ? near.rows : this.visibleRows(user)).filter(reusable);
     if (!pool.length) return { target: mine(target), results: [], method: 'none', note: 'No references are available to you yet.' };
     if (!near) qv = qv ?? (this.embed ? await this.embed(want).catch(() => null) : null);
     const wins = winSignals(this, user); // bounded win-history boost (F7): order only, never model relevance, this tenant only
@@ -2049,6 +2079,7 @@ export class Library {
     const keep = this.row(obj(body).keep), gone = this.row(obj(body).merge);
     if (!keep || !gone || keep.id === gone.id || keep.merged_into || gone.merged_into) throw fail(400, 'Choose two different active references.');
     if (!this.access(keep, user) || !this.access(gone, user)) throw fail(404, 'Reference not found.');
+    if (erasureHeld(keep) || erasureHeld(gone)) throw fail(409, ERASURE_HOLD_REFUSED);
     const k = structuredClone(keep.data), g = gone.data;
     const people = [...k.details.consultants];
     for (const c of [{ name: g.consultant.name, email: gone.owner, role: g.consultant.role }, ...g.details.consultants])
@@ -2076,7 +2107,7 @@ export class Library {
       this.touchVector(gone.id, 'delete');
       this.touchVector(keep.id);
       this.log(gone.id, user.email, 'merged into', keep.id);
-      if (!plan.unchanged) this.commitRevision(plan);
+      if (!plan.unchanged) this.commitRevision({ ...plan, base: keep.revision }); // the merged text was built from this revision
       this.log(keep.id, user.email, 'consolidated', `merged ${gone.data.title} (${gone.id})`);
     });
     return this.summary(this.row(keep.id), 'full', user);
@@ -2087,6 +2118,7 @@ export class Library {
     const row = this.row(id), level = this.access(row, user);
     if (!level) throw fail(404, 'Reference not found.');
     if (row.status !== 'published' && level !== 'full') throw fail(403, 'Only published references can be turned into slides.');
+    if (erasureHeld(row)) throw fail(409, ERASURE_HOLD_REFUSED);
     if (!this.complete) throw fail(503, 'Slide generation is not available.');
     // The context is typed text: pseudonymised for the model, the slide text un-masked for the caller; the audit row
     // keeps only its length (it may name the prospect).
@@ -2307,6 +2339,7 @@ export class Library {
     if (!lane) throw fail(400, 'Choose a lane: manager or presales.');
     if (lane === 'manager' && !this.canManagerApprove(row, user)) throw fail(403, 'Only the trusted manager from directory or staffing can approve this lane.');
     if (lane === 'presales' && !this.canPresalesApprove(row, user)) throw fail(403, 'Only a verified bid/pre-sales reviewer can approve this lane.');
+    if (this.authoredCurrent(row, user)) throw fail(403, 'You wrote this revision. Another person decides it.');
     const decision = body.decision === 'request_changes' ? 'changes_requested' : body.decision === 'validate' ? 'approved' : '';
     if (!decision) throw fail(400, 'Choose validate or request_changes.');
     const note = str(body.note, 500);
@@ -2346,6 +2379,7 @@ export class Library {
     const row = this.row(id);
     if (!row || !sameTenant(row.tenant || row.state?.tenant, user.tenant, user.tenantEnforced === true)) throw fail(404, 'Reference not found.');
     if (!['admin', 'reviewer'].includes(user.role)) throw fail(403, 'Only a reviewer can reinstate a reference.');
+    if (erasureHeld(row)) throw fail(409, ERASURE_HOLD_REFUSED);
     const reinstated = acceptPublication(publicationTransition(row.state, { type: 'reinstated', id: row.id, mergedInto: row.merged_into || '' }), { id: row.id, event: 'reinstated' });
     if (!reinstated) throw fail(409, row.merged_into ? 'This reference was merged into another one.' : PUBLICATION_CHANGE_REFUSED);
     this.setState(row, reinstated.state, user.email, 'reinstated', '');
