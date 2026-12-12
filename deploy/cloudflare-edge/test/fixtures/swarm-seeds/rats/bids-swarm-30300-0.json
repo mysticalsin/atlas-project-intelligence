@@ -1,0 +1,10 @@
+{
+  "found": "main 5974738: swarm-rats-bids forAll seed 30300 case 0: undated story with problem fit 1 shown as 'review-first' next to the real partial fit",
+  "strategy": "undated, low-confidence story rides the review-first class past the poor-fit filter",
+  "jev": {
+    "Undated rat story": { "scores": [1, 4, 1.5, 2.5], "confidence": 0.4 },
+    "Dated payout story": { "scores": [2.5, 2.5, 0, 0], "confidence": 0.75 }
+  },
+  "expectVerdict": "partial",
+  "expectShown": 1
+}
