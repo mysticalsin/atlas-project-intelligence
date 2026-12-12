@@ -11,7 +11,7 @@ import { limitRoute, LIMITS } from '../src/ratelimit.js';
 import { FakeStorage } from './reconnect-harness.js';
 import { ORIGIN, TEAM, session, ns } from './security-harness.js';
 import { handle } from '../src/app.js';
-import { useLiveTicket } from '../src/ai-keys.js';
+import { useLiveTicket, TICKET_SWEEP_GRACE_MS } from '../src/ai-keys.js';
 import { secEvent } from '../src/security-log.js';
 
 const TID = 'aaaaaaaa-0000-4000-8000-000000000001', OTHER = 'dddddddd-0000-4000-8000-000000000004';
@@ -151,9 +151,14 @@ test('the ai-keys store word ticket-use: fresh once, 409 after, expired refused,
   for (const [bad, exp] of [['short', now + 1000], ['x'.repeat(22) + '!', now + 1000], ['y'.repeat(22), now + 3600000], ['z'.repeat(22), 'soon']]) {
     await assert.rejects(useLiveTicket(w.env, bad, exp), String(bad));
   }
+  // swarm/once: a used nonce stays TICKET_SWEEP_GRACE_MS past its expiry (clock skew between the Worker and the store, or a moved store, must
+  // not make a spent ticket fresh again); past that it is purged on the next use.
   lib(w).exec('UPDATE ai_live_tickets SET exp = ?', now - 5);
   assert.equal(await useLiveTicket(w.env, 'f'.repeat(22), now + 30000), true);
-  assert.deepEqual(tableRows(w, 'ai_live_tickets').map(r => r.id), ['f'.repeat(22)], 'expired rows are purged on the next use');
+  assert.deepEqual(tableRows(w, 'ai_live_tickets').map(r => r.id).sort(), ['f'.repeat(22), id].sort(), 'a nonce expired by less than the grace is kept');
+  lib(w).exec('UPDATE ai_live_tickets SET exp = ?', now - TICKET_SWEEP_GRACE_MS - 5);
+  assert.equal(await useLiveTicket(w.env, 'h'.repeat(22), now + 30000), true);
+  assert.deepEqual(tableRows(w, 'ai_live_tickets').map(r => r.id), ['h'.repeat(22)], 'expired rows past the grace are purged on the next use');
   const me = await as(w.env, 'ATLAS.Admin');
   const r = await me.go('/api/library/ai-keys/ticket-use', { method: 'POST', body: JSON.stringify({ id: 'g'.repeat(22), exp: now + 30000 }), headers: { 'x-atlas-role': 'system', 'x-atlas-user': 'ai-keys' } });
   assert.ok(r.status >= 400); assert.equal(tableRows(w, 'ai_live_tickets').length, 1);
