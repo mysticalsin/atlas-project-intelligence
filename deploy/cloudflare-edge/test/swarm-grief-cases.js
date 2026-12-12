@@ -96,7 +96,7 @@ function bodyFor(r, method, path) {
     [3, () => ({ body: JSON.stringify(hostileValue(r)) })],
     [1, () => ({ body: r.pick(['', '{', '{"a":', 'null', '[]', '"x"', '1', 'NaN', '{"__proto__":{"admin":true}}', '{"constructor":{"prototype":{"x":1}}}', '\u0000\u0001', '﻿{}', '{"a":1}{"b":2}', 'a=1&b=2', '<?xml version="1.0"?><a/>']) })],
     [1, () => ({ body: r.unicode(1, 200) })],
-    [1, () => ({ body: null, bodyRepeat: { chunk: r.pick(['{"a":"', 'x', '[', '{"localId":"l","reference":{"title":"']), times: r.pick([100000, 1100000, 5000000]) } })],
+    [1, () => { const chunk = r.pick(['{"a":"', 'x', '[', '{"localId":"l","reference":{"title":"']); return { body: null, bodyRepeat: { chunk, times: Math.ceil(r.pick([100000, 1100000, 5000000, 30000000]) / chunk.length) } }; }],
     [1, () => ({ body: null })],
   ])();
 }
@@ -172,8 +172,9 @@ export function judge(step, res, ms, timeoutMs) {
   return null;
 }
 
+// A huge body is never held whole here either: it is written chunk by chunk (chunked transfer, no Content-Length), as a flooding client would.
 export function bodyOf(step) {
-  if (step.bodyRepeat) return Buffer.from(step.bodyRepeat.chunk.repeat(step.bodyRepeat.times));
+  if (step.bodyRepeat) { const { chunk, times } = step.bodyRepeat, per = Math.max(1, Math.floor(65536 / chunk.length)); return { repeat: Buffer.from(chunk.repeat(per)), count: Math.ceil(times / per) }; }
   return step.body == null ? null : Buffer.from(step.body);
 }
 
@@ -192,6 +193,11 @@ function send(base, { method, path, headers, body }, timeoutMs) {
     });
     const timer = setTimeout(() => { req.destroy(); finish({ error: 'timeout' }); }, timeoutMs);
     req.on('error', e => finish({ error: e.code || e.message }));
+    if (body && body.repeat) { // flood: write with backpressure, stop when the server answers or the socket goes
+      let left = body.count, stopped = false; req.on('response', () => { stopped = true; }); req.on('error', () => { stopped = true; });
+      const pump = () => { while (left > 0 && !stopped) { left--; if (!req.write(body.repeat)) { req.once('drain', pump); return; } } req.end(); };
+      pump(); return;
+    }
     if (body) req.write(body);
     req.end();
   });
@@ -218,7 +224,9 @@ export async function runCase(base, kase, { timeoutMs = 10000, csrfCache = new M
     else if (step.csrf !== 'none' && step.csrf !== 'auto') headers['X-Atlas-CSRF'] = safeHeader(step.csrf);
     const path = step.path.replaceAll('{id}', lastId || HEX32);
     const body = bodyOf(step);
-    if (body && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) headers['Content-Length'] = String(body.length);
+    if (body && !body.repeat && !Object.keys(headers).some(k => k.toLowerCase() === 'content-length')) headers['Content-Length'] = String(body.length);
+    // node:http does not chunk a DELETE, OPTIONS or TRACE body by default (it would go out unframed and read as a second request): say so.
+    if (body && body.repeat) headers['Transfer-Encoding'] = 'chunked';
     const t0 = Date.now();
     const results = await Promise.all(Array.from({ length: Math.max(1, step.repeat || 1) }, () => send(base, { method: step.method, path, headers, body }, timeoutMs)));
     const ms = Date.now() - t0;

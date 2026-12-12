@@ -219,7 +219,25 @@ async function toRequest(req, body) {
   if (user) headers.set('cf-access-jwt-assertion', await tokenFor(user, role));
   // A GET or HEAD body is dropped: the Request constructor refuses one (it would otherwise be a 500 before handle() runs).
   const bodyless = req.method === 'GET' || req.method === 'HEAD';
-  return new Request(url, { method: req.method, headers, body: !bodyless && body && body.length ? body : undefined });
+  return new Request(url, { method: req.method, headers, ...(!bodyless && body ? { body, duplex: 'half' } : {}) });
+}
+// The request body as a stream, the way the Workers runtime hands it over, so the Worker's own bounded readers decide how much is read
+// (buffering it here first held every flood whole in this process). Backpressure pauses the socket; drain() discards whatever the Worker
+// did not read, so node:http can answer without resetting a client that is still sending. null when the request carries no body.
+function bodyStream(req) {
+  if (req.method === 'GET' || req.method === 'HEAD' || !(Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'])) return { stream: null, drain: async () => { req.resume(); } };
+  let dropped = false;
+  const ended = new Promise(r => { req.once('end', r); req.once('close', r); });
+  const stream = new ReadableStream({
+    start(c) {
+      req.on('data', d => { if (dropped) return; c.enqueue(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)); if (c.desiredSize <= 0) req.pause(); });
+      req.once('end', () => { if (!dropped) try { c.close(); } catch { /* cancelled */ } });
+      req.once('error', e => { if (!dropped) try { c.error(e); } catch { /* cancelled */ } });
+    },
+    pull() { req.resume(); },
+    cancel() { dropped = true; req.resume(); },
+  }, { highWaterMark: 1 << 16, size: c => c.byteLength });
+  return { stream, drain: async () => { dropped = true; req.resume(); await ended; } };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -231,8 +249,9 @@ const server = http.createServer(async (req, res) => {
     // CONNECT, TRACE and TRACK cannot be a WHATWG Request (the constructor throws), so they cannot reach handle(): a 405 here, never a 500.
     // The body is read first: answering before it is consumed makes node:http reset the connection under a client still writing.
     if (/^(CONNECT|TRACE|TRACK)$/i.test(req.method)) { for await (const _ of req) { /* drain */ } stats.http.total++; stats.http.s4xx++; return json(res, 405, { error: 'Method not allowed.' }); }
-    const chunks = []; for await (const c of req) chunks.push(c);
-    const response = await handle(await toRequest(req, Buffer.concat(chunks)), env, PAGE, { waitUntil, log: () => {} });
+    const body = bodyStream(req);
+    const response = await handle(await toRequest(req, body.stream), env, PAGE, { waitUntil, log: () => {} });
+    await body.drain();
     stats.http.total++; stats.http[klass(response.status)]++;
     const out = {}; response.headers.forEach((v, k) => { out[k] = v; });
     res.writeHead(response.status, out); res.end(Buffer.from(await response.arrayBuffer()));
