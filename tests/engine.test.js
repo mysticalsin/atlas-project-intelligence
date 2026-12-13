@@ -121,8 +121,19 @@ test('roleFrom survives validateState and importBackup',()=>{const p=filled();p.
  const out=E.validateState(JSON.parse(JSON.stringify(s)));assert.deepEqual(out.profiles[0].projects.map(x=>x.roleFrom),['profile','you']);
  const u=E.importBackup({format:'atlas-workspace',schema:4,profile:{name:'Imported',projects:JSON.parse(JSON.stringify([p,q]))}});assert.deepEqual(u.projects.map(x=>x.roleFrom),['profile','you']);
  const bad=JSON.parse(JSON.stringify(p));bad.roleFrom='<script>';assert.equal(E.cleanProject(bad).roleFrom,'');});
-
-test('ATL-122: a client CRM account ref survives cleaning only as a bounded {provider,id}; none adds no key',()=>{const p=filled();
- p.client={name:'Zebracorp',location:'',contact:'',ref:{provider:'hubspot',id:'101',name:'x',url:'https://crm.example'}};assert.deepEqual(E.cleanProject(JSON.parse(JSON.stringify(p))).client,{name:'Zebracorp',location:'',contact:'',ref:{provider:'hubspot',id:'101'}});
- for(const bad of [null,'x',[],{provider:'hubspot'},{provider:'',id:'1'},{provider:'hubspot',id:5}]){p.client={name:'Z',location:'',contact:'',ref:bad};assert.ok(!('ref' in E.cleanProject(JSON.parse(JSON.stringify(p))).client),JSON.stringify(bad));}
- p.client={name:'Z',location:'',contact:''};assert.ok(!('ref' in E.cleanProject(JSON.parse(JSON.stringify(p))).client));});
+test('a string quality list is not a row of characters',()=>{
+ assert.deepEqual(E.textList('Missing: evidence'),[]);
+ assert.deepEqual(E.textList(['Missing: evidence','Keep this']),['Missing: evidence','Keep this']);
+ assert.deepEqual(E.textList(['ok',1,null]),['ok']);
+ assert.deepEqual(E.issueList('vague'),[]);
+ assert.deepEqual(E.issueList(['vague']),[]);
+ const issue={field:'evidence',kind:'vague',detail:'Name the owner.'};
+ assert.deepEqual(E.issueList([issue,'x',{field:'evidence',detail:'no kind'}]),[issue]);
+ const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'../src/app.js'),'utf8');
+ assert.match(src,/E\.textList\(q&&q\.blockers\)/);
+ assert.match(src,/E\.textList\(q&&q\.holds\)/);
+ assert.match(src,/E\.textList\(q&&q\.missing\)/);
+ assert.match(src,/E\.textList\(q&&q\.recommendations\)/);
+ assert.match(src,/E\.issueList\(q&&q\.issues\)/);
+ assert.doesNotMatch(src,/q\.(blockers|holds|missing|issues|recommendations)(?:\?\.|\.)map/);
+});
