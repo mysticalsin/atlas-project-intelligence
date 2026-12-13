@@ -7,7 +7,7 @@ import { gapSystemBlock, gapNotes, gapStatus, gapGuidance, timePlan } from './ga
 import { Analyst, InterviewLedger } from './ledger.js';
 import { EnergyTurns, isEcho, Phrases, speakable } from './speech.js';
 import { EndMarker, parseReport, reportMessages } from './report.js';
-import { initialPlayback, playbackTransition, echoable, isPlaying } from './playback-machine.js';
+import { initialPlayback, playbackTransition, echoable, isPlaying, ECHO_WINDOW } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
 import { LANGUAGES, normalize, spokenFor, languageNote, GREETINGS, WELCOME_BACK, FILLERS, unfinished } from './languages.js';
 import { DEFAULT_V0, VOICE_ALLOWLIST, validate, assemble, productionTalker, hashConfig } from './interaction.js';
