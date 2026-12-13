@@ -525,7 +525,7 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
             disallowed.append(rel)
         if p.name == '.env' or (p.name.startswith('.env.') and p.name != '.env.example'):
             disallowed.append(rel)
-        if p.name == '.dev.vars':
+        if p.name == '.dev.vars' or p.name.startswith('.dev.vars.'):  # Wrangler also reads .dev.vars.<env>
             disallowed.append(rel)
         if any(is_git_metadata_component(x) or x in ('data', 'vault', 'knowledge-vault', 'secrets', 'credentials', 'backups', '.venv', '__pycache__') for x in p.parts):
             disallowed.append(rel)

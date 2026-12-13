@@ -1353,6 +1353,20 @@ def test_release_hygiene_refuses_dev_vars(tmp_path):
     assert '.env.example' not in by_name['release-hygiene']['detail']
 
 
+def test_release_hygiene_refuses_per_environment_dev_vars(tmp_path):
+    """Wrangler also reads .dev.vars.<env> files: each is a local secret file too."""
+    package = synthetic_package(tmp_path)
+    rel, data = 'deploy/cloudflare-edge/.dev.vars.staging', b'ATLAS_LOCAL_ONLY=synthetic\n'
+    manifest = json.loads((package / 'MANIFEST.json').read_text(encoding='utf-8'))
+    _write(package, rel, data)
+    manifest['files'].append({'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+    (package / 'MANIFEST.json').write_text(json.dumps(manifest), encoding='utf-8')
+    result = inspect(package, rebuild=False)
+    by_name = {c['name']: c for c in result['checks']}
+    assert by_name['release-hygiene']['pass'] is False
+    assert rel in by_name['release-hygiene']['detail']
+
+
 
 
 
