@@ -83,3 +83,11 @@ test('a zero ask limit returns one match, not the default page', async () => {
   assert.equal(await askCount(lib, 1), 1);
   assert.equal(await askCount(lib, 2), 2);
 });
+
+test('a whitespace, array, object or boolean limit is not a number: it stays at the default six', async () => {
+  const { resultLimit } = await import('../src/ask.js');
+  for (const v of ['  ', '\t', [], {}, true, false]) assert.equal(resultLimit(v), 6, JSON.stringify(v));
+  assert.equal(resultLimit('3'), 3);
+  assert.equal(resultLimit(0), 1);
+  assert.equal(resultLimit('0'), 1);
+});

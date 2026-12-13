@@ -24,10 +24,10 @@ const NOTE = { empty_library: 'No references are available to you yet.', none: '
 const UNFLOORED = Object.freeze({ semantic: -Infinity, lexical: -Infinity });
 const norm = s => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-// Missing or blank stays at the default of six. A finite number, including zero,
+// Missing, blank or not a number or numeric text stays at the default of six. A finite number, including zero,
 // is rounded and then clamped to 1..8.
 export function resultLimit(value) {
-  if (value === undefined || value === null || value === '') return 6;
+  if (typeof value === 'string' ? !value.trim() : typeof value !== 'number') return 6;
   const n = Number(value);
   if (!Number.isFinite(n)) return 6;
   return Math.max(1, Math.min(8, Math.round(n)));
