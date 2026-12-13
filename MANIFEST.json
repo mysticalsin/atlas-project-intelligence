@@ -627,23 +627,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 1088706,
-      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
+      "bytes": 1089496,
+      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 1088706,
-      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
+      "bytes": 1089496,
+      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 1088706,
-      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
+      "bytes": 1089496,
+      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 1088706,
-      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
+      "bytes": 1089496,
+      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
     },
     {
       "path": "CLAUDE.md",
@@ -1063,7 +1063,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 147,
-      "sha256": "04b1718306654395090f7a5e125041b6865ac4e82c3ae9ad55424d82930ce56b"
+      "sha256": "eae472ef2226acd3110cff828f0ddbdde76a2127d33613130e9d11d065bb6ad7"
     },
     {
       "path": "deploy/cloudflare-edge/generated/WASM_SHA256.txt",
@@ -1253,7 +1253,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "15a4d21c058e2c46f8ae6d871227d5d171d2c33212151c1fbe17c738082891f4"
+      "sha256": "68cedeb1aa66f5e1d1b5e61f36a142e0196e73eed7c8575097cbf1c75e1041b5"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -1327,8 +1327,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/jev.js",
-      "bytes": 4441,
-      "sha256": "9873d772702a875e7139c6eecf964a8e39e3c0b431bc8a9c541987be225ab52c"
+      "bytes": 4586,
+      "sha256": "26df8d0393137b5fdd51356ad4e68aa25325fc5c656c5214ec72096dc09c0492"
     },
     {
       "path": "deploy/cloudflare-edge/src/journey.js",
@@ -1422,8 +1422,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/operate.js",
-      "bytes": 22399,
-      "sha256": "2a464ede6ed162925ea20d585df1f2b18298df98bc24a6d5e80acb8ff04b71c2"
+      "bytes": 22656,
+      "sha256": "05a7ee067fba482d372aa290d73b364d2d39387baa1447870a6d095ea78f039d"
     },
     {
       "path": "deploy/cloudflare-edge/src/outreach.js",
@@ -1477,8 +1477,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/rating.js",
-      "bytes": 41498,
-      "sha256": "6f394307dcdc3075cd68d89b037266f2bd31488e878fccbc5001171b20afe669"
+      "bytes": 41790,
+      "sha256": "af719f1c9d9373301e50f61098d96ebeb3815330628f0c1c984d5228afa531df"
     },
     {
       "path": "deploy/cloudflare-edge/src/registry-routes.js",
@@ -2461,6 +2461,11 @@
       "sha256": "2e0f10aab464ebb5e0f27504504bae5977cbef3a53ef32d17b57569d7c375087"
     },
     {
+      "path": "deploy/cloudflare-edge/test/jev-margin.test.js",
+      "bytes": 1481,
+      "sha256": "72d84841cdbc781f1b093a06450a94182d73df5665803051d443fda1a9fec882"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/jev.test.js",
       "bytes": 4453,
       "sha256": "ddcbd3b0660e6e9bd3d1d717334d1fdfb747b5f533b54fe179be2f2fe676ebfd"
@@ -2719,6 +2724,11 @@
       "path": "deploy/cloudflare-edge/test/ratelimit.test.js",
       "bytes": 11282,
       "sha256": "efec97926ea4531838e6608ba43527398e6184e6c7730b6c5891f0ed05af1a69"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/rating-field-guard.test.js",
+      "bytes": 3501,
+      "sha256": "6a8fb7b9407d39e27409bdefabccff978cffd0a9a531def49c125eed973d9c5b"
     },
     {
       "path": "deploy/cloudflare-edge/test/rating.test.js",
@@ -3259,6 +3269,11 @@
       "path": "deploy/cloudflare-edge/test/teams.test.js",
       "bytes": 34291,
       "sha256": "2eda220baf26a6005f4c1809cfedc2389dbe00524db47ab0fd1c7102cea1573e"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/telemetry-retain-days.test.js",
+      "bytes": 2336,
+      "sha256": "c03c62575c065166b7ff08d3e0dac84d57c88d7a8591468aa7f3ca76a6335b74"
     },
     {
       "path": "deploy/cloudflare-edge/test/tenant-migration.test.js",
@@ -4547,13 +4562,13 @@
     },
     {
       "path": "src/docx.js",
-      "bytes": 15265,
-      "sha256": "2116e4009ea56999e33b14d9a62f3c12c0a2460919e4c9a546fa5fe3ff083d32"
+      "bytes": 15277,
+      "sha256": "2324acab96235ba2ea4ce8244d5bd69066c34bdfc722144fb3d5530583c6ec1e"
     },
     {
       "path": "src/engine.js",
-      "bytes": 34110,
-      "sha256": "41241546377d7ca7014946807f74931ec7626a6a0a0c17818ed244a7140761c0"
+      "bytes": 34667,
+      "sha256": "4571b6e89c38810dd97d659fda670cdcbaba07ff9a7c4b7087125993ebafcfbd"
     },
     {
       "path": "src/erasure-machine.js",
@@ -4617,8 +4632,8 @@
     },
     {
       "path": "src/pptx.js",
-      "bytes": 12808,
-      "sha256": "194a47a5c0ad487d7f4b5ec241b6b277e9b17ceaa277bfc15b482597ec890133"
+      "bytes": 13029,
+      "sha256": "dd2bfd9d5f227eda9f5d076ebd47c712aec270e089de05009284845bf8986e41"
     },
     {
       "path": "src/profile-core.js",
@@ -4856,6 +4871,11 @@
       "sha256": "5e3abc1f50fe34feed11cc23a3e93518c3a18b8c5fd972c8a6c43189627faf35"
     },
     {
+      "path": "tests/docx-xml-chars.test.js",
+      "bytes": 3790,
+      "sha256": "bc2b5511e611ba6b645a590aaf5dd2215fb0fbdd06d74be6c2b6ea22e01677e0"
+    },
+    {
       "path": "tests/engine.test.js",
       "bytes": 23461,
       "sha256": "782a48f1d0c82ec25a09d39fb41a87452b9b20125ad1b599338a3e2d5ecd25e7"
@@ -4994,6 +5014,11 @@
       "path": "tests/page_harness.py",
       "bytes": 2134,
       "sha256": "1c286c7286d9709e25f0fed60574391a66dd1346a0fff513b8cba13fcdde6a0c"
+    },
+    {
+      "path": "tests/pptx-draft-warning.test.js",
+      "bytes": 2767,
+      "sha256": "0b5f0b33ba4293a52e9b38e77647e2448f8ea38755e839e2697d6df45d1f597a"
     },
     {
       "path": "tests/pptx.test.js",
@@ -5309,6 +5334,11 @@
       "path": "tests/upstream-source-check.json",
       "bytes": 432,
       "sha256": "4e34cbb62d7326ca21a8e6f0eb04304051832144fec1824574a9f6d3b3eb5dcf"
+    },
+    {
+      "path": "tests/validation-email-client.test.js",
+      "bytes": 2399,
+      "sha256": "708a7bc2573eb51ca39e5d817d9e41b253df276ba6ac421bc822be2258e84a73"
     },
     {
       "path": "tests/voice-client-playback.test.js",
