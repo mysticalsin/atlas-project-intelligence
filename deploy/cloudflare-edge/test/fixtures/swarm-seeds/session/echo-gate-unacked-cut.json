@@ -1,0 +1,119 @@
+{
+ "name": "a barge-in on wall-clock-paced audio must not project her echo seconds ahead",
+ "finding": "echo_gate_overreach",
+ "story": "Without playback reports, playedMs stays 0, so a cut projected her unplayed lead as everything sent of the reply (1326 ms) although the wall clock had already played most of it. doneAt landed 1.3 s in the future and the consultant's next onset, 4 s after anything of hers played, was judged possible echo.",
+ "origin": "genCase, swarm seed 9100, case 83",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 11.7,
+   "detail": "gate {\"phase\":\"tail\",\"everAcked\":false,\"doneAt\":612192,\"tailS\":0.2,\"resumedAt\":277440}, began at mic byte 558720 (11.70 s), last played at 337920 (7.04 s), ackStalled true, dropped 0 ms, stranded in the browser 0 ms, agent-2 played 0 of 1374 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 120,
+  "speakingLimit": 30,
+  "capture": true,
+  "admin": false,
+  "french": false,
+  "memory": "none",
+  "gap": false,
+  "turnModel": "mixed",
+  "acks": {
+   "mode": "none"
+  },
+  "echo": 0.047,
+  "msPerChar": 17,
+  "frameBytes": 960,
+  "healAt": 37,
+  "script": [
+   {
+    "kind": "speak",
+    "at": 2.186,
+    "dur": 2.245,
+    "amp": 0.498
+   },
+   {
+    "kind": "speak",
+    "at": 6.999,
+    "dur": 1.45,
+    "amp": 0.19
+   },
+   {
+    "kind": "speak",
+    "at": 9.83,
+    "dur": 0.202,
+    "amp": 0.168
+   },
+   {
+    "kind": "speak",
+    "at": 11.634,
+    "dur": 1.809,
+    "amp": 0.436
+   },
+   {
+    "kind": "speak",
+    "at": 14.498,
+    "dur": 0.38,
+    "amp": 0.456
+   },
+   {
+    "kind": "speak",
+    "at": 16.684,
+    "dur": 3.66,
+    "amp": 0.468
+   },
+   {
+    "kind": "halt",
+    "at": 28.19,
+    "dur": 1.846
+   },
+   {
+    "kind": "speak",
+    "at": 28.497,
+    "dur": 2.446,
+    "amp": 0.332
+   },
+   {
+    "kind": "speak",
+    "at": 31.913,
+    "dur": 0.255,
+    "amp": 0.35
+   }
+  ],
+  "stt": {
+   "list": [
+    "ok",
+    "ok",
+    "ok",
+    "french",
+    "ok"
+   ]
+  },
+  "talker": {
+   "list": [
+    "hang",
+    "endq"
+   ]
+  },
+  "tts": {
+   "list": []
+  },
+  "analyst": {
+   "list": [
+    "fail",
+    "ok",
+    "fail",
+    "hang",
+    "ok",
+    "ok"
+   ]
+  },
+  "report": {
+   "list": [
+    "ok",
+    "fail"
+   ]
+  }
+ }
+}

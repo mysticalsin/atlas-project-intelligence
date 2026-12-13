@@ -1,0 +1,165 @@
+{
+ "name": "a playback report about another item must not mark her acknowledgements level",
+ "finding": "echo_gate_overreach",
+ "story": "A browser that sends no playback reports is paced by the wall clock. One report about an item that is not the one being sent (an unknown or older item id) cleared ackStalled and moved the gate from playing_unacked to playing_acked between her last chunk and wallclock_done; with no reports to come it never left playing_acked, and later onsets were judged possible echo.",
+ "origin": "genCase, swarm seed 4242, case 258",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 13.48,
+   "detail": "gate {\"phase\":\"playing_acked\",\"everAcked\":true,\"doneAt\":0,\"tailS\":0.2,\"resumedAt\":3840}, began at mic byte 644160 (13.48 s), last played at 86400 (1.80 s), ackStalled false, dropped 0 ms, stranded in the browser 0 ms, agent-1 played 0 of 672 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 150,
+  "speakingLimit": 30,
+  "capture": true,
+  "admin": true,
+  "french": false,
+  "memory": "none",
+  "gap": false,
+  "turnModel": "sure",
+  "acks": {
+   "mode": "none"
+  },
+  "echo": 0,
+  "msPerChar": 6,
+  "frameBytes": 960,
+  "healAt": 41,
+  "script": [
+   {
+    "kind": "client",
+    "at": 4.548,
+    "msg": "staleAck"
+   },
+   {
+    "kind": "speak",
+    "at": 5.348,
+    "dur": 6.842,
+    "amp": 0.269
+   },
+   {
+    "kind": "client",
+    "at": 12.743,
+    "msg": "bogusAck"
+   },
+   {
+    "kind": "speak",
+    "at": 13.406,
+    "dur": 0.111,
+    "amp": 0.278
+   },
+   {
+    "kind": "speak",
+    "at": 14.103,
+    "dur": 2.078,
+    "amp": 0.459
+   },
+   {
+    "kind": "speak",
+    "at": 19.205,
+    "dur": 3.457,
+    "amp": 0.187
+   },
+   {
+    "kind": "client",
+    "at": 26.519,
+    "msg": "staleAck"
+   },
+   {
+    "kind": "client",
+    "at": 28.214,
+    "raw": "{\"type\":\"end\",\"x\":1}"
+   },
+   {
+    "kind": "speak",
+    "at": 30.667,
+    "dur": 0.61,
+    "amp": 0.157
+   },
+   {
+    "kind": "speak",
+    "at": 36.73,
+    "dur": 0.38,
+    "amp": 0.161
+   },
+   {
+    "kind": "speak",
+    "at": 40.85,
+    "dur": 2.433,
+    "amp": 0.175
+   }
+  ],
+  "stt": {
+   "list": [
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "parrot",
+    "ok",
+    "ok",
+    "french",
+    "ok"
+   ]
+  },
+  "talker": {
+   "list": [
+    "end",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "tts": {
+   "list": [
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "slow",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "analyst": {
+   "list": [
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "report": {
+   "list": [
+    "hang",
+    "ok"
+   ]
+  }
+ }
+}
