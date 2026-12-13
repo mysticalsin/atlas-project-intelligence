@@ -57,6 +57,29 @@ def literal_assignment(text: str) -> str:
     return text
 
 
+def has_unquoted_shell_syntax(text: str) -> bool:
+    """True when an unquoted, unescaped ; & | < > ( ) or $' appears: bash would run or parse it, this reader would not."""
+    quote = ''
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote:
+            if c == '\\' and quote == '"':
+                i += 2
+                continue
+            if c == quote:
+                quote = ''
+        elif c in '"\'':
+            quote = c
+        elif c == '\\':
+            i += 2
+            continue
+        elif c in ';&|<>()' or (c == '$' and text[i + 1:i + 2] == "'"):
+            return True
+        i += 1
+    return False
+
+
 def read_literal_env(path: Path) -> dict[str, str]:
     """Read a deliberately small .env grammar without executing shell code.
 
@@ -77,8 +100,11 @@ def read_literal_env(path: Path) -> dict[str, str]:
         if not match or '$(' in line or '${' in line or '`' in line:
             raise ValueError(f'Line {no}: use literal KEY=value assignments; shell evaluation is not supported.')
         key = match.group(1)
+        value_text = literal_assignment(line[line.find('=') + 1:])
+        if has_unquoted_shell_syntax(value_text):
+            raise ValueError(f"Line {no}: quote values that contain ; & | < > ( ) or $' (shell syntax is not evaluated); no value has been displayed.")
         try:
-            parts = shlex.split(literal_assignment(line[line.find('=') + 1:]), comments=False, posix=True)
+            parts = shlex.split(value_text, comments=False, posix=True)
         except ValueError:
             raise ValueError(f'Line {no}: invalid quoting; no value has been displayed.') from None
         if len(parts) > 1:

@@ -37,3 +37,29 @@ def test_a_word_after_an_attached_hash_is_rejected(tmp_path):
         read_literal_env(path)
     assert 'quote spaces' in str(error.value)
     assert line not in str(error.value)
+
+
+@pytest.mark.parametrize('line', [
+    'KEY=a;b',
+    'KEY=a&b',
+    'KEY=a|b',
+    'KEY=a<b',
+    'KEY=a>b',
+    'KEY=(a)',
+    'KEY=a)',
+    "KEY=$'x'",
+    'KEY=ok;touch x',
+])
+def test_unquoted_shell_syntax_in_a_value_is_rejected(tmp_path, line):
+    path = tmp_path / 'env'
+    path.write_text(line + '\n')
+    with pytest.raises(ValueError) as error:
+        read_literal_env(path)
+    assert 'shell syntax' in str(error.value)
+    assert line not in str(error.value)
+
+
+def test_quoted_or_escaped_shell_characters_and_comments_stay_literal(tmp_path):
+    path = tmp_path / 'env'
+    path.write_text('A="a;b|c"\nB=\'x&y\'\nC=a\\;b\nD=abc # not; a & command\n')
+    assert read_literal_env(path) == {'A': 'a;b|c', 'B': 'x&y', 'C': 'a;b', 'D': 'abc'}
