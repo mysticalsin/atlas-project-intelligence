@@ -627,23 +627,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 1089496,
-      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
+      "bytes": 1090621,
+      "sha256": "e6bb5a6887180107d716f8cad2e5880a4fba5c34161d24ead3bc0956ba48692e"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 1089496,
-      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
+      "bytes": 1090621,
+      "sha256": "e6bb5a6887180107d716f8cad2e5880a4fba5c34161d24ead3bc0956ba48692e"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 1089496,
-      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
+      "bytes": 1090621,
+      "sha256": "e6bb5a6887180107d716f8cad2e5880a4fba5c34161d24ead3bc0956ba48692e"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 1089496,
-      "sha256": "0f707a6169fdbf40c2d67acfb57bdf90a4e9196d812e21f94d3ab230af5fcc26"
+      "bytes": 1090621,
+      "sha256": "e6bb5a6887180107d716f8cad2e5880a4fba5c34161d24ead3bc0956ba48692e"
     },
     {
       "path": "CLAUDE.md",
@@ -1063,7 +1063,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 147,
-      "sha256": "eae472ef2226acd3110cff828f0ddbdde76a2127d33613130e9d11d065bb6ad7"
+      "sha256": "fd80ff68235135460b1c0f3633850af8a343931c59d74cfc08d947ee6d817754"
     },
     {
       "path": "deploy/cloudflare-edge/generated/WASM_SHA256.txt",
@@ -1253,7 +1253,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "68cedeb1aa66f5e1d1b5e61f36a142e0196e73eed7c8575097cbf1c75e1041b5"
+      "sha256": "9ce493ca20ae4e9a74c259169f9cf175d02fb8c1ff16ab254f060df984ec614b"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -1377,8 +1377,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 169386,
-      "sha256": "acb8ca5b8e0a7a38e7b7652305b29fe2310ca26191520f0d005e516876f9c9af"
+      "bytes": 169618,
+      "sha256": "db1cb745db322db37b6014b58193df44da50def2716498a33361960448910e22"
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
@@ -2757,8 +2757,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/reuse.test.js",
-      "bytes": 16440,
-      "sha256": "13aee4de1f56dfcfb1dc6f9bc6689defbd3e17bd80921e521559be223d33e725"
+      "bytes": 17147,
+      "sha256": "005e8320a59295c2314b2204c92d40e5dce785873c99ed3f33c7aa6c050c9a8d"
     },
     {
       "path": "deploy/cloudflare-edge/test/review-fixes-atl120.test.js",
@@ -4567,8 +4567,8 @@
     },
     {
       "path": "src/engine.js",
-      "bytes": 34667,
-      "sha256": "4571b6e89c38810dd97d659fda670cdcbaba07ff9a7c4b7087125993ebafcfbd"
+      "bytes": 35662,
+      "sha256": "a9e8c1e4ebecaa3b584068e30027215fd2224df3d66ed6d9cc47b05f3850692e"
     },
     {
       "path": "src/erasure-machine.js",
@@ -4632,8 +4632,8 @@
     },
     {
       "path": "src/pptx.js",
-      "bytes": 13029,
-      "sha256": "dd2bfd9d5f227eda9f5d076ebd47c712aec270e089de05009284845bf8986e41"
+      "bytes": 13159,
+      "sha256": "f29ffa34c52fdf82b6aad8d85d542bc0d94187216e61fd45ce8705ae05c9dbf6"
     },
     {
       "path": "src/profile-core.js",
@@ -5021,6 +5021,11 @@
       "sha256": "0b5f0b33ba4293a52e9b38e77647e2448f8ea38755e839e2697d6df45d1f597a"
     },
     {
+      "path": "tests/pptx-xml-chars.test.js",
+      "bytes": 1523,
+      "sha256": "790a479f0521f0d2c4a79b16d8f6fb68db0323a9df183e237c5aa88d70df0ab6"
+    },
+    {
       "path": "tests/pptx.test.js",
       "bytes": 1924,
       "sha256": "40768a7228cbc361e491b5c7fb14fa82d6313814bdd970d8a20d1301d64b9593"
@@ -5337,8 +5342,8 @@
     },
     {
       "path": "tests/validation-email-client.test.js",
-      "bytes": 2399,
-      "sha256": "708a7bc2573eb51ca39e5d817d9e41b253df276ba6ac421bc822be2258e84a73"
+      "bytes": 4758,
+      "sha256": "c06058c99a8d9f59970c9b4f9ea869fa8f7f3b751c54d250251a754c64e94b76"
     },
     {
       "path": "tests/voice-client-playback.test.js",
