@@ -53,3 +53,17 @@ test('a missing consent category does not delete a receipt from the day before',
     RETENTION.categories = saved;
   }
 });
+
+test('a consent category whose span is zero, negative or not a number is refused too, not a sweep up to now', () => {
+  const saved = RETENTION.categories;
+  try {
+    for (const bad of [{ days: 0 }, {}, { days: null }, { days: -1 }, { hours: 0, days: 0 }, { days: 'x' }, { hours: -5 }]) {
+      RETENTION.categories = saved.map((item) => (item.id === 'consent_receipts' ? { id: 'consent_receipts', ...bad } : item));
+      const r = sweep();
+      assert.equal(r.code, 'SQL_DOOR', JSON.stringify(bad));
+      assert.equal(r.left, 1, JSON.stringify(bad));
+    }
+  } finally {
+    RETENTION.categories = saved;
+  }
+});

@@ -348,6 +348,8 @@ function consentCutoff(now) {
   const category = find(RETENTION.categories, (item) => item.id === 'consent_receipts');
   if (category === null) throw Object.assign(fail(500, 'The consent cutoff is not a finite time.'), { code: 'SQL_DOOR' });
   const span = category && category.hours ? category.hours * 36e5 : ((category && category.days) || 0) * 864e5;
+  // A span of zero, below zero or not a number puts the cutoff at now or later: every receipt would go. Refuse it.
+  if (!(span > 0) || span === Infinity) throw Object.assign(fail(500, 'The consent retention period is not a positive time.'), { code: 'SQL_DOOR' });
   const parsed = parseDate(now);
   if (parsed == null) throw Object.assign(fail(500, 'The consent cutoff is not a finite time.'), { code: 'SQL_DOOR' });
   const ms = parsed - span;
