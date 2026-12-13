@@ -78,3 +78,14 @@ test('a small DNA reply is kept and its body is not cancelled', async () => {
   assert.equal(lib.rows('SELECT name FROM directory')[0].name, 'Ada Example');
   assert.equal(cancelled, 0);
 });
+
+test('every DNA reply the pull does not read (404, 401, 403, 500, 200 without JSON) cancels its body', async () => {
+  for (const [status, type] of [[404, 'application/json'], [401, 'application/json'], [403, 'application/json'], [500, 'text/html'], [200, 'text/html']]) {
+    const lib = library();
+    let cancelled = 0;
+    const fetcher = async () => new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([123, 125])); }, cancel() { cancelled += 1; } }),
+      { status, headers: { 'Content-Type': type } });
+    await quiet(() => profile.resolveProfile(lib, PULL, who(), {}, { fetcher }));
+    assert.equal(cancelled, 1, `HTTP ${status} ${type}: the body was left running`);
+  }
+});

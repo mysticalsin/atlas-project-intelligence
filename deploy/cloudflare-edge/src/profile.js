@@ -433,10 +433,12 @@ async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }
     const work = (async () => {
       const res = await fetcher(url, { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { Accept: 'application/json', [cfg.header]: env.DNA_API_KEY } });
       status = res.status;
-      if (res.status === 404) return store({ name: '', given_name: '', title: '', manager_name: '', manager_email: '' }, 'not_found'); // cached miss
-      if (res.status === 401 || res.status === 403) throw new Error(`DNA refused the key (HTTP ${res.status})`);
-      if (res.status !== 200) throw new Error(`HTTP ${res.status}`); // any 3xx is an error, never followed
-      if (!/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(res.headers.get('Content-Type') || '')) throw new Error('HTTP 200 without JSON');
+      // A reply the pull does not read is cancelled, so its body does not keep downloading (cursor #150 review).
+      const drop = () => { res.body?.cancel().catch(() => {}); };
+      if (res.status === 404) { drop(); return store({ name: '', given_name: '', title: '', manager_name: '', manager_email: '' }, 'not_found'); } // cached miss
+      if (res.status === 401 || res.status === 403) { drop(); throw new Error(`DNA refused the key (HTTP ${res.status})`); }
+      if (res.status !== 200) { drop(); throw new Error(`HTTP ${res.status}`); } // any 3xx is an error, never followed
+      if (!/^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(res.headers.get('Content-Type') || '')) { drop(); throw new Error('HTTP 200 without JSON'); }
       const text = await boundedText(res, DNA_MAX_BYTES);
       if (text === null) throw new Error('HTTP 200 larger than 64 KB');
       const data = JSON.parse(text), root = cfg.map.root ? walk(data, cfg.map.root) : data, at = k => cfg.map[k] ? walk(root, cfg.map[k]) : undefined;
