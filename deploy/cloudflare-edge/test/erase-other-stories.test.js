@@ -62,3 +62,15 @@ test('an address that only an earlier, non-object revision holds is erased', asy
 test('an erasure with nothing to remove still returns erased', () => {
   assert.equal(eraseMine(fresh(), person('ada@example.test'), SUBJ).erased, true);
 });
+
+test('a character whose lower case is longer (Turkish dotted I) does not shift the match off the address', async () => {
+  const lib = fresh();
+  const saved = await lib.upsert(person('kim@example.test'), {
+    localId: 'dotted',
+    reference: story('Dotted', { answers: ['İİ ada@example.test owned it.', 'İ ADA@example.test too.', '', '', '', ''] }),
+  });
+  eraseMine(lib, person('ada@example.test'), SUBJ);
+  const live = JSON.stringify(lib.row(saved.id).data).toLowerCase();
+  assert.equal(live.includes('ada@example.test'), false);
+  assert.equal(live.includes('a[') || live.includes(' a\\u'), false, 'no stray first letter is left');
+});

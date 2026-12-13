@@ -91,10 +91,13 @@ export function mentions(text, email) {
 }
 // Replaces one whole address. A longer address that merely contains it is left as it is.
 function replaceAddress(text, email, token) {
-  const src = String(text ?? ''), needle = String(email || '').toLowerCase();
+  // Fold ASCII letters only: a full toLowerCase() changes the length of some characters (U+0130 becomes two), which would
+  // shift every index after it off the address it found.
+  const fold = v => v.replace(/[A-Z]+/g, x => x.toLowerCase());
+  const src = String(text ?? ''), needle = fold(String(email || ''));
   if (!needle) return src;
   let out = '', from = 0;
-  const lower = src.toLowerCase();
+  const lower = fold(src);
   for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
     if (!mentions(src.slice(Math.max(0, at - 1), at + needle.length + 2), email)) continue;
     out += src.slice(from, at) + token;
