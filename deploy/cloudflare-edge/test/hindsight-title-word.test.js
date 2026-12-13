@@ -48,3 +48,15 @@ test('recall keeps an outcome that shares only the project title', async () => {
   assert.equal(texts.some(line => line.includes('Otherland')), false);
   assert.equal(JSON.stringify(got).includes('Zebracorp'), false);
 });
+
+test('a common word of the project title does not pull in an unrelated note', async () => {
+  const fake = fakeHindsight();
+  const call = (path, body) => fake('https://hindsight.local.invalid/v1/default/banks/atlas-y' + path, { method: 'POST', headers: { Authorization: 'Bearer local-hindsight-key', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  await call('/memories', { items: [
+    { document_id: 'pref', content: 'I like working with short questions.', tags: ['atlas', 'project:p-9'] },
+    { document_id: 'out', content: 'Claims backlog fell by a third.', tags: ['atlas', 'project:p-9'] },
+  ] });
+  const texts = (await (await call('/memories/recall', { query: 'Project "Claims pilot with Acme from this team"', tags: ['project:p-9'] })).json()).results.map(r => r.text);
+  assert.equal(texts.includes('Claims backlog fell by a third.'), true, texts.join('\n'));
+  assert.equal(texts.includes('I like working with short questions.'), false, texts.join('\n'));
+});

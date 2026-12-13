@@ -13,7 +13,7 @@ function at(state, instructions) {
   const path = /`([^`]+)`/.exec(String(instructions || ''))?.[1];
   // memories[0] is the same lookup as memories.0. Relevance questions use the bracket form.
   const keys = path ? path.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean) : null;
-  const v = keys ? keys.reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), state) : state;
+  const v = keys ? (keys.length ? keys.reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), state) : undefined) : state; // `.` names no key
   return typeof v === 'string' ? v : v === undefined ? '' : JSON.stringify(v);
 }
 // The demo shape of https://docs.typesafe.ai/confidence.md, extended to n options: (n × largest − 1) / (n − 1).

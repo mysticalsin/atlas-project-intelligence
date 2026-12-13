@@ -41,6 +41,14 @@ test('a bracket index is the memory text the noul rule scores', async () => {
   assert.equal(answers.empty.noul, 0.1);
 });
 
+test('a path that names no key is not the whole state', async () => {
+  const fake = fakeTypesafe({ key: KEY });
+  const res = await post(fake, { model: 'jev-latest', state: { a: 'x' }, questions: { dot: { type: 'noul', instructions: 'Is `.` set?' }, brackets: { type: 'noul', instructions: 'Is `[]` set?' } } });
+  const answers = (await res.json()).answers;
+  assert.equal(answers.dot.noul, 0.1);
+  assert.equal(answers.brackets.noul, 0.1);
+});
+
 test('jevRelevant keeps a non-empty preference asked as memories[0]', async () => {
   const fake = fakeTypesafe({ key: KEY });
   const memories = [

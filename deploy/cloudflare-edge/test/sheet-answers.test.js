@@ -38,3 +38,8 @@ test('a reply with no answer marker is kept whole, and an empty reply stays inco
   const empty = await draft('');
   assert.equal(empty.sections.value, TBD);
 });
+
+test('a plain reply with an A: line but no Q: line is kept whole', async () => {
+  const out = await draft('Option one is manual.\nA: Option two is automated.');
+  assert.equal(out.sections.value, 'Option one is manual.\nA: Option two is automated.');
+});

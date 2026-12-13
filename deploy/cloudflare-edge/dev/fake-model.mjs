@@ -4,10 +4,10 @@ import { lexical } from '../src/reuse.js';
 import { EXTRA_FAKES } from './fakes/index.mjs';
 const first = t => (String(t || '').split(/(?<=[.!?])\s/)[0] || '').slice(0, 200);
 // Sheet challenge replies are "Group\nQ: ...\nA: ..." blocks joined by a blank line.
-// Keep every line-start answer. A reply with no such marker is kept whole, so "Plan A:" is not cut.
+// Keep every line-start answer. A reply without Q: and A: lines is kept whole, so "Plan A:" is not cut.
 const challengeAnswers = ans => {
   const text = String(ans || '').trim();
-  if (!text || !/(?:^|\n)A:/.test(text)) return text;
+  if (!text || !/(?:^|\n)Q:/.test(text) || !/(?:^|\n)A:/.test(text)) return text; // answer blocks need a Q: line
   return [...text.matchAll(/(?:^|\n)A:[ \t]*([\s\S]*?)(?=\n\n[^\n]*\nQ:|$)/g)].map(m => m[1].trim()).filter(Boolean).join('\n');
 };
 const INDUSTRY = [[/energy|oil|gas|utility|power/i, 'Energy'], [/bank|finance|payment/i, 'Banking'], [/insur/i, 'Insurance'], [/telecom|operator|network/i, 'Telecom'], [/retail|shop/i, 'Retail']];

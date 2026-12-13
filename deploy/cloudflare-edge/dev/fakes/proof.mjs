@@ -7,12 +7,15 @@ const sentences = t => String(t || '').split(/(?<=[.!?])\s+|\n+/).map(s => s.tri
 const kindOf = s => /\b(sector|industry|insurer|insurance|bank|banking|energy|utility|retail|telecom)\b/i.test(s) ? 'sector' : /\b(certif\w*|iso|accredit\w*)\b/i.test(s) ? 'credential'
   : /\b(reduc\w*|cut|faster|improv\w*|outcome|result)\b/i.test(s) ? 'outcome' : /\b(budget|deadline|regulat\w*|within|constraint)\b/i.test(s) ? 'constraint' : 'capability';
 
+// A role title written as one ("CEO", "Head of Claims") wins over a lowercase one ("ceo") earlier in the brief.
+const ROLE = '\\b(COO|CFO|CIO|CTO|CEO|[Dd]irector of [A-Za-z]+|[Hh]ead of [A-Za-z]+)\\b';
+const buyerOf = input => (input.match(new RegExp(ROLE)) || input.match(new RegExp(ROLE, 'i')) || [''])[0];
 export function fake(system, input) {
   if (system.startsWith('You extract the proof requirements from a customer brief.')) {
     const all = sentences(input), wanted = all.filter(s => /\b(must|shall|need\w*|require\w*|experience|proof|proven|demonstrat\w*|reference)\b/i.test(s)).slice(0, 8);
     const find = re => all.find(s => re.test(s)) || '';
     return JSON.stringify({ requirements: wanted.map(s => ({ text: s.slice(0, 220), kind: kindOf(s), must: /\b(must|shall|required)\b/i.test(s) })),
-      customer: { problem: all[0] || '', buyer: (input.match(/\b(COO|CFO|CIO|CTO|CEO|[Dd]irector of [a-z]+|[Hh]ead of [a-z]+)\b/i) || [''])[0],
+      customer: { problem: all[0] || '', buyer: buyerOf(input),
         constraints: find(/\b(budget|deadline|regulat\w*|within|constraint)\b/i), desired_outcome: find(/\b(reduc\w*|faster|improv\w*|outcome|goal)\b/i) } });
   }
   if (system.startsWith('You judge which past project references prove the requirements of a bid.')) {

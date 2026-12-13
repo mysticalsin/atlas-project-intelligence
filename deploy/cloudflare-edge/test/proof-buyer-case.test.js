@@ -32,3 +32,10 @@ test('role titles keep the letters the brief used', () => {
   assert.equal(JSON.parse(fake(REQUIREMENTS_POLICY, plain)).customer.buyer, '');
   assert.equal(buyer('coordination office'), '');
 });
+
+test('a lowercase acronym earlier in the brief does not win over a role title written as a title', () => {
+  const brief = 'A regional insurer needs proven claims experience. The ceo asked for a reference. The Head of Claims owns the budget.';
+  assert.equal(JSON.parse(fake(REQUIREMENTS_POLICY, brief)).customer.buyer, 'Head of Claims');
+  const upper = 'A regional insurer needs proven claims experience. The CEO asked for a reference. The Head of claims owns the budget.';
+  assert.equal(JSON.parse(fake(REQUIREMENTS_POLICY, upper)).customer.buyer, 'CEO', 'the first title-cased match still wins');
+});
