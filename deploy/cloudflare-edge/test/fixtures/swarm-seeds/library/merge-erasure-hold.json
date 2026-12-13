@@ -1,0 +1,7 @@
+{
+ "finding": "A story held for the DPO after an erasure request could be merged into another story: the erased person's contribution, consultant entry and a sharedWith grant were copied into a live story.",
+ "invariant": "an erasure hold is the DPO's to decide: no reinstate, no merge, no return to eligibility",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"A","localId":"p0","v":0,"dt":1},{"op":"adminPublish","uk":"D","s":0,"test":false,"dt":1},{"op":"rate","uk":"A","s":0,"good":true,"dt":1},{"op":"create","uk":"B","localId":"p0","v":1,"dt":1},{"op":"erase","uk":"A","dt":1},{"op":"merge","uk":"R","s":1,"t":0,"dt":1}]
+}

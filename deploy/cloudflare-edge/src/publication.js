@@ -172,8 +172,12 @@ function applyDecided(prior, event) {
   const validation = { ...(prior.validation || {}), by: event.by || '', at: event.at || '', note: event.note || '', status: 'pending' };
   if (lane === 'manager') validation.managerDecision = decision;
   else validation.presalesDecision = decision;
-  if (validation.managerDecision === 'changes_requested' || validation.presalesDecision === 'changes_requested') validation.status = 'changes_requested';
-  else if (validation.managerDecision === 'approved' && validation.presalesDecision === 'approved') validation.status = 'validated';
+  // An approval never undoes an admin bypass (a publication or a test copy): the bypass stays until both lanes approve,
+  // a lane requests changes, or the story is revised. Before, one approval reset it to pending and unpublished the story.
+  const keepBypass = decision === 'approved' && prev.status === 'admin_bypass';
+  if (validation.managerDecision === 'approved' && validation.presalesDecision === 'approved') validation.status = 'validated';
+  else if (keepBypass) validation.status = 'admin_bypass';
+  else if (validation.managerDecision === 'changes_requested' || validation.presalesDecision === 'changes_requested') validation.status = 'changes_requested';
   return { ...prior, validation };
 }
 

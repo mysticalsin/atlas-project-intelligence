@@ -304,6 +304,19 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
 }
 
 // ---- erasure ----
+// X1 "validated" in the two-lane flow: on one revision (the trail restarts at 'created' and 'revised') both lanes stood approved
+// at once, or an admin published it (a test copy is not a publication). validate() logged a single 'validated' action before
+// 300416e and logs '<lane> approved' or '<lane> changes_requested' since, which the action check below never matched.
+function everValidated(lib, id) {
+  let manager = false, presales = false;
+  for (const a of lib.rows("SELECT action, detail FROM audit WHERE id = ? AND action IN ('created', 'revised', 'admin-publish-bypass', 'manager approved', 'manager changes_requested', 'presales approved', 'presales changes_requested') ORDER BY seq", id)) {
+    if (a.action === 'created' || a.action === 'revised') { manager = presales = false; continue; }
+    if (a.action === 'admin-publish-bypass') { if (a.detail !== 'test') return true; continue; } // a pseudonymised detail ('') counts: the safe side
+    if (a.action.startsWith('manager ')) manager = a.action === 'manager approved'; else presales = a.action === 'presales approved';
+    if (manager && presales) return true;
+  }
+  return false;
+}
 export function eraseMine(lib, user, subj, opts = {}) {
   privacy.ensure(lib);
   const tenant = requireTenant(user);
@@ -320,12 +333,18 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
     pending.push({ kind, entity, reason });
   };
   // X1 (red M5): a reference that was EVER shared (validated or published, cited in a bid, used or put into a one-pager) is held for the DPO even if its owner withdrew it first.
-  const heldReason = (r, s) => (r.status === 'published' || s.validation?.status === 'validated' ? 'published_reference'
+  // "Ever validated" reads the trail too, so an edit after validation (which resets the lanes) does not hide it (everValidated).
+  const heldReason = (r, s) => (r.status === 'published' || s.validation?.status === 'validated' || everValidated(lib, r.id) ? 'published_reference'
     : inBids(lib, r.id) || lib.rows("SELECT 1 AS x FROM audit WHERE id = ? AND action IN ('one-pager generated', 'used in bid', 'validated') LIMIT 1", r.id).length ? 'used_in_bid' : '');
-  // 1. references the person owns
+  // 1. references the person owns. A story already held for the DPO stays held (a repeated request never tombstones it behind the
+  // DPO), and it gets a new hold only when no hold for it is still pending.
   for (const r of lib.rows("SELECT id, status, state FROM refs WHERE owner = ? AND " + TENANT_SQL + " AND (merged_into IS NULL OR merged_into != 'erased')", email, tenant)) {
-    const s = parse(r.state, {}), reason = s.draft ? '' : heldReason(r, s);
-    if (reason) {
+    const s = parse(r.state, {}), held = s.erasure_pending_review, reason = held ? String(held.reason || 'published_reference') : s.draft ? '' : heldReason(r, s);
+    if (held) {
+      if (lib.rows("SELECT 1 AS x FROM erasure_holds WHERE kind = 'reference' AND entity = ? AND status = 'pending_dpo' AND " + TENANT_SQL + ' LIMIT 1', r.id, tenant).length) pending.push({ kind: 'reference', entity: r.id, reason });
+      else hold('reference', r.id, reason);
+      bump('referencesPendingReview'); touched.push(r.id);
+    } else if (reason) {
       lib.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...s, withdrawn: true, erasure_pending_review: { reason, at: now } }), r.id);
       lib.exec("UPDATE refs SET status = 'withdrawn' WHERE id = ?", r.id);
       lib.reindex(r.id);
@@ -351,6 +370,8 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
       return JSON.stringify(x);
     };
     const st = parse(r.state, {}); if (st.validation?.by === email) st.validation.by = token;
+    // A merge shares the keeper with the merged story's owner (state.sharedWith): that grant names the person too.
+    if (Array.isArray(st.sharedWith)) st.sharedWith = st.sharedWith.filter(e => !addresses.includes(String(e || '').trim().toLowerCase()));
     const rest = String(r.members).split(',').filter(m => m && m !== email).join(',');
     lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrub(r.data), JSON.stringify(st), rest ? ',' + rest + ',' : ',',
       r.manager_email === email ? '' : r.manager_email, r.updated_by === email ? token : r.updated_by, r.id);

@@ -9,7 +9,7 @@
 import { str, obj, fail, email as validEmail, rateLimit } from './util.js';
 import { pseudonymise, forAuthor, recordView, clientMatcher, safeSummary } from './scrub.js';
 import { snippetsOf, TOPIC_KEYS } from './snippets.js';
-import { RERANK_POLICY, parseRerankStrict, candidateCard, lexical, rankPool, retrievalOf } from './reuse.js';
+import { RERANK_POLICY, parseRerankStrict, candidateCard, lexical, rankPool, retrievalOf, reusable } from './reuse.js';
 import { SIM_FLOOR, STRONG } from './bids.js';
 import { winSignals } from './winloop.js';
 import { TENANT_ID } from './authz.js';
@@ -44,7 +44,7 @@ async function ask(lib, user, b) {
   // stories of that client, which the nearest 100 may not contain: that question reads the scan, as before.
   let qv = lib.vectors && lib.embed && !named.size ? await lib.embed(q.text).catch(() => null) : null;
   const near = qv ? await lib.vectorPool(user, qv) : null;
-  let pool = (near ? near.rows : lib.visibleRows(user)).filter(([r, level]) => r.status === 'published' || level === 'full');
+  let pool = (near ? near.rows : lib.visibleRows(user)).filter(reusable);
   if (named.size) {
     const theirs = pool.filter(([r, level]) => level === 'full' && named.has(norm(r.data.client?.name)));
     if (theirs.length) { pool = theirs; note = NOTE.filtered; }
