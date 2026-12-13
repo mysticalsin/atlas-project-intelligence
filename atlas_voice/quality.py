@@ -24,6 +24,18 @@ FIELDS = {
 NUMERIC = re.compile(r'(?<!\w)(?:\d+(?:[.,]\d+)?\s*(?:%|percent|hours?|minutes?|days?|million|[kmb]\b)|[$€£]\s*\d+)', re.I)
 UNCERTAIN = re.compile(r'\b(?:guess|roughly|about|approximately|estimate|not sure|maybe|think|probably)\b', re.I)
 UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b", re.I)
+# Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter, accented or not, may touch either side, so
+# "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit, while "5days" still has a unit.
+# re.A keeps case folding and \d to ASCII, as in JavaScript. Parity: deploy/cloudflare-edge/src/ledger.js (same letter class).
+CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F'
+def _cue(words): return re.compile(r'(?<![%s])(?:%s)s?(?![%s])' % (CUE_LETTER, words, CUE_LETTER), re.I | re.A)
+CUES = {
+    'measure': _cue('median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy'),
+    'before': _cue('before|baseline'), 'after': _cue('after|afterwards|pilot|later|production'),
+    'unit': _cue('minute|second|hour|day|percent|percentage|dollar|ticket|case|unit'),
+    'period': _cue('week|weekly|month|monthly|period|january|february|march|april|may|june|july|august|september|october|november|december'),
+    'population': _cue('cohort|sample|population|team|queue|ticket|case|observation|region'),
+}
 TO_TOPIC = {'problem':0,'stakes':0,'contribution':1,'intervention':2,'decision':2,'adoption':2,'outcome':3,'measurement':3,'evidence':4,'limitations':4,'customer_fit':5,'poor_fit':5}
 
 INTERVIEW_POLICY = '''You are ATLAS, Mantu's project-experience interviewer. Your job is to discover a defensible account of what happened, not to flatter, maximize claims, or fill a form.
@@ -106,13 +118,12 @@ class InterviewLedger:
     def measurement_gaps(self, active):
         """Wording cues for the next question, NEVER a measurement verifier."""
         text=' '.join(x['quote'] for x in active if x['field']=='measurement')
-        # Cues start a word ("accurate" is not a rate, "opportunity" not a unit, "steam" not a team). Parity: ledger.js.
         checks={
-            'measure': bool(re.search(r'\b(?:median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy)',text,re.I)),
-            'before/after': bool(re.search(r'\b(?:before|baseline)',text,re.I)) and bool(re.search(r'\b(?:after|pilot|later|production)',text,re.I)) and len(re.findall(r'\d+(?:[.,]\d+)?',text))>=2,
-            'unit': bool(re.search(r'\b(?:minute|second|hour|day|percent|dollar|ticket|case|unit)|%',text,re.I)),
-            'period': bool(re.search(r'20\d\d|\b(?:week|month|period|january|february|march|april|may|june|july|august|september|october|november|december)',text,re.I)),
-            'population': bool(re.search(r'\b(?:cohort|sample|population|team|queue|ticket|case|observation|region)',text,re.I)),
+            'measure': bool(CUES['measure'].search(text)),
+            'before/after': bool(CUES['before'].search(text)) and bool(CUES['after'].search(text)) and len(re.findall(r'\d+(?:[.,]\d+)?',text,re.A))>=2,
+            'unit': bool(CUES['unit'].search(text)) or '%' in text,
+            'period': bool(re.search(r'20\d\d',text,re.A)) or bool(CUES['period'].search(text)),
+            'population': bool(CUES['population'].search(text)),
         }
         return [k for k,v in checks.items() if not v]
 

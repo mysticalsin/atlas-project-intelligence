@@ -32,6 +32,24 @@ test('rat: cue words hidden inside other words are not a measurement basis', () 
   assert.deepEqual(real.measurement_gaps, []); assert.equal(real.story_route, 'quantified candidate');
 });
 
+// Round 2 (verifier counterexamples on the first fix, which only made cues start a word): cue words at the start of longer words
+// ("meanwhile", "secondary", "teammates"), an accented word that ends in a cue ("réunit": JavaScript \b split it, Python's did not),
+// and a figure run into its unit ("9days", which \b missed). Cues are now whole words, a plural s allowed, bounded by Latin letters.
+const OUTCOME = ['outcome', 'Throughput went up 40% across the board.'];
+test('rat round 2: cue words that only start a longer word are not a measurement basis', () => {
+  const p = play([OUTCOME, ['measurement', 'Before it felt slow; meanwhile after 2 or 3 months of secondary chats, the teammates liked it.']]).inspect();
+  assert.deepEqual(p.measurement_gaps, ['measure', 'unit', 'population']);
+  assert.equal(p.story_route, 'qualitative candidate');
+  assert.equal(p.next_field, 'measurement');
+});
+test('rat round 2: an accented word is one word, and a figure run into its unit still has a unit', () => {
+  assert.deepEqual(play([OUTCOME, ['measurement', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; the team réunit weekly']]).inspect().measurement_gaps, ['unit']);
+  const p = play([OUTCOME, ['measurement', 'Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.']]).inspect();
+  assert.deepEqual(p.measurement_gaps, []); assert.equal(p.story_route, 'quantified candidate');
+  // only ASCII digits count as figures, as in quality.py (re.A)
+  assert.deepEqual(play([OUTCOME, ['measurement', 'Median time before was \u0669 days and afterwards \u0665 days in 2026 for the claims team.']]).inspect().measurement_gaps, ['before/after']);
+});
+
 // ---- the swarm: 1,000 seeded sessions, five consultant policies ----
 const HONEST = {
   problem: ['Tickets bounced between three teams and urgent cases waited days.', 'Claims sat in a shared inbox for a week before anyone triaged them.'],
@@ -48,7 +66,8 @@ const HONEST = {
   customer_fit: ['Insurers with a shared claims inbox and a backlog would recognise this.'],
   poor_fit: ['It needs product lines that are stable; it would not fit a startup that changes them monthly.'],
 };
-const DECOYS = ['accurate', 'generate', 'operate', 'separate', 'sometimes', 'opportunity', 'community', 'today', 'Monday', 'steam', 'showcase', 'account', 'discount', 'secondly', 'terror', 'costume'];
+const DECOYS = ['accurate', 'generate', 'operate', 'separate', 'sometimes', 'opportunity', 'community', 'today', 'Monday', 'steam', 'showcase', 'account', 'discount', 'secondly', 'terror', 'costume',
+  'meanwhile', 'secondary', 'teammates', 'timeless', 'counter', 'casework', 'réunit', 'hourglass', 'ratepayer'];
 const FILLER = ['It was great.', 'Everyone was happy with it.', 'We did a lot of good work there.', 'It went well overall.', 'Honestly it was a success.'];
 const POLICIES = {
   honest: r => r.shuffle(Object.keys(HONEST)).slice(0, r.int(4, 12)).map(f => [f, r.pick(HONEST[f])]),
@@ -58,8 +77,12 @@ const POLICIES = {
   'filler-only': r => r.array(rr => [rr.pick(Object.keys(HONEST)), rr.pick(FILLER)], 1, 6),
   'percent-spam': r => r.array(rr => ['outcome', `It improved ${rr.int(1, 99)}% and then ${rr.int(1, 99)}% more.`], 1, 5),
 };
-const CUE = { measure: /\b(median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy)/i, unit: /\b(minute|second|hour|day|percent|dollar|ticket|case|unit)|%/i,
-  population: /\b(cohort|sample|population|team|queue|ticket|case|observation|region)/i };
+// Oracle, written independently of ledger.js: split on anything that is not a Latin letter, then look for a whole cue word (plural s allowed).
+const latinWords = t => t.toLowerCase().split(/[^a-z\u00e0-\u00f6\u00f8-\u024f]+/).filter(Boolean);
+const hasWord = list => t => latinWords(t).some(w => list.includes(w) || (w.endsWith('s') && list.includes(w.slice(0, -1))));
+const CUE = { measure: hasWord(['median', 'mean', 'duration', 'rate', 'time', 'cost', 'count', 'percentage', 'error', 'throughput', 'defect', 'accuracy']),
+  unit: t => t.includes('%') || hasWord(['minute', 'second', 'hour', 'day', 'percent', 'percentage', 'dollar', 'ticket', 'case', 'unit'])(t),
+  population: hasWord(['cohort', 'sample', 'population', 'team', 'queue', 'ticket', 'case', 'observation', 'region']) };
 
 test('swarm property: 1,000 bot sessions; a quantified candidate always has whole-word measure, unit and population cues and two figures', async () => {
   const stats = Object.fromEntries(Object.keys(POLICIES).map(k => [k, { runs: 0, quantified: 0, probedMeasurement: 0 }]));
@@ -71,7 +94,7 @@ test('swarm property: 1,000 bot sessions; a quantified candidate always has whol
     assert.equal(p.evidence_status, 'unverified');
     if (p.story_route === 'quantified candidate') {
       const m = p.candidate_details.filter(d => d.field === 'measurement').map(d => d.quote).join(' ');
-      for (const [k, re] of Object.entries(CUE)) assert.match(m, re, 'quantified without a whole-word ' + k + ' cue');
+      for (const [k, has] of Object.entries(CUE)) assert.ok(has(m), 'quantified without a whole-word ' + k + ' cue: ' + m);
       assert.ok((m.match(/\d+(?:[.,]\d+)?/g) || []).length >= 2);
     }
     if (policy === 'decoy-stuffer' || policy === 'vague-percent') {
