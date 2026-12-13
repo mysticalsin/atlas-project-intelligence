@@ -195,7 +195,7 @@ async function memoryApi(path,{method='GET',body}={}){const b=await bootInfo();i
 // The per-user memory switch (§3.4): true, false, or null when unknown (the server default is on, so the consent names memory).
 async function loadMemory(){const b=await bootInfo();if(!b.memory)return memoryOn=null;try{const r=await window.AtlasAuth.fetch('/api/memory/settings',{signal:AbortSignal.timeout(5000)});const d=await r.json().catch(()=>null);memoryOn=r.ok&&d&&typeof d.off==='boolean'?!d.off:null;}catch{memoryOn=null;}return memoryOn;}
 async function setMemory(on){await memoryApi('/settings',{method:'POST',body:{off:!on}});memoryOn=!!on;return memoryOn;}
-async function rememberInterview(p,transcript){try{const b=await bootInfo();if(!b.memory||p.sample||memoryOn===false||studioTest())return;const r=await memoryApi('/remember',{method:'POST',body:{localId:p.id,...window.AtlasProfileCore.modelProject(libraryPayload(p),p.roleFrom),conversation:String(transcript||'').slice(0,6000)}});if(r.stored)E.log(p,'Remembered privately for your next conversation');}catch{/* memory is best effort; the project is already saved */}}
+async function rememberInterview(p,transcript){try{const b=await bootInfo();if(!b.memory||p.sample||memoryOn===false)return;const r=await memoryApi('/remember',{method:'POST',body:{localId:p.id,...window.AtlasProfileCore.modelProject(libraryPayload(p),p.roleFrom),conversation:String(transcript||'').slice(0,6000)}});if(r.stored)E.log(p,'Remembered privately for your next conversation');}catch{/* memory is best effort; the project is already saved */}}
 async function renderMemoryPanel(){const b=await bootInfo(),panel=$('hindsightPanel');panel.hidden=!b.memory;if(!b.memory)return;$('connectionTest').hidden=b.libraryRole!=='admin';
  try{const m=await memoryApi('');$('memoryOn').checked=!m.off;memoryOn=!m.off;const title=id=>{const local=id.replace(/^project-/,'');const p=profile().projects.find(x=>x.id===local);return id.startsWith('project-')?(p?p.title:'A project from another device'):id.startsWith('conversation-')?'Conversation on '+id.replace(/^conversation-.*-(\d{4})(\d{2})(\d{2})\d+$/,'$1-$2-$3'):id;};
   setHTML($('memoryList'),((m.documents.length)?(frag(m.documents.map(d=>html`<li><span>${title(d.id)}${(d.memories!==null)?(html` <span class="tiny muted">· ${d.memories} memories</span>`):('')}</span><button class="quiet" data-forget="${d.id}">Forget</button></li>`))):(html`<li class="tiny muted">Nothing remembered yet.</li>`)||html``));
@@ -472,12 +472,12 @@ function voiceSnapshot(){
  const gap=pendingGap&&pendingGap.projectId===p.id?{gap:pendingGap.requestId,gapAlias:pendingGap.alias}:{};
  return {workspaceId:profile().id,project:data,display:{consultant:p.consultant,role:p.role},revision:E.simpleHash(JSON.stringify([p.answers,p.deferred])),...gap}; // voice notes only append to answers: other edits during a call must not block saving
 }
-// ATL-68: while the Studio has a sandbox test set (and the server allows it), nothing an interview produces is saved: the voice client skips these paths,
-// and the bridge refuses them as well, so a stray call cannot create a project, sync to the library or write private memory.
+// ATL-68: a Studio sandbox run saves nothing. Whether a run was a sandbox run is decided from the run itself (the voice client's own flag for the
+// run it started, and the server-set notes.sandbox), never from the live Studio key: a real interview whose notes arrive after the admin clicks
+// Try live is still saved. The voice client skips these paths for a sandbox run, and the bridge refuses them as well when it is told so.
 const SANDBOX_NOTE='Studio test: not saved to any project';
-function studioTest(){try{return bootCache?.studioSandbox===true&&/^[0-9a-f]{32}$/.test(sessionStorage.getItem('atlas.studio.testDraft')||'');}catch{return false;}}
-function autoSave(snapshot,sections,transcript,report,{mode='full',requestId,results}={}){
- if(studioTest())throw Error(SANDBOX_NOTE);
+function autoSave(snapshot,sections,transcript,report,{mode='full',requestId,results,sandbox=false}={}){
+ if(sandbox===true)throw Error(SANDBOX_NOTE);
  // Seamless end of interview: create the project when needed, attach notes, report, story draft and transcript. No click.
  // All or nothing: a failure removes a project created here, so a retry starts clean.
  if(blocked)throw Error('Editing is paused. Recover this workspace before saving the interview.');
@@ -517,8 +517,8 @@ function adoptProfileName(id){const p=state.profiles.flatMap(u=>u.projects).find
  if(p.consultant==='Consultant'||String(p.consultant).includes('@')){p.consultant=n;E.log(p,'Consultant name confirmed from your profile');save();render();}return syncToLibrary(p.id,{quiet:true});}
 const REPORT_KEYS=['context','contribution','approach','outcome','evidence','customer_relevance'];
 $('reportDialog').addEventListener('close',()=>{autoReport++;});
-window.ATLAS_VOICE_BRIDGE={context:voiceSnapshot,renderReport,autoSave,memoryState:()=>({on:memoryOn}),loadMemory,setMemory,restored:()=>rebuildP||Promise.resolve(0),gapConsumed:()=>{pendingGap=null;},scheduleAutoReport,showReport:id=>{switchView('projects');showReport(id);},enableSave:()=>{if(!persisted)enableStorage();},apply:(snapshot,sections,transcript,report=null)=>{
- if(studioTest())throw Error(SANDBOX_NOTE);
+window.ATLAS_VOICE_BRIDGE={context:voiceSnapshot,renderReport,autoSave,memoryState:()=>({on:memoryOn}),loadMemory,setMemory,restored:()=>rebuildP||Promise.resolve(0),gapConsumed:()=>{pendingGap=null;},scheduleAutoReport,showReport:id=>{switchView('projects');showReport(id);},enableSave:()=>{if(!persisted)enableStorage();},apply:(snapshot,sections,transcript,report=null,{sandbox=false}={})=>{
+ if(sandbox===true)throw Error(SANDBOX_NOTE);
  if(snapshot?.isNew){autoSave(snapshot,sections,transcript,report);return true;}
  applyNotes(snapshot,sections,report);save();render();return true;
 }};
