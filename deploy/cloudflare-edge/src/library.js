@@ -495,7 +495,14 @@ export const PUBLICATION_CHANGE_REFUSED = 'That publication change is not allowe
 // An erasure request holds a shared story for the DPO (subject-rights.js: withdrawn, erasure_pending_review), withdrawn from
 // processing until the DPO decides (erasure-holds/:id/resolve): no new revision, rating or slides, no reinstate, no merge.
 export const ERASURE_HOLD_REFUSED = 'This reference is held for the DPO after an erasure request.';
+// ref_people is complete when the 'people' flag holds this value. '1' (before the swarm library fix) meant complete for live
+// stories only: reindex dropped a merged-away story's rows. '2' means every stored story, merged-away ones included.
+const PEOPLE_READY = '2';
 const erasureHeld = row => !!row?.state?.erasure_pending_review;
+// A write built from `before` (read before an await) is still about the same content: not merged or erased, same revision,
+// and the same text and people. An erasure scrub changes the data or members in place without a new revision.
+const sameStory = (before, now) => !!now && !now.merged_into && now.revision === before.revision && now.members === before.members
+  && JSON.stringify(now.data) === JSON.stringify(before.data);
 const REVIEW_DAYS = 180; // references are due for an update six months after their last change
 
 // ATL-122: the optional link from the client to a CRM account. Lives inside `client`, so every path that masks or drops the client
@@ -869,7 +876,7 @@ export class Library {
       for (const q of cn.DDL) this.exec(q); // ATL-114
     });
     // A new database has nothing to index. An older one is indexed in chunks (backfillIndex) and read the old way until then.
-    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); });
+    if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'complete'")[0]) this.housekeeping('ref-index', () => { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', PEOPLE_READY); });
     if (!this.rows('SELECT 1 AS x FROM refs LIMIT 1')[0] && !this.rows("SELECT 1 AS x FROM ref_index_state WHERE name = 'names_complete'")[0]) this.housekeeping('ref-index', () => cn.markComplete(this)); // ATL-114
   }
 
@@ -1541,14 +1548,16 @@ export class Library {
     const complete = ids.length < limit;
     this.housekeeping('ref-index', () => {
       this.exec(IDX.mark, 'cursor', complete ? '' : ids[ids.length - 1]);
-      if (complete) { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', '1'); } // every story went through reindex, which writes ref_people
+      if (complete) { this.exec(IDX.mark, 'complete', '1'); this.exec(IDX.mark, 'people', PEOPLE_READY); } // every story went through reindex, which writes ref_people
     });
     if (complete) state.indexed = true;
     return { done: ids.length, complete };
   }
   // ATL-106: a database indexed before ref_people existed has 'complete' = 1 and no 'people' flag. This fills ref_people in resumable
   // chunks (the maintenance job 'ref-people'); until the flag is '1' erasure reads the stories the old way.
-  peopleReady() { return this.rows("SELECT value FROM ref_index_state WHERE name = 'people'")[0]?.value === '1'; }
+  // A database whose flag is '1' was indexed while reindex still dropped the rows of a merged-away story, so the index can miss
+  // a story that names the person: it is not trusted until the job has run again over every story (PEOPLE_READY).
+  peopleReady() { return this.rows("SELECT value FROM ref_index_state WHERE name = 'people'")[0]?.value === PEOPLE_READY; }
   backfillPeople(limit = 200) {
     if (this.peopleReady()) return { done: 0, complete: true };
     const after = this.rows("SELECT value FROM ref_index_state WHERE name = 'people_cursor'")[0]?.value || '';
@@ -1558,7 +1567,7 @@ export class Library {
     const complete = ids.length < limit;
     this.housekeeping('ref-index', () => {
       this.exec(IDX.mark, 'people_cursor', complete ? '' : ids[ids.length - 1]);
-      if (complete) this.exec(IDX.mark, 'people', '1');
+      if (complete) this.exec(IDX.mark, 'people', PEOPLE_READY);
     });
     return { done: ids.length, complete };
   }
@@ -1880,7 +1889,9 @@ export class Library {
   // kept for reuse (lastJev) even when its rating is dropped.
   storeRating(row, gen, quality, actor, lastJev = null) {
     const fresh = this.row(row.id);
-    if (!fresh || fresh.merged_into) return false;
+    // A hold or a scrub that landed while the rating ran wins: nothing about the pre-erasure text is stored or re-queued.
+    if (!fresh || fresh.merged_into || erasureHeld(fresh)) return false;
+    if (fresh.revision === row.revision && JSON.stringify(fresh.data) !== JSON.stringify(row.data)) return false;
     if (fresh.revision !== row.revision || (Number(fresh.state.ratingGen) || 0) > gen) {
       if (lastJev) this.recorded(() => {
         this.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...(this.columnState(fresh.id) || {}), lastJev }), fresh.id);
@@ -1989,7 +2000,8 @@ export class Library {
     // The awaits above let other writes in. If the story was erased, merged or revised meanwhile, this pass describes content
     // that is gone: nothing of it is written (the next rating indexes the new revision).
     const current = this.row(id);
-    if (!current || current.merged_into || current.revision !== row.revision || JSON.stringify(current.data) !== JSON.stringify(row.data)) return;
+    // A DPO hold changes neither the revision nor the data, and took the story out of Vectorize: it wins too.
+    if (!current || current.merged_into || erasureHeld(current) || current.revision !== row.revision || JSON.stringify(current.data) !== JSON.stringify(row.data)) return;
     const pidKey =String(row.data?.details?.projectId || '').toLowerCase();
     const others = near
       ? this.rows("SELECT id, title, data, state, embedding, tenant FROM refs WHERE merged_into IS NULL AND id != ? AND lower(COALESCE(tenant, '')) = ? AND id IN (SELECT value FROM json_each(?))", id, storyTenant,
@@ -2097,11 +2109,16 @@ export class Library {
     const plan = await this.revisionPlan({ ...user }, { id: keep.id, reference: k });
     if (typeof this.transactionSync !== 'function') throw fail(503, 'Atomic reference changes need storage.transactionSync.');
     this.recorded(() => {
+      // The await above lets an erasure in: a DPO hold, or a scrub in place (same revision number). Both are seen here, in
+      // the transaction, so the merge never writes the pre-erasure text, people or grants back.
+      const keepNow = this.row(keep.id), goneNow = this.row(gone.id);
+      if (erasureHeld(keepNow) || erasureHeld(goneNow)) throw fail(409, ERASURE_HOLD_REFUSED);
+      if (!sameStory(keep, keepNow) || !sameStory(gone, goneNow)) throw fail(409, 'This reference changed. Open it again.');
       this.writeStatus('UPDATE refs SET merged_into = ?, status = ?, state = ? WHERE id = ? AND revision = ? AND status = ? AND merged_into IS NULL',
         keep.id, moved.status, JSON.stringify(moved.state), gone.id, gone.revision, gone.storedStatus);
-      const sharedWith = [...new Set([...(keep.state.sharedWith || []), gone.owner].filter(Boolean))];
       const keptState = this.columnState(keep.id) || {};
-      this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keep.members || ',') + sharedWith.join(',') + ',', keep.id);
+      const sharedWith = [...new Set([...(keptState.sharedWith || []), gone.owner].filter(Boolean))];
+      this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keepNow.members || ',') + sharedWith.join(',') + ',', keep.id);
       this.reindex(gone.id);
       this.reindex(keep.id);
       this.touchVector(gone.id, 'delete');
@@ -2126,6 +2143,10 @@ export class Library {
     const source = JSON.stringify(m);
     const out = parseSlides(await this.complete([{ role: 'system', content: SLIDES_POLICY }, { role: 'user', content: JSON.stringify({ context: c.text || 'A general client presentation.', reference: m }) }]).catch(() => ''), source + ' ' + c.text);
     if (!out) throw fail(502, 'The slide writer did not produce usable text. Try again.');
+    // The slide model's await lets an erasure in: slides of a story held or scrubbed meanwhile are not returned.
+    const current = this.row(row.id);
+    if (erasureHeld(current)) throw fail(409, ERASURE_HOLD_REFUSED);
+    if (!sameStory(row, current)) throw fail(409, 'This reference changed. Open it again.');
     const d = row.data.details;
     this.log(id, user.email, 'slides generated', `context ${context.length} characters`);
     return { ...forAuthor(this, c.map, { authorText: c.text })(out), reference: { id, title: row.data.title, status: row.status, revision: row.revision }, facts: { industry: row.data.sector, country: d.country, timeline: d.start || d.end ? `${d.start || '?'} – ${d.end || 'ongoing'}` : d.duration, team: d.teamSize ? `${d.teamSize} people` : '', technologies: d.technologies.slice(0, 6) },
