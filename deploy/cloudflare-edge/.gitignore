@@ -1,4 +1,5 @@
 src/atlas.html
-test/fixtures/
+test/fixtures/*
+!test/fixtures/swarm-seeds/
 .wrangler/
 node_modules/
