@@ -240,7 +240,7 @@ Worker changes:
 | ATL-65 | Studio store and admin API (drafts, versions, pointer, triggers, audit) |
 | ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded. **Built** (`src/interaction-runtime.js`, see ATL-66 notes below) |
 | ATL-67 | Simulate, replay evaluation and publish gate |
-| ATL-68 | Sandbox live interview. **Built** (see ATL-68 notes below; no provider-verified run yet) |
+| ATL-68 | Sandbox live interview. **Built** (see the ATL-68 build notes above; no provider-verified run yet) |
 | ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |
 | ATL-70 | Voice and talker allowlists in the UI, and audition |
 | ATL-71 | Streaming aura-2 synthesis |
