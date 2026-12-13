@@ -4,8 +4,8 @@ shift: 5
 agent: claude-code
 updated: 2026-12-13 12:00 America/Toronto
 status: ready-for-review
-branch: cursor/batch-a (PR #183, base cursor/group-5)
-head: 2459bd04
+branch: cursor/batch-b (PR #184, base cursor/batch-a)
+head: 04a1fbf7
 ---
 
 # Handoff: ATLAS project intelligence
@@ -25,7 +25,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 
 ## Done this shift (2026-12-13)
 - Bucket A applied and reviewed by four independent reviewers; every finding fixed test-first (PR #183).
-- Bucket B (44 conflicting PRs) in progress on `cursor/batch-b` (from 8f679f21): 37 reworked by 6 parallel builders; #29, #30, #37, #41, #42, #49, #58 left for Tony (features, infra or policy).
+- Bucket B and C (47 PRs) on PR #184: 19 reworked in full, 7 in part, 20 for Tony's decision, 1 obsolete (#66); 3 high review findings fixed. Gates on 04a1fbf7 green (edge 2579/0 fail, root 556, pytest 624, 35 browser suites).
 
 ## Tests actually run
 - Per PR, in each PR body.
@@ -47,7 +47,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 1. PRs #182 then #183 (stacked): if CI fails, fix on that branch and regenerate `MANIFEST.json`. Tony merges #182, retarget #183 to main, Tony answers its three questions (#115, #118, #109) and merges.
 2. Tony's decisions: bounds erasure scope, DC-1, Studio config per tenant, voice gate lease, F9/F10, rats, PERF-5, D2/ATL-44, group 6. After bounds: rebase `swarm/bounds` (8f9a912), fix the privacy-log pseudonymisation regression and the PLATFORM_CLOCK false positive.
 3. Product gap: telemetry is purged only when an admin runs it, but the disclosure states a retention period. Decide: schedule it or change the disclosure.
-4. Bucket B/C on `cursor/batch-b`: collect builder branches, review, gates, PR stacked on #183. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
+4. PR #184 (bucket B/C), stacked on #183: retarget down the stack as each merges. Its body lists the 20 PRs needing Tony's decision. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
 5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
 
 ## Decisions made (don't relitigate)
