@@ -5,7 +5,7 @@
 // Teams card is sent only through a connected client (BLOCKED_EXTERNAL in this build), phone is always blocked.
 // Previews, cards and audit rows never carry client names (record masking; audit = kind and channel only).
 import { Library } from './library.js';
-import { str, email, obj, fail, uuidish } from './util.js';
+import { str, email, obj, fail, uuidish, slotStamp } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { neutralizeFormula } from './csvsafe.js';
 import { recordText, forOthers } from './scrub.js';
@@ -96,17 +96,10 @@ export function ensure(lib) {
 const parsed = t => { try { return obj(JSON.parse(t)); } catch { return {}; } };
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const isoDate = v => { const s = String(v ?? '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s ? s : ''; };
-// A matching digit pattern is not a calendar day. 31 February and 24:00 are not a meeting.
-function slotStamp(slot) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(slot || ''));
-  if (!m) return '';
-  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]), hour = Number(m[4]), minute = Number(m[5]);
-  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59) return '';
-  const probe = new Date(0);
-  probe.setUTCFullYear(year, month - 1, day);
-  probe.setUTCHours(0, 0, 0, 0);
-  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return '';
-  return m[1] + m[2] + m[3] + 'T' + m[4] + m[5] + '00';
+// Tomorrow at the same time. A stored slot that is not a real date (written before slots were checked) counts as no slot: start from now.
+export function snoozeSlot(slot, now) {
+  const base = slotStamp(slot) ? String(slot).slice(0, 16) : String(now).slice(0, 16);
+  return new Date(Date.parse(base + ':00Z') + 864e5).toISOString().slice(0, 16);
 }
 const originOf = ctx => { for (const v of [ctx.env?.ORIGIN, ctx.url?.href]) { try { const o = new URL(String(v)).origin; if (/^https?:\/\//.test(o)) return o; } catch { /* next */ } } return ''; };
 
@@ -642,8 +635,7 @@ export async function system(ctx) {
     const p = parsed(o.payload), origin = originOf(ctx);
     let slot = '';
     if (e.verb !== 'decline') {
-      const base = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(inv.slot || '') ? inv.slot.slice(0, 16) : now.slice(0, 16);
-      slot = new Date(Date.parse(base + ':00Z') + 864e5).toISOString().slice(0, 16);
+      slot = snoozeSlot(inv.slot, now);
     }
     try {
       return recorded(lib, () => {

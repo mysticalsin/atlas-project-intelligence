@@ -4,7 +4,7 @@
 // Confidential client details are visible only to the record's people and reviewers, and never reach a model.
 import { reviewReference, forModel, clientScrub, contactLead, READY_SCORE } from './review.js';
 import { searchText, cosine, lexical, TARGET_POLICY, parseTarget, RERANK_POLICY, parseRerankStrict, candidateCard, SLIDES_POLICY, parseSlides, INSIGHTS_POLICY, parseInsights, reusable } from './reuse.js';
-import { str, para, list, email, https, obj, fail } from './util.js';
+import { str, para, list, email, https, obj, fail, slotStamp } from './util.js';
 import { validCrmRef } from './connectors/index.js';
 // Model input from a record goes through recordView (other library clients, contacts and PII masked too); text a
 // user types is pseudonymised and the caller gets their own words back (WOW_SPEC §2.3).
@@ -2220,7 +2220,7 @@ export class Library {
     if (refId && !user && this.auditId(refId, tenant) !== refId) throw fail(404, 'Reference not found.');
     const dupe = this.rows("SELECT id FROM invitations WHERE lower(email) = ? AND reason = ? AND status IN ('open','scheduled') AND lower(project_id) = lower(?) AND reference_id = ? AND lower(COALESCE(tenant, '')) = ?", to, reason, pid, refId, tenant)[0];
     if (dupe) return this.rows('SELECT * FROM invitations WHERE id = ?', dupe.id)[0];
-    const id = this.newId(), slot = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(b.slot || '')) ? String(b.slot).slice(0, 25) : '';
+    const id = this.newId(), slot = slotStamp(b.slot) ? String(b.slot).slice(0, 25) : '';
     // 254 is the address ceiling in email(). A shorter cut stores a prefix erase cannot match.
     const source = str(b.source || actor, 255);
     if (source.length > 254) throw fail(400, 'The invitation source is too long.');
@@ -2291,7 +2291,7 @@ export class Library {
       });
     }
     const auditOn = storyOpen ? this.auditFor(user, keptRef, inv.tenant) : 'library';
-    if (action === 'schedule') { const slot = String(obj(body).slot || ''); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(slot)) throw fail(400, 'Pick a date and time.'); }
+    if (action === 'schedule') { const slot = String(obj(body).slot || ''); if (!slotStamp(slot)) throw fail(400, 'Pick a date and time.'); }
     return this.recorded(() => {
       if (action === 'schedule') this.exec(`UPDATE invitations SET slot = ?, status = 'scheduled' WHERE id = ? AND ${OPEN_INVITATION_SQL}`, String(obj(body).slot || '').slice(0, 25), inv.id);
       else if (action === 'dismiss') this.exec(`UPDATE invitations SET status = 'dismissed' WHERE id = ? AND ${OPEN_INVITATION_SQL}`, inv.id);

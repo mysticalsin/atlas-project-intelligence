@@ -34,3 +34,16 @@ export function rateLimit(lib, key, max, windowMs) {
   hits.push(now); map.set(k, hits);
   return true;
 }
+
+// A matching digit pattern is not a calendar day. 31 February and 24:00 are not a meeting.
+export function slotStamp(slot) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(slot || ''));
+  if (!m) return '';
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]), hour = Number(m[4]), minute = Number(m[5]);
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59) return '';
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  probe.setUTCHours(0, 0, 0, 0);
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return '';
+  return m[1] + m[2] + m[3] + 'T' + m[4] + m[5] + '00';
+}
