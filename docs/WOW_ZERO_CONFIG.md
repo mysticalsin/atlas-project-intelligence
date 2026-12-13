@@ -387,7 +387,7 @@ If any of these fails, use the push option (§5.4) or the export (§5.6). Nothin
 ### 5.4 DNA push (equal option; no inbound path into DNA, no new binding)
 
 - **Flow:** a DNA or HR job that Mantu IT runs POSTs directory rows to `POST /api/directory/push` on the Worker, with `Authorization: Bearer <DIRECTORY_PUSH_SECRET>`. This is the **same pattern as `/api/triggers`** (`app.js:98-104`): pre-Access, an Access bypass on that path only, a timing-safe comparison, and a forward to `LibraryStore` as role `system`.
-- **Body:** `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500]}`, at most 262,144 bytes. It reuses the directory import code (§5.6) with `source: 'dna'`. The final part replaces the older `dna` rows, subject to the shrink guard (§5.6). A final part numbered n applies only after parts 1 to n-1 of its batch have arrived; before that it answers 409 `PARTS_MISSING` and applies nothing.
+- **Body:** `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500]}`, at most 262,144 bytes. It reuses the directory import code (§5.6) with `source: 'dna'`. The final part replaces the older `dna` rows, subject to the shrink guard (§5.6). A final part numbered n applies only after parts 1 to n-1 of its batch have arrived; before that it answers 409 `PARTS_MISSING`, names the parts to send again and applies nothing (every earlier part when the batch lost its staging receipts in a tenant move).
 - **Gates:** `DIRECTORY_PUSH_SECRET` set and `DATA_MODE === 'production'`, or else 401 / `BLOCKED_EXTERNAL`. Only the approved columns are accepted, and unknown keys are rejected per row.
 - **Recommended to Mantu IT** as the default: DNA needs no internet-facing API, the job controls what leaves DNA, and ATLAS keeps no DNA credential.
 

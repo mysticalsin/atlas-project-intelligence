@@ -9,6 +9,8 @@
 //     D2 a final part delivered again after the batch was applied changes nothing.
 //     D3 a final part numbered n applies only after parts 1..n-1 of its batch arrived (none lost, none still in flight); then the batch is
 //        exactly one ordered delivery.
+//     D4 a batch whose part receipts were lost while it was staged (a tenant move does not copy directory_import_parts; a batch staged before
+//        the deploy that added them has none) still ends as exactly one ordered delivery once the sender resends the parts PARTS_MISSING names.
 // No network, no secret: the bearer values are synthetic.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -141,6 +143,38 @@ test('property D3: any earlier parts lost when the final part arrives: nothing a
   }, async plan => lostPartRun(plan), { seed: 0xd3, runs: 40 });
 });
 
+// D4 (verifier round 1, D1 across a tenant move): the first `movedAfter` parts are staged, then their receipts are lost (the move copies the
+// import record and the staged rows, not the receipts). The rest arrives in order; when the final part answers PARTS_MISSING, the sender resends
+// the parts the answer names, then the final part. The import record and the directory must equal one ordered delivery.
+export async function movedRun(plan) {
+  const one = ingress(), w = ingress();
+  const batch = 'e'.repeat(32), parts = plan.parts.map((n, k) => ({ batch, part: k + 1, final: k === plan.parts.length - 1, rows: ROWS(n).map(r => ({ ...r, email: `k${k}.${r.email}` })) }));
+  for (const p of parts) assert.equal((await one.push(p)).status, 200, 'one ordered delivery applies');
+  for (const p of parts.slice(0, plan.movedAfter)) assert.equal((await w.push(p)).status, 200);
+  w.q('DELETE FROM directory_import_parts'); // the move: receipts NOT_COPIED
+  for (const p of parts.slice(plan.movedAfter, -1)) assert.equal((await w.push(p)).status, 200);
+  let fin = await w.push(parts.at(-1));
+  if (fin.status === 409) {
+    assert.equal(fin.body.code, 'PARTS_MISSING', JSON.stringify(fin.body));
+    const named = String(fin.body.error).match(/missing part ([\d, ]+)\./)[1].split(',').map(x => Number(x.trim()));
+    for (const k of named) assert.equal((await w.push(parts[k - 1])).status, 200, `resend part ${k}`);
+    fin = await w.push(parts.at(-1));
+  }
+  assert.equal(fin.status, 200, JSON.stringify(fin.body));
+  const dir = x => x.q('SELECT key, source, name FROM directory ORDER BY key'), imp = x => x.q('SELECT batch, source, rows, rejected, state FROM directory_imports ORDER BY batch');
+  assert.deepEqual(imp(w), imp(one), 'D4: the import record equals one ordered delivery');
+  assert.deepEqual(dir(w), dir(one), 'D4: the directory equals one ordered delivery');
+}
+test('D4 verifier counterexample: part 1 (8 rows) staged, the tenant moves, the final part 2 (3 rows): the import record says 11 rows, not 19', async () => {
+  await movedRun({ parts: [8, 3], movedAfter: 1 });
+});
+test('property D4: receipts lost after any number of staged parts: once the named parts are resent, exactly one ordered delivery', async () => {
+  await forAll('push receipts lost', r => {
+    const parts = r.array(rr => rr.int(1, 8), 2, 5);
+    return { parts, movedAfter: r.int(1, parts.length - 1) };
+  }, async plan => movedRun(plan), { seed: 0xd4, runs: 30 });
+});
+
 // I2 under a crash: the object dies after the webhook's invitation committed and before its outreach rows did. Without a redelivery the
 // invitation must not be left without its Teams and email draft rows: the invitation and its rows commit together, or not at all.
 test('I2 crash: an invitation from a webhook is never left without its outreach rows when the object dies between them', async () => {
@@ -163,6 +197,6 @@ test('replay seeds: every saved ingress counterexample now holds', async () => {
   const dir = new URL('./fixtures/swarm-seeds/once/', import.meta.url);
   for (const f of readdirSync(dir).filter(x => /^ingress-.*\.json$/.test(x))) {
     const seed = JSON.parse(readFileSync(new URL(f, dir), 'utf8'));
-    if (seed.kind === 'push') await pushRun(seed.input); else if (seed.kind === 'push-lost') await lostPartRun(seed.input); else await triggerRun(seed.input);
+    if (seed.kind === 'push') await pushRun(seed.input); else if (seed.kind === 'push-lost') await lostPartRun(seed.input); else if (seed.kind === 'push-moved') await movedRun(seed.input); else await triggerRun(seed.input);
   }
 });

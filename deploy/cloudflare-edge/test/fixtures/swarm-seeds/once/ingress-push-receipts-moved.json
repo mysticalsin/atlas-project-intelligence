@@ -1,0 +1,8 @@
+{
+  "area": "ingress",
+  "kind": "push-moved",
+  "found": "swarm/once 95e8280, verifier D1 across a tenant move",
+  "invariant": "D4: a batch whose part receipts were lost while staged ends as one ordered delivery once the parts PARTS_MISSING names are resent.",
+  "counterexample": "Part 1 (8 rows) staged, the tenant moves (receipts not copied), final part 2 (3 rows) answers PARTS_MISSING; part 1 resent is counted again: the import record says 19 rows where one delivery says 11.",
+  "input": { "parts": [8, 3], "movedAfter": 1 }
+}

@@ -655,10 +655,27 @@ function importPart(lib, env, user, body, source) {
   // swarm/once: a final part numbered n applies only once parts 1..n-1 of its batch have arrived. A lost part, or one still in flight from a
   // pusher that sends in parallel, would otherwise remove its people silently (up to the 20% the shrink guard lets through). Nothing is
   // staged or applied; the sender delivers the missing parts, then the final part again.
+  // swarm/once round 2: a staged batch whose counts exceed what its receipts account for lost receipts while staging (a tenant move does not
+  // copy directory_import_parts; a batch staged before the deploy that added them has none). Its staged rows cannot be told apart by part, so
+  // resending a named part would count it twice: the batch is staged again from nothing and every earlier part is named.
   if (final && part > 1) {
-    const have = new Set(lib.rows('SELECT part FROM directory_import_parts WHERE batch = ? AND tenant = ? AND part < ?', batch, tenant, part).map(r => Number(r.part)));
-    const missing = Array.from({ length: part - 1 }, (_, i) => i + 1).filter(n => !have.has(n));
-    if (missing.length) { const err = fail(409, `This batch is missing part ${missing.join(', ')}. Send the missing parts, then the final part again.`); err.code = 'PARTS_MISSING'; throw err; }
+    const receipts = lib.rows('SELECT part, accepted, rejected FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, tenant);
+    const have = new Set(receipts.filter(r => Number(r.part) < part).map(r => Number(r.part)));
+    let missing = Array.from({ length: part - 1 }, (_, i) => i + 1).filter(n => !have.has(n));
+    if (missing.length) {
+      const counted = imp ? Number(imp.rows) + Number(imp.rejected) : 0;
+      const receipted = receipts.reduce((sum, r) => sum + Number(r.accepted) + JSON.parse(r.rejected).length, 0);
+      if (counted > receipted) {
+        lib.recorded(() => {
+          lib.exec("DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", 'staged:' + batch, tenant);
+          lib.exec('DELETE FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, tenant);
+          lib.exec("UPDATE directory_imports SET rows = 0, rejected = 0 WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", batch, tenant);
+          lib.log('directory', user.email, 'directory_import', `${source}: staged parts restaged, their receipts were missing`);
+        });
+        missing = Array.from({ length: part - 1 }, (_, i) => i + 1);
+      }
+      const err = fail(409, `This batch is missing part ${missing.join(', ')}. Send the missing parts, then the final part again.`); err.code = 'PARTS_MISSING'; throw err;
+    }
   }
   const stage = 'staged:' + batch, production = env.DATA_MODE === 'production';
   const done = lib.recorded(() => {
