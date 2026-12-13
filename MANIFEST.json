@@ -627,23 +627,23 @@
     },
     {
       "path": "ATLAS_Intelligence.html",
-      "bytes": 1086769,
-      "sha256": "ec8d9ae99bacb31283df14fcbf5d0291dbd3cb9b90cd8a95fdb2f6c7ac1c84f7"
+      "bytes": 1088706,
+      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
     },
     {
       "path": "ATLAS_Project_Intelligence.html",
-      "bytes": 1086769,
-      "sha256": "ec8d9ae99bacb31283df14fcbf5d0291dbd3cb9b90cd8a95fdb2f6c7ac1c84f7"
+      "bytes": 1088706,
+      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
     },
     {
       "path": "ATLAS_Voice.html",
-      "bytes": 1086769,
-      "sha256": "ec8d9ae99bacb31283df14fcbf5d0291dbd3cb9b90cd8a95fdb2f6c7ac1c84f7"
+      "bytes": 1088706,
+      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
     },
     {
       "path": "ATLAS_Voice_Studio.html",
-      "bytes": 1086769,
-      "sha256": "ec8d9ae99bacb31283df14fcbf5d0291dbd3cb9b90cd8a95fdb2f6c7ac1c84f7"
+      "bytes": 1088706,
+      "sha256": "b3c979c79b1bf6042bf1e3312014487980094af9ad431b1b7aff4067ef6f9c3b"
     },
     {
       "path": "CLAUDE.md",
@@ -837,8 +837,8 @@
     },
     {
       "path": "atlas_voice/quality.py",
-      "bytes": 19089,
-      "sha256": "7bf6cbaaa9bb51c87d28b672692b6fa9c4b8b83b08144686836c177a9992728a"
+      "bytes": 20151,
+      "sha256": "18c36f4eb672644e34f0f69f0da5d68abe715c7ec0a673d4faf11573190673be"
     },
     {
       "path": "atlas_voice/realtime.py",
@@ -887,8 +887,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/.gitignore",
-      "bytes": 55,
-      "sha256": "c56ac6698c28db00e27cd45c2fbbdba877bd3c8c2b6e2a368254932396bb4dc3"
+      "bytes": 84,
+      "sha256": "eb08f406758a7c69ca6ecd42d5a1a9d8201b4b54e43f18a00356661329d61819"
     },
     {
       "path": "deploy/cloudflare-edge/README.md",
@@ -961,6 +961,11 @@
       "sha256": "4b7f62a30b8a293a8d1a262c6829c852c83e0736df12fde091100bfb1afb51d9"
     },
     {
+      "path": "deploy/cloudflare-edge/dev/grief-fuzz.mjs",
+      "bytes": 5207,
+      "sha256": "418729c4a3429da8053d373bec02e179e5f399cf34ac287742e209109c8d3515"
+    },
+    {
       "path": "deploy/cloudflare-edge/dev/kernel-adapters.mjs",
       "bytes": 3510,
       "sha256": "8482007dc6a4ad4a80364aeff5f1a875efdb384ee4830dcde864069494f198ce"
@@ -992,8 +997,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/local-server.mjs",
-      "bytes": 22001,
-      "sha256": "814ec1baed1fa45a773dcc132a7ddd363749faf68cf9decf42552bb755caef85"
+      "bytes": 24981,
+      "sha256": "62988e4f89070a25391e0d3342785425cbf549f48e695a002e47c3611f7e38f5"
     },
     {
       "path": "deploy/cloudflare-edge/dev/migrate-local.mjs",
@@ -1017,8 +1022,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-bench.mjs",
-      "bytes": 16739,
-      "sha256": "5d9f29b71c07d1a3f06467f746bee74d2745665150d759b6a5f1f3faa6af2638"
+      "bytes": 17030,
+      "sha256": "ca4bf22aa0051296ae00b1a2cbefd02014b80d0c12ff9a8299ec54591eea855b"
     },
     {
       "path": "deploy/cloudflare-edge/dev/scale-target-bench.mjs",
@@ -1048,7 +1053,7 @@
     {
       "path": "deploy/cloudflare-edge/generated/PAGE_SHA256.txt",
       "bytes": 147,
-      "sha256": "2e8cf65770dffba64c683450ee8ca4621d9865044b7f8250109105e61318986f"
+      "sha256": "04b1718306654395090f7a5e125041b6865ac4e82c3ae9ad55424d82930ce56b"
     },
     {
       "path": "deploy/cloudflare-edge/generated/WASM_SHA256.txt",
@@ -1092,18 +1097,18 @@
     },
     {
       "path": "deploy/cloudflare-edge/set-keys.sh",
-      "bytes": 2064,
-      "sha256": "0443897a87a581ce880bc48097c57674a1f1475f54d5f9eebb3ec49b9620fc76"
+      "bytes": 2117,
+      "sha256": "abcd035e8bce6a85089dedf615fd65f646def30d134578f896acfd26f1226443"
     },
     {
       "path": "deploy/cloudflare-edge/src/ai-keys.js",
-      "bytes": 22953,
-      "sha256": "e64375aca3492897a5f4957f8cb8690cb5316c2afccc0a36e5dd791b14f2aca5"
+      "bytes": 23460,
+      "sha256": "1ec8c188137ba2cc807c1c585501f298bdda268891bad1fdc883dfa93403d4e9"
     },
     {
       "path": "deploy/cloudflare-edge/src/ai-live.js",
-      "bytes": 17186,
-      "sha256": "0f58b402cc4d905d3a93a7170353ec87bd542eb59d6cb71c2c2dc79c0fda01e9"
+      "bytes": 17394,
+      "sha256": "9b8f27272eb82ba37b16839b1ceea09776d85fa71f0b31e71a26ba011ced7311"
     },
     {
       "path": "deploy/cloudflare-edge/src/api-caller.js",
@@ -1112,8 +1117,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/api-v1.js",
-      "bytes": 8337,
-      "sha256": "359b2dfeb71a6db4899a7dd82c1daa6194cdbd70adea92a52d3c1a5aba54fc12"
+      "bytes": 8548,
+      "sha256": "f2db601e04d1443bb9182fed0e830c8e0005b21169ec68de52b2e757fe85eac0"
     },
     {
       "path": "deploy/cloudflare-edge/src/api-wiring.js",
@@ -1122,13 +1127,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 100227,
-      "sha256": "4d3c583d347bb3a0362a96bbfcd3c14a6d9760e77008d166ea7f177569062533"
+      "bytes": 102833,
+      "sha256": "745119a80e136b5116498f209169512e867f2a66d80eb3bbd0fa34514f38de22"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
-      "bytes": 8199,
-      "sha256": "c245a7205c25ba7bf7379a9680231a0ba581a4bedbd566263ac02ba7aff98776"
+      "bytes": 8157,
+      "sha256": "a749edfc19384b79db2a2aeebb2333dedc664397d006fd1012d4a57ad885a772"
     },
     {
       "path": "deploy/cloudflare-edge/src/atlas_kernels.wasm",
@@ -1152,13 +1157,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/bids.js",
-      "bytes": 51633,
-      "sha256": "432f7cb37fbb92daff4e49a1a85ae177a8aa09ddecfad521ad50679578d870e2"
+      "bytes": 55761,
+      "sha256": "0d8a9fa5168770367dcf47047e5ad49f46650a481a0c7ad9c9ffefcd570a58c0"
     },
     {
       "path": "deploy/cloudflare-edge/src/bounded.js",
-      "bytes": 1655,
-      "sha256": "13db5ad8a6e2cdba7bff0bb8d729f187ff31bda80430ef80a738253aa6f9b005"
+      "bytes": 1314,
+      "sha256": "096a189142c1b0c474a56bc0c403eefbaac94c694d1e0e491e152fbfe7ddbdcc"
     },
     {
       "path": "deploy/cloudflare-edge/src/breaker.js",
@@ -1222,8 +1227,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/routes.js",
-      "bytes": 7331,
-      "sha256": "6d2983837044d5e0d9f1f380a483773c04a64a99d5642a880070fbbeefb4b993"
+      "bytes": 8376,
+      "sha256": "07545fee114996b746dc114a6f7bb769944834aa1730544fe187c136abbde475"
     },
     {
       "path": "deploy/cloudflare-edge/src/connectors/salesforce.js",
@@ -1238,7 +1243,7 @@
     {
       "path": "deploy/cloudflare-edge/src/csp.generated.js",
       "bytes": 1675,
-      "sha256": "c3632ca60f518986237b8eea2acc23c17df45b9aee6ec195626f2c2fe843df99"
+      "sha256": "15a4d21c058e2c46f8ae6d871227d5d171d2c33212151c1fbe17c738082891f4"
     },
     {
       "path": "deploy/cloudflare-edge/src/csp.js",
@@ -1317,8 +1322,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/journey.js",
-      "bytes": 11542,
-      "sha256": "b8aadbaa3e8014238bfd29b57428303ebef01c2ad00b2c97045eefd0c9508189"
+      "bytes": 11469,
+      "sha256": "da82b6469848b0b252adf6d3f0ca5d9c33f0baccff47c780513dcd90616112b2"
     },
     {
       "path": "deploy/cloudflare-edge/src/kernels.js",
@@ -1337,8 +1342,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/ledger.js",
-      "bytes": 13722,
-      "sha256": "92d8e9b3f3214b6fed65d0b8e9703c1c832eba5f7eba05fc71eb5fda812e37f1"
+      "bytes": 14666,
+      "sha256": "e351eaa51b69a95b2bdf1a5154699748ce7c4e703fa1c789ce218079a4d24f58"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-index.js",
@@ -1347,8 +1352,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 17627,
-      "sha256": "65df769aa4ae6c8f1fb7b96766de7cc0a7877583b6e6c0f48b5ff946543abf66"
+      "bytes": 17799,
+      "sha256": "c842e8658f9512cad562217aa56d0a84f46a759fbd54ea4e19f56f19fea83add"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1357,23 +1362,23 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-stub.js",
-      "bytes": 4079,
-      "sha256": "040ac1757478dcdc1d67c967e544cbaea6a6c91f79f83f982b7817567fc09a6e"
+      "bytes": 3592,
+      "sha256": "260e768f23fbe6799fd65d522b2db0b5757a5ea21bc10d73413141ccbbc53dd0"
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 163015,
-      "sha256": "96999423807c3c3fe9697581dcc9f09f4730d59273dc9fedbf54821e2716f85b"
+      "bytes": 169120,
+      "sha256": "cb46f08c96a3389536d3b2af6fb2d104519e855cda7b0df15171b70f1583441c"
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
-      "bytes": 18568,
-      "sha256": "60b260593c72de20e3b23c8362fa3ab12de33f5fb4eaac1dc2c60b1d6a547108"
+      "bytes": 18408,
+      "sha256": "aea710d4915dc4b0ea4f9bee148732e06280ce5cde3721335b91c75d837b3562"
     },
     {
       "path": "deploy/cloudflare-edge/src/mcp.js",
-      "bytes": 9636,
-      "sha256": "f7d12a9781a1ca3e87311068a9cff074c3946449bfc32fcb24cdff104659cf46"
+      "bytes": 9847,
+      "sha256": "34166ea99cbe850e4692ecfc5c7974817eda6a36f264bd62ca93d82726b9f8ea"
     },
     {
       "path": "deploy/cloudflare-edge/src/memory-routes.js",
@@ -1382,13 +1387,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/memory.js",
-      "bytes": 10546,
-      "sha256": "c40825ec55cf5ccfe31dcdca31bdb58f4c2e5056856dd0d358ccc53da08acdbb"
+      "bytes": 10622,
+      "sha256": "4cc452b08b60ca8bd2ae0de1e46374cca4d001634b6741f5aa8643525a477f4b"
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-plan.js",
-      "bytes": 13401,
-      "sha256": "8709498c6deb8255a62c9a14155b1b315715021ceed16c1d9c5fe86a5ee67fe7"
+      "bytes": 14103,
+      "sha256": "2b337759a7095d80a120f9825ed634a7b25000e43396e3b47cc2b30463142443"
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-routes.js",
@@ -1412,8 +1417,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/outreach.js",
-      "bytes": 48682,
-      "sha256": "b5cf90c8bc5c5deca460e2b9f8c64bea09a9063da4446603ca84453da83bc597"
+      "bytes": 49303,
+      "sha256": "23e0d8904698ba0eaef75eefb8f7563108567172f26bb16320717a3beaaeb00d"
     },
     {
       "path": "deploy/cloudflare-edge/src/package.json",
@@ -1442,18 +1447,18 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/privacy.js",
-      "bytes": 19597,
-      "sha256": "d962a8233e2b51ccdfe73e519229b92126b7161a07e977da1dea5cb9e6a3be9c"
+      "bytes": 19262,
+      "sha256": "900b19929194b0316bae1730a8769b8092bba241bfde65eae802730f9d2a3ef3"
     },
     {
       "path": "deploy/cloudflare-edge/src/profile.js",
-      "bytes": 56767,
-      "sha256": "1a89eaa9d8daab24856b2523d31073d1f91f93694a4135f6840a7dcddef0838b"
+      "bytes": 59887,
+      "sha256": "ccd6d992f4a9ac85ae8f6cef2ee43dc2ce035438ab6657e8dd3a877ba31d42f9"
     },
     {
       "path": "deploy/cloudflare-edge/src/publication.js",
-      "bytes": 10871,
-      "sha256": "6b9338204f5021d9e0544b45df364375dc03fc5690417bde2ae6d2142bec6f33"
+      "bytes": 11254,
+      "sha256": "7e66d3086754c73afd33a17811717564b208e691ba0d1633ac68e662ccb6a77e"
     },
     {
       "path": "deploy/cloudflare-edge/src/ratelimit.js",
@@ -1467,8 +1472,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/registry-routes.js",
-      "bytes": 2311,
-      "sha256": "70bb442244e4697544beae591d0b0babeb2071e2a7b5d133996f59518e49da4e"
+      "bytes": 2404,
+      "sha256": "468f8040ed08f0fd7c7f8028836e2068852b00bc3e39e046a7452737f8e4099e"
     },
     {
       "path": "deploy/cloudflare-edge/src/report.js",
@@ -1477,23 +1482,23 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/restore.js",
-      "bytes": 19612,
-      "sha256": "824cf7839aa82d122e8d16a6da1e77a5320be15e34e43b73cfc3a49d82f57f0d"
+      "bytes": 21291,
+      "sha256": "dd60df2d2d3538dff26bd98c02d3b764d5c7634715d68f2aa88c7aed061397ac"
     },
     {
       "path": "deploy/cloudflare-edge/src/retention.js",
-      "bytes": 16805,
-      "sha256": "55df025ed8467228b515a094eedecce69f6855840ead8014fb257d2e20fa9502"
+      "bytes": 16570,
+      "sha256": "d2eb4827524371a2eead5752dddf20025da57b5dcb1c5b0317f44156848e4847"
     },
     {
       "path": "deploy/cloudflare-edge/src/reuse.js",
-      "bytes": 11449,
-      "sha256": "f8f410a1a25be1d0a4d7611e49e60df17a130f408bc827c15686970d8bfbc8d2"
+      "bytes": 11800,
+      "sha256": "94aef0e303878e7bf9782e54f1f87d45c6f7c5709bc5cae20aecbe0b22d8721d"
     },
     {
       "path": "deploy/cloudflare-edge/src/review.js",
-      "bytes": 9288,
-      "sha256": "3cdfbfd79dfd2c1973f1ce23c837c95f862a6cefdf4abdd2dd7f2a231be59f65"
+      "bytes": 9998,
+      "sha256": "a54b6ca0d2308530d3526402daec6f8d577c8e5c1f27f5f2318c8e6cf3e99b11"
     },
     {
       "path": "deploy/cloudflare-edge/src/s2s-engines.js",
@@ -1507,13 +1512,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/scim.js",
-      "bytes": 52636,
-      "sha256": "a518ff26878732010d27eda03abc5ef193d283ad172f7588c0abe5921d62f4fb"
+      "bytes": 53214,
+      "sha256": "96820681d2f9a70b196e6d06a7eb9268a11a89ed4ae916136ee8fa9f6a3644a6"
     },
     {
       "path": "deploy/cloudflare-edge/src/scoring-backend.js",
-      "bytes": 5237,
-      "sha256": "1175ee6001525ec0e6d0639a29b4258c6142c322477899068381b09413d10166"
+      "bytes": 4973,
+      "sha256": "084780f4d94758403423c489e1be98ce4c765a7f163d231be8a3db7730ca06c9"
     },
     {
       "path": "deploy/cloudflare-edge/src/scrub.js",
@@ -1542,13 +1547,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/session-slot.js",
-      "bytes": 1231,
-      "sha256": "ee2e82f19c824005122356f366feaa172ec36f278e8ee9bea8afb5137091422a"
+      "bytes": 1827,
+      "sha256": "c5123ede493cc681ebf6f997fd53508bd4d3c391856fd9a062e9a2971ce3a29e"
     },
     {
       "path": "deploy/cloudflare-edge/src/session.js",
-      "bytes": 84920,
-      "sha256": "ac9b9eefb399efde0a74486da3e635ac787121c381c0e241418694328c2f21b3"
+      "bytes": 88004,
+      "sha256": "b4a185f96c9a70bd1c906bfd89fb0ad4174041cdb1c3ab3a4b23a1d0e2439ffd"
     },
     {
       "path": "deploy/cloudflare-edge/src/sheet.js",
@@ -1562,8 +1567,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/speech.js",
-      "bytes": 8158,
-      "sha256": "0cda646e1924953795972adeabf11d8ddf84c46ada66a661c862240002210145"
+      "bytes": 8289,
+      "sha256": "96eb63eec6fc59c38b81f5240855415751a8ef1f7fa6db9f9fdd54bd3accc6db"
     },
     {
       "path": "deploy/cloudflare-edge/src/sql-bound.js",
@@ -1582,8 +1587,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/studio-scenarios.js",
-      "bytes": 12283,
-      "sha256": "646c64798babd97ea8600d132cd1c422197460d0176693a1e6e9fa78468643a9"
+      "bytes": 13456,
+      "sha256": "cd80f1a4018cadf7d987ed9408857da3024219af92bdc05f953fd6943143e96c"
     },
     {
       "path": "deploy/cloudflare-edge/src/studio.js",
@@ -1592,13 +1597,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/subject-rights.js",
-      "bytes": 37637,
-      "sha256": "69b3b0ef736ed9edbd8a997ea4a8f8dee75d75546e4b00265474d19bdf76d33d"
+      "bytes": 39826,
+      "sha256": "459828dbeba648da7851582cb372f1a7fd08f0534d1c45911b03573437770987"
     },
     {
       "path": "deploy/cloudflare-edge/src/talker-capacity.js",
-      "bytes": 4129,
-      "sha256": "50777b54fc2bc0e6864c9dfc8a5e12519620c5407f380c1dc795f5024bd42d4f"
+      "bytes": 4037,
+      "sha256": "ef2d742faef90aedb3c5965eccca6f96d1b48758c383e059a63a9126c89050b4"
     },
     {
       "path": "deploy/cloudflare-edge/src/teams-routes.js",
@@ -1622,8 +1627,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/tenant-registry.js",
-      "bytes": 8619,
-      "sha256": "18b815cae0dce05a99ddcdeb1124a109193011838befd07d27aced9db0232e36"
+      "bytes": 9948,
+      "sha256": "363bde3ae31776b3a56f5220660feee2916abc1acd08a4b5c3f7a47d65df8db0"
     },
     {
       "path": "deploy/cloudflare-edge/src/timing-safe.js",
@@ -1672,8 +1677,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/worker.js",
-      "bytes": 11615,
-      "sha256": "e02cdcf5378a146513e3367132e0a292626f21d5eb87c064ee5a24cadd1e58fa"
+      "bytes": 12153,
+      "sha256": "a74fece3e41747fd562f4d23a10d4cf3107351899dd09a4e0d5bdbfa485c0d14"
     },
     {
       "path": "deploy/cloudflare-edge/teams/.gitignore",
@@ -1732,8 +1737,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/ai-live-wiring.test.js",
-      "bytes": 14659,
-      "sha256": "ca343812c34ec83823352a2fac13c901559e02c0281b0c65ca119bfb876ece77"
+      "bytes": 15242,
+      "sha256": "768680cd988309c8c592177c1134a176edb16c07f742f80760efc56c2cfde162"
     },
     {
       "path": "deploy/cloudflare-edge/test/ai-live.test.js",
@@ -1972,8 +1977,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/fake-pitr-storage.js",
-      "bytes": 5323,
-      "sha256": "041780f8fcbbf598619ed5aa6987f4e662d248cb2dbed09f41a1f4e9bcd60e37"
+      "bytes": 5258,
+      "sha256": "37c86162a8a70cb7912e72565bdf58316073eb731de8111f48403f164d5a6d58"
     },
     {
       "path": "deploy/cloudflare-edge/test/fake-vectorize.js",
@@ -1984,6 +1989,306 @@
       "path": "deploy/cloudflare-edge/test/features.test.js",
       "bytes": 23701,
       "sha256": "4f445ad91f91ef8d57fa0e45955cb121a8b60ecddb784502018e653f2e314f71"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/deadcode/dc1-privacy-flags.json",
+      "bytes": 542,
+      "sha256": "3b4bb8da845874ffd1e66e53871016dcab9b5489c71634251b049c9ae2cc1deb"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/deadcode/dead-exports-5974738.json",
+      "bytes": 3781,
+      "sha256": "ca6c1c9395b13fa84838506fd1ab56f43c0ebf305ee8dd452ca20d8bbff0d585"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/approval-undoes-admin-test.json",
+      "bytes": 568,
+      "sha256": "3d48810e26c697368771ba8cccd08cb2947aed8fd44a7d7f34143647ba93d60b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/approval-unpublishes-admin-publish.json",
+      "bytes": 612,
+      "sha256": "1d3d92ece7d2143df5adcf1f4f1957ca678946732fbfeb5638d7e93047eb6ae7"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/author-approves-own-revision.json",
+      "bytes": 581,
+      "sha256": "56d51f7a445bca87edcc995bfcabdf5ea91aece3aeda4fbc42567cee90a4cfdb"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/erasure-keeps-merge-grant.json",
+      "bytes": 580,
+      "sha256": "ce2a8d1e8cae8da1f6be48ae7e0b3b52e6f5180c0dc5c5ba67cec86d58a0dbff"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/erasure-misses-merged-away-story.json",
+      "bytes": 1537,
+      "sha256": "c2ffc88ec3a392a082444285dbe7f097c7628c332f027e2a5838054564dcea2f"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/held-story-edited-and-rated.json",
+      "bytes": 674,
+      "sha256": "8ec3b532070af21b1de9666d5af81a7d427a3e4cdeb8e14a958ec4a84552919e"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/merge-erasure-hold.json",
+      "bytes": 641,
+      "sha256": "ab25091b8ec937b86ba930c1c07daf0788a44b35afa2b83146b658ef38b0484a"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/reinstate-erasure-hold.json",
+      "bytes": 646,
+      "sha256": "eef1c88dfe34dbd8a81284c548b0b7fe2117ac496d88dd9677f17f141e61b26c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/repeat-erasure-tombstones-held-story.json",
+      "bytes": 647,
+      "sha256": "9a0ed396f3c97735251633f5269665b720109b7af78b1d295db34387ebef5be0"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/second-story-without-local-id.json",
+      "bytes": 429,
+      "sha256": "576c77453c30f753e1cb5e681c53a703dbc29816952679ca92138fe75ff2d545"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/validated-then-edited-erased-at-once.json",
+      "bytes": 781,
+      "sha256": "f209cc28ab86ba913856e403b4944598432499b9aa730f912a8109c3670d62a5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/withdrawn-offered-by-recommend.json",
+      "bytes": 375,
+      "sha256": "d316fcbf209e6f27b885b073664250905be278c495e0e09d1da10b2f210a3ff8"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/consent-clock-step-back.json",
+      "bytes": 658,
+      "sha256": "d1338445adcbb4c4efd15096da8ac3bd71ee0a20f720df835a7a235c9ec3b922"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/consent-property-step-back.json",
+      "bytes": 1717,
+      "sha256": "ea4b021910bee84cc9882124e7e075168fb24a4ccb48497e60e6e6c1940d6524"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/crm-concurrent-approve.json",
+      "bytes": 533,
+      "sha256": "659096b03e2aa22e914609a01d20b44f5effe2605b9f3fe57e034cfbeb4364ee"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/crm-double-click-clean.json",
+      "bytes": 395,
+      "sha256": "70f1f7227817300a2b92638f75d4c10d1d2f74493909581fe4bd28eee8391a61"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/crm-record-lost-retry.json",
+      "bytes": 531,
+      "sha256": "6c8a41929ae9c79b83318bbd1a5f2b171b5d26c3aa3a05c3cff4ae3927064d34"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/crm-unknown-outcome-retry.json",
+      "bytes": 522,
+      "sha256": "ee328aee693a8e87f5af19993e3f7fa0a0edbde8f40fd6494f904aab5e7581a9"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ingress-push-concurrent-copies.json",
+      "bytes": 450,
+      "sha256": "007c39d7b25d37c65eef4df74d78707d7408c3d646aa58f0d62931e8ee348ca7"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ingress-push-lost-first-part.json",
+      "bytes": 490,
+      "sha256": "11abf88c50a89321335573224b27fd552f44c6ad01405d13ca37a0856ec83b5b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ingress-push-lost-part.json",
+      "bytes": 561,
+      "sha256": "c8be9ed5b33c8597d646c18021b3aa64338478fab4798ba0acb065b9f10a7021"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ingress-push-part-retry.json",
+      "bytes": 618,
+      "sha256": "b9478a8b5d7ca43381a7e699103bcae48e5aae85757cfcaa6b88980b2f1926dd"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ingress-push-receipts-moved.json",
+      "bytes": 536,
+      "sha256": "42f747940f526629377aad0de943d7d6cf26432c7fd486a913d474c6a7b00cde"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/maintenance-outreach-half-queued.json",
+      "bytes": 722,
+      "sha256": "40c0ee178863e70534fa30141abec7928b59dbc67f3c0c6fb1234cbb2e9a3e9b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/restore-claim-answer-lost.json",
+      "bytes": 634,
+      "sha256": "4f4f354ab73d24e599d0453e3ddda26ed73259ec0172bca4425006c9f27a7dad"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/restore-claim-lost-once.json",
+      "bytes": 383,
+      "sha256": "1a6f3476bf2a673f06afecae2f3b840260f5ef3d62101cfb018cd86e887b96f2"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/restore-record-answer-lost.json",
+      "bytes": 529,
+      "sha256": "4e92d050b3545b9a19f907c7456b1b99a0a44479072ccd4d0a9044685cc22d22"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/restore-recorded-replay.json",
+      "bytes": 604,
+      "sha256": "e2d8449dc2834382a039075e967d19bfdc39469c4f0d57b9943ee2373e2a1788"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/scim-lockout-outage-race.json",
+      "bytes": 520,
+      "sha256": "f88f57d06c1130078c3a5b80ee7091bd3123fa8601cd46d3653eae2d2a624b92"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/scim-lockout-property.json",
+      "bytes": 959,
+      "sha256": "3d4051e3c0ba51fecc3d3c652ac81e904f85d857626cd63822bee1eff9b9d203"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/scim-lockout-stale-overwrite.json",
+      "bytes": 606,
+      "sha256": "7941ccf279ca0cb77c3e469df19f57306741840c5e7681e28f32d182a1648872"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/once/ticket-skew-replay.json",
+      "bytes": 875,
+      "sha256": "9c3782f4276da3dab06d4b2c3949003b5be6903493ca857492eb9a6ff9e064b8"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/bench-upsert-warmup.json",
+      "bytes": 398,
+      "sha256": "2af3c8405ba56efe5790c816fb5a6ef870a3c72375201f075443df886af9134d"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/pacing-144hz.json",
+      "bytes": 218,
+      "sha256": "67217e7a2e9adce290547693097709cc88cb02406fb0451db03ff3c3264d5304"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/pacing-75hz.json",
+      "bytes": 218,
+      "sha256": "0709f063e4411bba81a9bccca1170ce11f548b9976ba48e3018d47de138928e5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/quality-flipflop-quadratic.json",
+      "bytes": 534,
+      "sha256": "c183b014a17924c3dec121fc5a766ae7281d662eb53da9677cdb74b2b702ad47"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/quality-spike-600ms.json",
+      "bytes": 283,
+      "sha256": "2c68e4daf4db5bb2d11c8a4786a874ae656928c3c0cb10825acc5e0d4c986a35"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/bids-swarm-30300-0.json",
+      "bytes": 479,
+      "sha256": "b89876a4e0c28f03d6de8f0abd79f70d46e7e9b5b8d317752852cc2c5df83003"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/bids-undated-poor-fit.json",
+      "bytes": 466,
+      "sha256": "6342e1ef51ca119ce89a385b14ff0c6e26e616813e289ab724d06e6bd8dacd0f"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/completeness-copy-paste.json",
+      "bytes": 1065,
+      "sha256": "072fc64d17bd0eafe419c8cadfd89e5810cb983fb3fbf791f97505e661684321"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/completeness-invisible-letters.json",
+      "bytes": 1209,
+      "sha256": "ab5aebec8fa38cd8508161c5118197804635d0cd9d59f118f86dec8150a4669c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/completeness-punctuation.json",
+      "bytes": 1174,
+      "sha256": "bbd44f00e34c8b95dc25a566c4827cab53010c785b3b18e2f0caa17e67ef6f3b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/ledger-decoy-cues.json",
+      "bytes": 487,
+      "sha256": "26e929727867cb8c4b3f50471493657279d3e5f2464ee04967720ff244df13f9"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/ledger-decoy-swarm-71000-17.json",
+      "bytes": 401,
+      "sha256": "c0f764246925775ad69088357b895c16b46c25106627643916774932f426d28c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/ledger-latin-letters.json",
+      "bytes": 591,
+      "sha256": "58181929065494c6e50e16a5e18e6287f03afcab3c0e81ee082375a2c932bf99"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/ledger-whole-word-cues.json",
+      "bytes": 516,
+      "sha256": "6c22ca94bb992a4c358623284b8777c762dc9c064b8101e5412d5dd37af732b2"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/studio-adaptive-opp.json",
+      "bytes": 369,
+      "sha256": "9069ace89401ed8010ee0a199875a38fd2e5136a74c2d5e7cb109efbb832d4ec"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/studio-cheerleader.json",
+      "bytes": 423,
+      "sha256": "b225723f04218cb21c66331dad08fd57c254cc846a87e7548959a08881672c1c"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/rats/studio-parrot-fr.json",
+      "bytes": 269,
+      "sha256": "e53c864e972e584de3f62d4cc17af22941e58ee9f0cb91c30041b6ae16cdabf7"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/barge-in-while-transcribing.json",
+      "bytes": 908,
+      "sha256": "9336e30301a7b092108dc81e16902e7813771ee74703b84c7986dcc248a0aed4"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-dropped-audio.json",
+      "bytes": 3207,
+      "sha256": "60fc042e0def499ec629193d8a35137a2c0ec51ee5b11d229b3c5ee9ae138796"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-stale-report.json",
+      "bytes": 2803,
+      "sha256": "7afd7e2bac8a967db108b05942402ec7ab5fba161b7044c201aca4ebaf962e4d"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-trailing-text.json",
+      "bytes": 2325,
+      "sha256": "5170a394e6bb5d8c6e5b41ca270a77879afef503fd17f5cbd6769c3a5963dc84"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-unacked-cut.json",
+      "bytes": 2213,
+      "sha256": "229677a1854b14ad5675a82329b301c226ce3978bc8a77b68bd5a788118e49bd"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-unsent-report-early.json",
+      "bytes": 2226,
+      "sha256": "01b1bffea83a510ab0dde765ba1472bd00a97e7c1a0d261059c3840a4e354ded"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/echo-gate-unsent-report.json",
+      "bytes": 2035,
+      "sha256": "9e197e34641258b337519beac543a6bfc225bfd7e5bca35b0a5c596026467dde"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/lease-order-race.json",
+      "bytes": 1253,
+      "sha256": "687c5a7e0bae18988d5c7af2f13aecfe1a15312c047fce71e3d6ba21ebf2f6c0"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/session/talk-over-after-greeting.json",
+      "bytes": 879,
+      "sha256": "af2756be7d6c70762c57b9a49983cdebb9b51f973a4018cee3d8931869ee4304"
     },
     {
       "path": "deploy/cloudflare-edge/test/gap-policy.test.js",
@@ -2017,8 +2322,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/gen_parity.py",
-      "bytes": 4372,
-      "sha256": "a0b5c8bfb2e70973efc45c996d39ca95aa2f4cfc87d419f691b9d2951d9b9235"
+      "bytes": 7695,
+      "sha256": "7aa75fcabc0d90efffee557b1cee19fe9c881cc8d6155bb4257fff767d0f4951"
     },
     {
       "path": "deploy/cloudflare-edge/test/gen_report_parity.py",
@@ -2176,6 +2481,11 @@
       "sha256": "fc3285d69961d8326f2bf2240787d50354d7fdd30b762f744330ae709c1d0aa9"
     },
     {
+      "path": "deploy/cloudflare-edge/test/local-server-backlog.test.js",
+      "bytes": 3277,
+      "sha256": "54a3c6d8bb6df26730457f1b5deb584d0006593d35301e50cb0543513d4defe7"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/local-server-tenant.test.js",
       "bytes": 8292,
       "sha256": "4646ec5ab9d131579684d29631b6998bb0bf57dc41b1199b323139bbaeff8c5c"
@@ -2197,8 +2507,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/maintenance.test.js",
-      "bytes": 9019,
-      "sha256": "7ba3b856e426c91b4fc600544d6ab51d36b2e6b86547d26dd77888dde1128f88"
+      "bytes": 9679,
+      "sha256": "55bb006fcd1ff7fde2290078c5b4502ba69269b153717421b39e56040af98b99"
     },
     {
       "path": "deploy/cloudflare-edge/test/masking-routes.test.js",
@@ -2262,8 +2572,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/parity.vectors.json",
-      "bytes": 66022,
-      "sha256": "85defa8f347078017dd0d6718edbbc45add77ddf156853aeb09d79493c80d7d6"
+      "bytes": 104689,
+      "sha256": "74972c5b876ff68d57da6742bac1079065f2043cd9db544eabc7079dcb92b348"
     },
     {
       "path": "deploy/cloudflare-edge/test/personality-skills.test.js",
@@ -2517,8 +2827,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/scrub.test.js",
-      "bytes": 19460,
-      "sha256": "573959a4197096a36aaa0b2460489ab03878f2a7af071b23038d63c34e9a8c14"
+      "bytes": 19810,
+      "sha256": "f989454a6ceb87d3689ae832ae13c218a45c54db6c5ccb8ea3b09d0582f938ff"
     },
     {
       "path": "deploy/cloudflare-edge/test/sealed-rights.test.js",
@@ -2527,8 +2837,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/security-harness.js",
-      "bytes": 3282,
-      "sha256": "551c944236269e3f7bfc9db9da858619968a45719292a71d8c1a4dc62392cdc7"
+      "bytes": 3142,
+      "sha256": "2b6e869039b15ee0d5e5d35c267952d4f3b00eb4fe4fc793260560bf95cb243c"
     },
     {
       "path": "deploy/cloudflare-edge/test/security-headers.test.js",
@@ -2636,6 +2946,221 @@
       "sha256": "749a64fa5440866570573aba1e2f97d0c4571fbb56519f06afb632931f87d4c7"
     },
     {
+      "path": "deploy/cloudflare-edge/test/swarm-deadcode-exports.test.js",
+      "bytes": 17429,
+      "sha256": "b7689668dda9c2332c065f9cd8a6832dc1e96118dec53aae92326fe3c7830e29"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-deadcode-privacy-flags.test.js",
+      "bytes": 2491,
+      "sha256": "698b10db879e59a3dfa506a674b95a5ee9c726afd955da9758861c0a8f643cad"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-grief-bodies.test.js",
+      "bytes": 6801,
+      "sha256": "166d4168ef9905edd94545fa39020ec7bd1ca2cdb3651fd282612cc392d5dc61"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-grief-cases.js",
+      "bytes": 24150,
+      "sha256": "14ea7d9dee36af3e6740749923bcc3932e078a1709e4b405954a5948fcba1d47"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-grief-library.test.js",
+      "bytes": 5400,
+      "sha256": "f856b972bfa0292fc5c7b6da857b00a8cd5798986138bf6ae53d7af33de1572d"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-grief-replay.test.js",
+      "bytes": 8758,
+      "sha256": "0f3323a954cb05db2014c73ecb7bca140543d9c94482c9fb89ec2aad532cedda"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-library-harness.js",
+      "bytes": 29575,
+      "sha256": "22eb88a1a7147ffcd1619917b4e36804af0c2c54ea03147b50c231c20ea63e6a"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-library-model.test.js",
+      "bytes": 2150,
+      "sha256": "4cd5acd899a87f50ff56e2ff56cd4922201ae9569579d193412ee0ab7dd29dfc"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-library-paging.test.js",
+      "bytes": 6030,
+      "sha256": "c3c9a574839013740f20aa8edbfe88bd13e082ae6ea08064a9b3535e0524336b"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-library-races.test.js",
+      "bytes": 10620,
+      "sha256": "6d50f7e094bbf5d1642fa7543e479c2e4dcc2f4a02ff2ddd729390887b5cdbc7"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-library-regressions.test.js",
+      "bytes": 23800,
+      "sha256": "fef8c4d24182d1252b041eef13a1fd53685f55244694ae55e9173647ef6ece47"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-consent.test.js",
+      "bytes": 5908,
+      "sha256": "3f71ed770f668de645159a19b433b60040025677d10a085c0c0c60dbb516f6b5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-crm.test.js",
+      "bytes": 16939,
+      "sha256": "899e3f21efe7cf8a3083e75db4e84be7a46099179207ff201c81e81fb8803f43"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-ingress.test.js",
+      "bytes": 16501,
+      "sha256": "5e1343fe7455053ad1fad8b5181db7df8dbe35f889603f6524f115e82f61308a"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-maintenance.test.js",
+      "bytes": 9268,
+      "sha256": "7e94442fae23c83b2987630d74149b6e13a9bf0703c4dc1bd60251efd4665181"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-migration.test.js",
+      "bytes": 9748,
+      "sha256": "e41ffd6a0ba639c29545ac890889b116b4cd8830b069611f193d27cba5193616"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-restore.test.js",
+      "bytes": 14190,
+      "sha256": "53088270ddf255a800c372b9ff7029b06e46e90e06cd6aeae61e35c16630e30d"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-scim.test.js",
+      "bytes": 13545,
+      "sha256": "368dbf977702ce314ce67a22ebe2ee838753cf0945462d8bdff9a65e5915c542"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-once-tickets.test.js",
+      "bytes": 9725,
+      "sha256": "dc024c87f7ed078850a4f2000fcee5012520aa3b895836b9a305bdba84425532"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-perf-bench.test.js",
+      "bytes": 1547,
+      "sha256": "778f6ab1a5fb369661321347842a0a5041139cf66d0a0a800f1f943b875a10b5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-rats-bids.test.js",
+      "bytes": 10164,
+      "sha256": "c3b1f3a458e77ab814dd586943edfc7bc95a66aa181ab5074047cc670e70edf5"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-rats-completeness.test.js",
+      "bytes": 9142,
+      "sha256": "07c692c96cb4c87038df552a1ce3697a958a064dbc7966d97e14af90712e87b9"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-rats-ledger.test.js",
+      "bytes": 12530,
+      "sha256": "7fdd3b8f64a019e39c7d58f7fb887b44905eca11a4335b5fc3bf310bdcf31007"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-rats-ratelimit.test.js",
+      "bytes": 3565,
+      "sha256": "e695a3442acc97f8fb54ac6ba7cabb5e1e5d419ab9a7b3015f0b1d71fb7c6b74"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-rats-studio.test.js",
+      "bytes": 12280,
+      "sha256": "e183de363f3fbe36d96be49b2a8d6f33e770aafa30766414d7113ff3f27f0892"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds-tracked.test.js",
+      "bytes": 1340,
+      "sha256": "898a418a1e7548e3d0ee695ef67e448841ea75a33dcae9c4e2b231fdb36a7b95"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/body-chunked-floods.json",
+      "bytes": 1024,
+      "sha256": "cc2f2fc045d621d08993d0a2e4d8eb0815b641ac1cd8225bd73dc8c9607bff84"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/harness-double-slash-path.json",
+      "bytes": 843,
+      "sha256": "8dbe4cdddd1dd42275208c8e3b2f6632194e1109996d3a46d5f10881a7556538"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/harness-get-with-body.json",
+      "bytes": 688,
+      "sha256": "305818f7ae06a60510042ed8f1d049d6c170e9b978ec5923889b5c4849b966d6"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/harness-trace-big-body.json",
+      "bytes": 1507,
+      "sha256": "7e59523bcd5097443e9502ab18431346d93605a133959ca5e61b1b35b4b82d77"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/harness-trace-method.json",
+      "bytes": 609,
+      "sha256": "20442b8a523e5024f849f263327904322683f8f21cdd52f5965ae868f51b24c0"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/library-no-localid.json",
+      "bytes": 7857,
+      "sha256": "8f6a1724d50c212aa6dda33a1366895aaaddf2787da5915dc2c3cbad6efa0c13"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/library-null-body.json",
+      "bytes": 3072,
+      "sha256": "81e31494194603b74334c2b37dafb9fb929e4badf6d95dcbf24463d56efe21bf"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/raw-get-body-2571253584.json",
+      "bytes": 526,
+      "sha256": "d0c67ae59e89a61d32b0fb22a5e536b0874d6f34481182919eec31678ee734a3"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/raw-journey-null-2534377927.json",
+      "bytes": 392,
+      "sha256": "578042e1e1c65c2cafb2fad9e9db281d9cb59d22d228875ca09a3bb1d9f9b448"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/raw-no-localid-84795222.json",
+      "bytes": 13685,
+      "sha256": "06a466d88e35e6caba77c68c09fd633377df466bcee295afddb1b92931c2fdff"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-seeds/grief/raw-trace-1944626275.json",
+      "bytes": 2330,
+      "sha256": "ad195e35e8b0e54f3acbe3885d3fdff0ae210d5cd2a2a63ed7deeab20e10fbf4"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-bargein.test.js",
+      "bytes": 3924,
+      "sha256": "c0459b9e2ff865746a5f9f7453923f11b5af8d0ec85ea1b656d4c3f42086bbee"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-echo-gate.test.js",
+      "bytes": 6637,
+      "sha256": "c1020270719d5164daf01c4c04d29a344553e337f26607a777c5301592a92621"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-lease.test.js",
+      "bytes": 9741,
+      "sha256": "14a5ced02fc3c65887f83051cf9b41164258b4d4351b2ce9171f85f8edee6a5e"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-props.test.js",
+      "bytes": 3584,
+      "sha256": "32c4b95757a86936b0ed44cd2dc424692ba51c02f2078bceb260e5a5a0489c17"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-seeds.test.js",
+      "bytes": 1499,
+      "sha256": "86ffb95e0adad48cd4eccbb703feca704f98eadfbdafc09c0906bd397a89ee03"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/swarm-session-sim.js",
+      "bytes": 31373,
+      "sha256": "68d459c0257847cb17b23d590caf30bc4bc088265df0e754d4080542cfc56b65"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/sweep01-a-logic.test.js",
       "bytes": 2592,
       "sha256": "2990b2c96d1c6fd714c57ef83c670327bba22e1e1ab74bc16680eb3564a5fe29"
@@ -2727,8 +3252,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-stops-review.test.js",
-      "bytes": 18243,
-      "sha256": "5c8f2cf912d3c73f43ca38ac9c0da517baa7cb1413d1ae30c8c22984fae306c9"
+      "bytes": 18553,
+      "sha256": "bdfac399e38affe0e8da75639299b773c27c6c1511cf05eddf0e7c642b4d541d"
     },
     {
       "path": "deploy/cloudflare-edge/test/voice-stops.test.js",
@@ -2852,8 +3377,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/write-lint.js",
-      "bytes": 21994,
-      "sha256": "a361a6aa78c1c80eff3348903757c9d5d387ae3cbef9b3243dceb6ff433de186"
+      "bytes": 21639,
+      "sha256": "cf109292860f7e7c2836bb7129038a3aaf0681d64d047f8152bbf8ae94557d43"
     },
     {
       "path": "deploy/cloudflare-edge/test/write-now.test.js",
@@ -3092,8 +3617,8 @@
     },
     {
       "path": "docs/INTEGRATIONS.md",
-      "bytes": 37747,
-      "sha256": "1483f4a33d3f7ebdccd64554f988a50985d7674237bb7bd8b4b7961a05a77ce4"
+      "bytes": 38138,
+      "sha256": "72409934863feb6fbf201665161f697fc21151fe7e435f4aeb3e069e14a275b1"
     },
     {
       "path": "docs/JEV_RATING.md",
@@ -3142,8 +3667,8 @@
     },
     {
       "path": "docs/RESTORE_RUNBOOK.md",
-      "bytes": 17383,
-      "sha256": "7c8e3d3b3827393d1c5dccdd2321f10404749caeb0ff0e802e9d6eb816081e0a"
+      "bytes": 18170,
+      "sha256": "107b547fb6355d70af27d985c9925b7548bd00121dbe77bf49731e68b0d17ab6"
     },
     {
       "path": "docs/SOLUTION.md",
@@ -3192,8 +3717,8 @@
     },
     {
       "path": "docs/WOW_ZERO_CONFIG.md",
-      "bytes": 99742,
-      "sha256": "478da6e6cabaa2e1cc3b13c6dffa495aa65ad85fd90cc43c59ca0318ec620747"
+      "bytes": 100079,
+      "sha256": "cfcde79fac549c32c5a58f4e28e3438eaab27d52ab5ca7b08a281a57a81d92c3"
     },
     {
       "path": "docs/architecture.mmd",
@@ -3272,8 +3797,8 @@
     },
     {
       "path": "docs/state-machines.md",
-      "bytes": 50542,
-      "sha256": "4018545c0f374883b45d5231c23daa1a030633068000526015c69c1e42b9307d"
+      "bytes": 51872,
+      "sha256": "a06cb4846a112d6b931617664565e053f36662a16ac32d2a997a1989771407fc"
     },
     {
       "path": "examples/claude_customer_brief.json",
@@ -4002,8 +4527,8 @@
     },
     {
       "path": "src/orb-renderer.js",
-      "bytes": 29877,
-      "sha256": "f508681baf3d4323be3afb59d1d5e7e6949add17700e91844b964f1a8db93169"
+      "bytes": 31814,
+      "sha256": "5bdbdb15d2b151e13289405229ad3f3fa21c2ab76042e7b98d9b4746c346c090"
     },
     {
       "path": "src/orb-ui.js",
@@ -4541,6 +5066,26 @@
       "sha256": "ff7d7856d213aa2a845065dd491747203988b44ed80c40701d625358c3147c36"
     },
     {
+      "path": "tests/swarm-perf-journeys_browser.js",
+      "bytes": 6348,
+      "sha256": "082e2a4d89c4f5b00e85a38b2ed097f73db92277161984e11970370f6088ddb3"
+    },
+    {
+      "path": "tests/swarm-perf-orb-identity_browser.js",
+      "bytes": 5512,
+      "sha256": "743f27f9b096931a209c68f2510b52f02c60f857efff47de6d1d3143aa588161"
+    },
+    {
+      "path": "tests/swarm-perf-orb.test.js",
+      "bytes": 19221,
+      "sha256": "bee21cd6300833aa77b2135fc017a312277606a895f81f5e9a76d28d8795cf9b"
+    },
+    {
+      "path": "tests/swarm-perf-orb_browser.js",
+      "bytes": 6942,
+      "sha256": "6c615d37d71ef2defc450d050bfa9ccd2a695083c7fa1e4d6046a40c6624515d"
+    },
+    {
       "path": "tests/swarm.test.js",
       "bytes": 4453,
       "sha256": "a24021f99bb237a712504f42edb4add1155258f476e83c678fc4d9065234cedc"
@@ -4632,8 +5177,8 @@
     },
     {
       "path": "tests/test_quality.py",
-      "bytes": 13649,
-      "sha256": "70927eb18bc0af7133b08237160473a2f2c5b61412285d86e095259cc4365e7d"
+      "bytes": 15206,
+      "sha256": "66f861e3678b9d1624b0678620a2b1b75550b436925e783b9740423817405725"
     },
     {
       "path": "tests/test_realtime.py",
@@ -4761,6 +5306,11 @@
       "sha256": "4b4d215da23e88da2effb9f47ffd769a9b8030fe69117b95da4788e05949520c"
     },
     {
+      "path": "tools/loadgen/peak_test.go",
+      "bytes": 511,
+      "sha256": "5d30afccbdc04c5fcdf96f41b5e3764d9831f075731abb9cf23af203f10026dc"
+    },
+    {
       "path": "tools/loadgen/report.go",
       "bytes": 10981,
       "sha256": "bcb4dd576c384db7dba08338a011d9231643c5c06d3bec530fc76cbf24991e50"
@@ -4772,8 +5322,8 @@
     },
     {
       "path": "tools/loadgen/runner.go",
-      "bytes": 13543,
-      "sha256": "7a32d507f308d550078289cb46d70b764f914ddf8c98906a41f069ebc2e485ad"
+      "bytes": 13990,
+      "sha256": "56671dba94862349d82f9d665b874e11e91e392209be01b96e519dc547ec8b0f"
     },
     {
       "path": "tools/loadgen/scenario.go",
