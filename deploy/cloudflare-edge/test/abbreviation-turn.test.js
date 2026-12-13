@@ -25,3 +25,10 @@ test('a capitalised trailing word after an abbreviation is unfinished', () => {
   assert.equal(unfinished('It went well. Thanks', 'en'), false);
   assert.equal(unfinished('We met on King St. Paris', 'en'), false);
 });
+
+test('a capitalised name that happens to be a trailing word stays finished when no abbreviation stop precedes it', () => {
+  assert.equal(unfinished('Ho incontrato Jack Ma', 'it'), false);
+  assert.equal(unfinished('Abbiamo parlato di Che', 'it'), false);
+  assert.equal(unfinished('We watched The', 'en'), false);
+  assert.equal(unfinished('Our sponsor was Ada And', 'en'), false);
+});

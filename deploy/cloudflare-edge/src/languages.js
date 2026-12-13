@@ -86,10 +86,9 @@ export function unfinished(text, lang = 'en') {
   const low = tokens.map(w => w.toLowerCase()), list = TRAIL[lang] || TRAIL.en;
   const trailWord = list.words.has(low.at(-1));
   const trailPhrase = list.phrases.some(ph => ph.length <= low.length && ph.every((w, k) => low[low.length - ph.length + k] === w));
-  // A one-letter capital is a label ("plan A", "Dr. A"), not the article "a".
-  // A longer trailing word stays unfinished when recognition capitalises it after "p.m." or "St.".
-  if (tokens.length > 1 && last.length === 1 && last !== last.toLowerCase() && !newSentence) return false;
-  if (trailWord || trailPhrase) return true;
-  if (tokens.length > 1 && last !== last.toLowerCase() && !newSentence) return false;
-  return false;
+  // A capital that does not start a new sentence is a name or a label ("Jack Ma", "plan A", "Dr. A"), so the turn is
+  // finished. The one exception: a longer trailing word right after an abbreviation stop ("5 p.m. And", "King St. And"),
+  // where recognition capitalised a real trailing word (cursor #134).
+  if (tokens.length > 1 && last !== last.toLowerCase() && !newSentence && (last.length === 1 || !stop)) return false;
+  return trailWord || trailPhrase;
 }
