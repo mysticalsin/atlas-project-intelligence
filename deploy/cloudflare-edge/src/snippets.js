@@ -16,14 +16,20 @@ export function splitSentences(text) {
 
 const WORD = /[\p{L}\p{N}]/u;
 
+// The first 400 UTF-16 units, stepping back one when the cut would leave half of a surrogate pair (as memory.js bound() does).
+function head(text) {
+  const unit = text.charCodeAt(399);
+  return text.slice(0, unit >= 0xD800 && unit <= 0xDBFF ? 399 : 400);
+}
+
 // The customer-facing cut follows scrubbing. If 400 lands inside a token, step back to the
 // previous boundary. An unbroken token still keeps 400.
 function cutMasked(text) {
   if (text.length <= 400) return text;
-  if (!WORD.test(text[399]) || !WORD.test(text[400])) return text.slice(0, 400);
+  if (!WORD.test(text[399]) || !WORD.test(text[400])) return head(text);
   let end = 400;
   while (end > 0 && WORD.test(text[end - 1])) end--;
-  if (end === 0) return text.slice(0, 400);
+  if (end === 0) return head(text);
   return text.slice(0, end).replace(/\s+$/u, '');
 }
 
@@ -43,7 +49,7 @@ export function snippetsOf(lib, data) {
   // Scrub the whole sentence, then cut. Masking the raw claim-key cut leaves a client name
   // sliced mid-token (Zebracorp becomes Zebracor) because the scrubber is word-bounded.
   const own = clientScrub(data), others = recordText(lib), scrubbed = full => others(own(piiText(full))), out = [];
-  const mask = full => scrubbed(full).slice(0, 400), textOf = full => cutMasked(scrubbed(full));
+  const mask = full => { const t = scrubbed(full); return t.length <= 400 ? t : head(t); }, textOf = full => cutMasked(scrubbed(full));
   const answers = Array.isArray(data?.answers) ? data.answers : [];
   for (let t = 0; t < TOPIC_KEYS.length; t++)
     sentences(answers[t]).slice(0, 12).forEach((full, n) => out.push({ id: `A${t + 1}.${n + 1}`, kind: 'consultant_words', topic: t, idx: n, raw: full.slice(0, 400), text: textOf(full) }));
