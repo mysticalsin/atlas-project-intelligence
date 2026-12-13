@@ -1447,8 +1447,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/privacy.js",
-      "bytes": 19262,
-      "sha256": "900b19929194b0316bae1730a8769b8092bba241bfde65eae802730f9d2a3ef3"
+      "bytes": 19258,
+      "sha256": "f4dfd3b089b43e4d81bbfc656efd91da989bafa835cfb8ccc75e3dc9386878b4"
     },
     {
       "path": "deploy/cloudflare-edge/src/profile.js",
@@ -1552,8 +1552,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/session.js",
-      "bytes": 88004,
-      "sha256": "b4a185f96c9a70bd1c906bfd89fb0ad4174041cdb1c3ab3a4b23a1d0e2439ffd"
+      "bytes": 88017,
+      "sha256": "39190597d905700a5c9a8d2bf9bbc2179572e024bc0c0abe88241a492bb502cb"
     },
     {
       "path": "deploy/cloudflare-edge/src/sheet.js",
@@ -1997,8 +1997,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/deadcode/dead-exports-5974738.json",
-      "bytes": 3781,
-      "sha256": "ca6c1c9395b13fa84838506fd1ab56f43c0ebf305ee8dd452ca20d8bbff0d585"
+      "bytes": 3988,
+      "sha256": "928a422d74a76877a51b56a8fa9c9682b4d209b21abe4ccd5a7fa14eeec263d5"
     },
     {
       "path": "deploy/cloudflare-edge/test/fixtures/swarm-seeds/library/approval-undoes-admin-test.json",
@@ -2947,8 +2947,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-deadcode-exports.test.js",
-      "bytes": 17429,
-      "sha256": "b7689668dda9c2332c065f9cd8a6832dc1e96118dec53aae92326fe3c7830e29"
+      "bytes": 17787,
+      "sha256": "6eddd71935de4e75045c58660c88bc3c5e1dea3d40d63cc9a3b567a48f2cffb7"
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-deadcode-privacy-flags.test.js",
@@ -3002,8 +3002,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-consent.test.js",
-      "bytes": 5908,
-      "sha256": "3f71ed770f668de645159a19b433b60040025677d10a085c0c0c60dbb516f6b5"
+      "bytes": 6423,
+      "sha256": "df2148c1f234baaf9961076bcf1ff02527f30a16ba449ca96594cdfbd10ac13f"
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-crm.test.js",
@@ -3827,8 +3827,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 479852,
-      "sha256": "82373add28e741c4645bacafbed770efa8593bc99ad1b3db61689f1fd839ddc8"
+      "bytes": 482333,
+      "sha256": "3a272f460af29ccb8119fc48cf5b260fae9706ce4f44b0fea56b37b7cdbd00ea"
     },
     {
       "path": "handoff/CHANGELOG.md",
