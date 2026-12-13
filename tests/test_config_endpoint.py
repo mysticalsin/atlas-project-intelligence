@@ -22,6 +22,8 @@ def test_cleartext_remote_endpoint_still_requires_tls():
     'http://127.0.0.1:8080#',
     'http://127.0.0.1:8080 ',
     'http://127.0.0.1:8080:80',
+    'https://notes.example:/v1',
+    'ws://127.0.0.1:/api/chat',
 ])
 def test_endpoint_rejects_a_url_that_is_not_plain(raw):
     with pytest.raises(ValueError, match='plain configured endpoint'):

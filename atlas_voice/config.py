@@ -47,7 +47,7 @@ def endpoint(value: str, *, websocket: bool = False) -> str:
         port = u.port
     except ValueError:
         raise ValueError('Use a plain configured endpoint URL without credentials, query or fragment.') from None
-    if port == 0:
+    if port == 0 or u.netloc.endswith(':'):  # an empty port after ':' is not plain
         raise ValueError('Use a plain configured endpoint URL without credentials, query or fragment.')
     if u.scheme in ('http', 'ws') and u.hostname not in LOOPBACK:
         raise ValueError('Remote providers require verified TLS; use an SSH tunnel for a private local port.')
