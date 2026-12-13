@@ -112,7 +112,9 @@ test('L4 a failure that opens the breaker records a finite quiet period', () => 
   let state = initialBreaker();
   state = transition(state, { type: 'fail', now: 0 }).state;
   state = transition(state, { type: 'fail', now: 0 }).state;
-  const opened = transition(state, { type: 'fail' });
+  // Cursor #32: a failure with no real clock is refused rather than opened with an until that is not an epoch time.
+  assert.equal(transition(state, { type: 'fail' }).ok, false);
+  const opened = transition(state, { type: 'fail', now: 500 });
   assert.equal(opened.ok, true);
   assert.equal(opened.state.phase, 'open');
   assert.equal(Number.isFinite(opened.state.until), true);
