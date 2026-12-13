@@ -3,7 +3,7 @@
 // AI that has realistic latencies. No network, no Cloudflare account, no paid provider: every fetch except the local key
 // directory is refused, and the Workers AI binding throws. Bound to 127.0.0.1 only; never deploy this file.
 //
-//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0] [--tenant <uuid> [--tenants N]]
+//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0] [--tenant <uuid> [--tenants N]] [--backlog 4096]
 //
 // Tenant mode (--tenant, or LOADGEN_TENANT): the Worker env is a production-style tenant-enforced deployment (ATLAS_TENANT_ISOLATION
 // is not local-synthetic), so Library gets tenantEnforced:true and the indexed ATL-103/104 paths run instead of the whole-library
@@ -40,6 +40,7 @@ const DEV_AUDIT_SALT = 'atlas-dev-audit-salt'; // same dev value as dev/local-ed
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const HOST = '127.0.0.1', PORT = Number(arg('--port', process.env.LOCAL_SERVER_PORT || 8799));
+const BACKLOG = Number(arg('--backlog', 4096)); // accept queue asked of the kernel (see the listen() note below)
 const DB = arg('--db', path.join(process.env.TMPDIR || os.tmpdir(), `atlas-loadgen-${process.pid}.sqlite`));
 const TENANT_ARG = String(arg('--tenant', process.env.LOADGEN_TENANT || '')).trim().toLowerCase();
 if (TENANT_ARG && !TENANT_ID.test(TENANT_ARG)) throw new Error('local-server: --tenant must be a tenant UUID.');
@@ -208,23 +209,50 @@ function statsSnapshot(reset) {
 const klass = s => s >= 500 ? 's5xx' : s >= 400 ? 's4xx' : s >= 300 ? 's3xx' : 's2xx';
 const json = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
 
+// The request line is a path: it is appended to the origin, never resolved against it. new URL('//x', ORIGIN) is a scheme-relative URL
+// (host 'x'), and new URL('//', ORIGIN) throws.
+const targetUrl = raw => new URL(String(raw || '/').startsWith('/') ? ORIGIN + raw : String(raw), ORIGIN);
 async function toRequest(req, body) {
-  const url = new URL(req.url, ORIGIN), headers = new Headers();
+  const url = targetUrl(req.url), headers = new Headers();
   for (const [k, v] of Object.entries(req.headers)) if (typeof v === 'string' && !k.startsWith('x-atlas-dev-')) headers.set(k, v);
   const user = String(req.headers['x-atlas-dev-user'] || ''), role = req.headers['x-atlas-dev-role'] === 'admin' ? 'admin' : 'user';
   headers.delete('cf-access-jwt-assertion');
   if (user) headers.set('cf-access-jwt-assertion', await tokenFor(user, role));
-  return new Request(url, { method: req.method, headers, body: body && body.length ? body : undefined });
+  // A GET or HEAD body is dropped: the Request constructor refuses one (it would otherwise be a 500 before handle() runs).
+  const bodyless = req.method === 'GET' || req.method === 'HEAD';
+  return new Request(url, { method: req.method, headers, ...(!bodyless && body ? { body, duplex: 'half' } : {}) });
+}
+// The request body as a stream, the way the Workers runtime hands it over, so the Worker's own bounded readers decide how much is read
+// (buffering it here first held every flood whole in this process). Backpressure pauses the socket; drain() discards whatever the Worker
+// did not read, so node:http can answer without resetting a client that is still sending. null when the request carries no body.
+function bodyStream(req) {
+  if (req.method === 'GET' || req.method === 'HEAD' || !(Number(req.headers['content-length']) > 0 || req.headers['transfer-encoding'])) return { stream: null, drain: async () => { req.resume(); } };
+  let dropped = false;
+  const ended = new Promise(r => { req.once('end', r); req.once('close', r); });
+  const stream = new ReadableStream({
+    start(c) {
+      req.on('data', d => { if (dropped) return; c.enqueue(new Uint8Array(d.buffer, d.byteOffset, d.byteLength)); if (c.desiredSize <= 0) req.pause(); });
+      req.once('end', () => { if (!dropped) try { c.close(); } catch { /* cancelled */ } });
+      req.once('error', e => { if (!dropped) try { c.error(e); } catch { /* cancelled */ } });
+    },
+    pull() { req.resume(); },
+    cancel() { dropped = true; req.resume(); },
+  }, { highWaterMark: 1 << 16, size: c => c.byteLength });
+  return { stream, drain: async () => { dropped = true; req.resume(); await ended; } };
 }
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, ORIGIN);
+    const url = targetUrl(req.url);
     if (url.pathname === '/__loadgen/stats') return json(res, 200, statsSnapshot(url.searchParams.get('reset') === '1'));
     if (url.pathname === '/__loadgen/exit' && req.method === 'POST') { json(res, 200, { ok: true }); setTimeout(() => process.exit(0), 50); return; } // lets a runner stop the server without signalling it
     if (url.pathname === '/__loadgen/reset' && req.method === 'POST') { stats.http = { total: 0, s2xx: 0, s3xx: 0, s4xx: 0, s5xx: 0 }; stats.metrics = {}; stats.ws.sessionsEnded = {}; return json(res, 200, { ok: true }); }
-    const chunks = []; for await (const c of req) chunks.push(c);
-    const response = await handle(await toRequest(req, Buffer.concat(chunks)), env, PAGE, { waitUntil, log: () => {} });
+    // CONNECT, TRACE and TRACK cannot be a WHATWG Request (the constructor throws), so they cannot reach handle(): a 405 here, never a 500.
+    // The body is read first: answering before it is consumed makes node:http reset the connection under a client still writing.
+    if (/^(CONNECT|TRACE|TRACK)$/i.test(req.method)) { for await (const _ of req) { /* drain */ } stats.http.total++; stats.http.s4xx++; return json(res, 405, { error: 'Method not allowed.' }); }
+    const body = bodyStream(req);
+    const response = await handle(await toRequest(req, body.stream), env, PAGE, { waitUntil, log: () => {} });
+    await body.drain();
     stats.http.total++; stats.http[klass(response.status)]++;
     const out = {}; response.headers.forEach((v, k) => { out[k] = v; });
     res.writeHead(response.status, out); res.end(Buffer.from(await response.arrayBuffer()));
@@ -235,7 +263,7 @@ server.keepAliveTimeout = 120000; server.headersTimeout = 125000; server.request
 server.on('upgrade', async (req, socket) => {
   socket.on('error', () => {});
   const refuse = (status, text) => { stats.ws.refused++; try { socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`); } catch { /* closed */ } };
-  const url = new URL(req.url, ORIGIN), key = req.headers['sec-websocket-key'];
+  const url = targetUrl(req.url), key = req.headers['sec-websocket-key'];
   if (url.pathname !== '/api/voice' || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key) return refuse(400, 'Bad Request');
   const id = crypto.randomUUID(), conn = new Conn(socket); conns.set(id, conn);
   try {
@@ -253,6 +281,10 @@ server.on('upgrade', async (req, socket) => {
   finally { conns.delete(id); }
 });
 
-server.listen(PORT, HOST, () => console.log(`ATLAS load-test target on ${ORIGIN}  db=${DB}  (DEV ONLY: x-atlas-dev-user identity, fake AI, loopback)`));
+// Accept queue: connections that arrive while the event loop is busy wait here. Node's implicit default is 511; the explicit
+// --backlog (4096) lets a host whose kernel allows it (Linux 5.4+: net.core.somaxconn 4096) queue a whole arrival burst. macOS clamps
+// it to kern.ipc.somaxconn (128 by default) and resets the rest (grief G7, test/local-server-backlog.test.js): on a Mac, load runs
+// above about 200 arrivals/s need that system setting raised by the operator, or their net_reset errors are this queue, not the app.
+server.listen({ port: PORT, host: HOST, backlog: BACKLOG }, () => console.log(`ATLAS load-test target on ${ORIGIN}  db=${DB}  (DEV ONLY: x-atlas-dev-user identity, fake AI, loopback)`));
 const stop = () => { server.close(); try { fs.rmSync(DB, { force: true }); fs.rmSync(DB + '-wal', { force: true }); fs.rmSync(DB + '-shm', { force: true }); } catch { /* best effort */ } process.exit(0); };
 if (!argv.includes('--keep-db')) { process.on('SIGINT', stop); process.on('SIGTERM', stop); }

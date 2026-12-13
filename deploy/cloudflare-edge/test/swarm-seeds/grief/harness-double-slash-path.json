@@ -1,0 +1,4 @@
+{"name": "harness-double-slash-path", "found": "grief fuzz seed 751017933: 500 local-server: TypeError", "rootCause": "dev/local-server.mjs resolved req.url with new URL(req.url, ORIGIN); a path that starts with // is a scheme-relative URL with an empty host, so the constructor threw Invalid URL and the target answered 500.",
+ "steps": [{"method": "PUT", "path": "//", "user": "x@y", "role": "user", "csrf": "auto", "origin": "auto", "headers": {}, "body": null, "repeat": 1},
+           {"method": "GET", "path": "//api/bootstrap", "user": "alice@mantu.com", "role": "user", "csrf": "auto", "origin": "auto", "headers": {}, "body": null, "repeat": 1},
+           {"method": "GET", "path": "//evil.example/api/library", "user": "alice@mantu.com", "role": "user", "csrf": "auto", "origin": "auto", "headers": {}, "body": null, "repeat": 1}]}

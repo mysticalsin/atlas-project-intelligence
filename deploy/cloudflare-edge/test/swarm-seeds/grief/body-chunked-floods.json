@@ -1,0 +1,11 @@
+{"name": "body-chunked-floods", "found": "dev/grief-fuzz.mjs run 2: local target RSS 1.5 GB after one case (seed 4276529466: 7 x PROPFIND /mcp/ with a large body; seed 1703321430: POST /scim/v2/Users), then route-by-route probing of every request.text()/json() call site in the edge Worker.",
+ "rootCause": "These readers trusted Content-Length (or checked the length after reading everything): a chunked body has none, so request.text() pulled the whole flood into the isolate before any cap.",
+ "cases": [
+  {"route": "consent", "total": 25165824, "chunk": 65536, "lie": false},
+  {"route": "me-erase", "total": 25165824, "chunk": 65536, "lie": false},
+  {"route": "memory", "total": 25165824, "chunk": 65536, "lie": true},
+  {"route": "triggers", "total": 25165824, "chunk": 65536, "lie": true},
+  {"route": "api-v1-match", "total": 3145728, "chunk": 16384, "lie": false},
+  {"route": "mcp", "total": 3145728, "chunk": 16384, "lie": false},
+  {"route": "ai-live-ticket", "total": 3145728, "chunk": 1024, "lie": true}
+ ]}

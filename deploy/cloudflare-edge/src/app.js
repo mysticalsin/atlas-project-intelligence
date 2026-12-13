@@ -295,7 +295,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const secret = env.TRIGGER_SECRET || '', given = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
       if (!secret || !env.LIBRARY || given.length !== secret.length || !timingSafe(given, secret)) { slog.log('bearer_fail', 'BEARER_INVALID', 401); return json(env, { error: 'Unauthorized.' }, 401); }
       if (Number(request.headers.get('Content-Length') || 0) > 16384) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
-      const raw = await request.text();
+      const raw = await boundedText(request, 16384); // the declared length can be absent (chunked) or wrong: read at most the cap
+      if (raw === null) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
       const scope = systemScope(env);
       if (!scope.ok) return json(env, scope.body, scope.status);
       if (callerNamedTenant(request, raw).some(t => t !== scope.tenant)) return json(env, { error: 'A system ingress uses only the configured tenant. The tenant on this request was not accepted.' }, 403);
@@ -428,7 +429,9 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required.' }, 403);
       if (!env.INTERVIEW) return json(env, { error: 'The interview store is not configured on this deployment.' }, 404);
-      const fwd = new Request('https://atlas.internal/api/consent', { method: 'POST', body: await request.text(), headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey } });
+      const consentBody = await boundedText(request, 16384); // a few purpose flags; a chunked flood is never read whole
+      if (consentBody === null) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
+      const fwd = new Request('https://atlas.internal/api/consent', { method: 'POST', body: consentBody, headers: { 'content-type': 'application/json', 'x-atlas-user': libraryUser, 'x-atlas-role': role, 'x-atlas-email': mail, 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': tenantFlag, 'x-atlas-subj': subjectKey } });
       const res = await env.INTERVIEW.get(env.INTERVIEW.idFromName(scope.objectName)).fetch(fwd);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
@@ -512,7 +515,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       }
       let eraseBody;
       if (action === 'erase') {
-        eraseBody = await request.text();
+        eraseBody = await boundedText(request, 16384); // { confirmed: true }; a chunked flood is never read whole
+        if (eraseBody === null) { slog.log('body_too_large', 'BODY_TOO_LARGE', 413); return json(env, { error: 'Request too large.' }, 413); }
         let confirmed = false;
         try { confirmed = JSON.parse(eraseBody).confirmed === true; } catch { confirmed = false; }
         if (!confirmed) return json(env, { error: 'Erasure needs the confirmation the Worker checks.' }, 400);
@@ -576,7 +580,11 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
     if (url.pathname === '/api/memory' || url.pathname.startsWith('/api/memory/')) {
       if (request.method !== 'GET') { const refused = sessionGuard(); if (refused) return refused; }
       if (Number(request.headers.get('Content-Length') || 0) > 131072) return json(env, { error: 'Request too large.' }, 413);
-      const forward = new Request(request, { headers: new Headers(request.headers) });
+      // The declared length can be absent (chunked) or wrong: read at most 128 KiB of the body actually sent, then forward those bytes.
+      const memBodyless = request.method === 'GET' || request.method === 'HEAD', memBytes = memBodyless ? null : await boundedBytes(request, 131072);
+      if (!memBodyless && !memBytes) return json(env, { error: 'Request too large.' }, 413);
+      const memHeaders = new Headers(request.headers); memHeaders.delete('content-length');
+      const forward = new Request(request.url, { method: request.method, headers: memHeaders, body: memBodyless ? undefined : memBytes });
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before memory can open. The subject-only bank was not read.' }, 403);
       forward.headers.set('x-atlas-bank', await bankId(env, who.sub, scope.tenant)); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);

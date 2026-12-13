@@ -1332,6 +1332,8 @@ export class Library {
     const revised = acceptPublication(publicationTransition(row ? row.state : {}, { type: 'revised', id, tenant: keptTenant, managerStaffIgnored: !!data.validation.managerStaff }), { id, event: 'revised' });
     if (!revised) throw fail(409, PUBLICATION_CHANGE_REFUSED);
     const state = revised.state, status = revised.status, next = new Date(Date.parse(plan.at) + REVIEW_DAYS * 864e5).toISOString();
+    // No local id (the lookup was skipped) is a new story each time: stored as NULL, which UNIQUE(owner, local_id, tenant) never matches. '' would
+    // collide with the owner's previous id-less story and fail as a constraint error (grief swarm seed 84795222).
     return this.recorded(() => {
       if (row) this.writeStatus(`UPDATE refs SET title=?, status=?, revision=?, content_hash=?, practice=?, industry=?, country=?, manager_email=?, members=?, quality_score=NULL,
         updated_at=?, updated_by=?, next_review=?, data=?, state=?, embedding=NULL WHERE id=? AND revision=? AND status=?`,

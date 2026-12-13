@@ -1,0 +1,72 @@
+{
+ "name": "library-null-body",
+ "found": "grief fuzz run 7 (tenant mode, seed 6, 10000 cases), seed 2534377927: 500 on POST /api/library/journey with the JSON body null; then a sweep of every POST route with non-object JSON bodies (141,160 requests) found the same 500 on validate, withdraw and studio simulate.",
+ "rootCause": "routeLibrary parses the body with request.json(); the JSON text null parses to null, and handlers that default body = {} only for undefined then read body.<field> and throw TypeError (internal_error, 500).",
+ "steps": [
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "alice@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"localId\": \"nullbody\", \"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library/journey",
+   "user": "alice@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "null",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library/{id}/validate",
+   "user": "alice@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "null",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library/{id}/withdraw",
+   "user": "alice@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "null",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library/admin/studio/drafts/x/simulate",
+   "user": "alice@mantu.com",
+   "role": "admin",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "null",
+   "repeat": 1
+  }
+ ]
+}

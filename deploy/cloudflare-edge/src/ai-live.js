@@ -24,6 +24,7 @@ import { ProviderError } from './voice-providers.js';
 import { resolveInteraction } from './interaction-runtime.js';
 import { assemble } from './interaction.js';
 import { timingSafe } from './timing-safe.js';
+import { boundedText } from './bounded.js';
 import { limitOf } from './ratelimit.js';
 import { aiOff } from './kill-switches.js';
 
@@ -105,7 +106,8 @@ export function liveRoutes(deps) {
     if (refusal) return refusal;
     if (Number(request.headers.get('content-length')) > MAX_BODY) return refuse(400, 'bad_request', 'The request is too large.');
     let body;
-    try { const text = await request.text(); if (text.length > MAX_BODY) throw new Error('large'); body = JSON.parse(text); } catch { body = null; }
+    // A chunked flood is never read whole (at most 3 UTF-8 bytes per UTF-16 unit, so the MAX_BODY length check is unchanged).
+    try { const text = await boundedText(request, MAX_BODY * 3); if (text === null || text.length > MAX_BODY) throw new Error('large'); body = JSON.parse(text); } catch { body = null; }
     if (!body || typeof body !== 'object' || Array.isArray(body)) return refuse(400, 'bad_request', 'Send {engine, model, voice} as JSON.');
     const c = choose(body);
     if (c.code) return refuse(400, c.code, 'That engine, model or voice is not available in the sandbox.');
