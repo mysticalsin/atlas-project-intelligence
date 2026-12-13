@@ -61,3 +61,9 @@ test('the local edge answers 400 for a CJK development identity and still serves
     if (created) rmSync(edgeHtml, { force: true });
   }
 });
+
+test('a line break, carriage return or NUL in a development identity is refused, not left to crash the edge', () => {
+  for (const bad of ['a\nb@example.test', 'a\rb@example.test', 'a\u0000b@example.test']) {
+    assert.notEqual(devIdentityHeaderError(bad), '', JSON.stringify(bad));
+  }
+});

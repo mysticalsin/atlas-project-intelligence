@@ -1,11 +1,12 @@
 // A development identity is copied into request headers (x-atlas-user and x-atlas-email).
-// A code point above 255 is not a header value. Headers.set throws, and the local
-// edge then never answers. Latin-1 addresses stay allowed: they already fit a header.
+// A value Headers refuses (a code point above 255, a line break, a carriage return or NUL) makes the local edge throw
+// and never answer. Ask Headers itself, so the check is exactly the platform's rule. Latin-1 addresses stay allowed.
 
 export function devIdentityHeaderError(email) {
-  const value = String(email ?? '');
-  for (const ch of value) {
-    if (ch.codePointAt(0) > 255) return 'This development identity cannot be used as a request header.';
+  try {
+    new Headers([['x-atlas-user', String(email ?? '')]]);
+    return '';
+  } catch {
+    return 'This development identity cannot be used as a request header.';
   }
-  return '';
 }
