@@ -50,6 +50,12 @@ with sync_playwright() as pw:
  p.mouse.click(cx+60,cy-40);advance(120);t=T()
  check('click makes it flinch and spark',t['flash']>.3 and t['electrons']>=1)
  advance(500);home=p.evaluate("window.ATLAS_HOME+'/go/start'")
- opened=p.locator('#voiceConsentDialog').is_visible() or p.locator('#voiceConnectionDialog').is_visible() or p.evaluate("AtlasVoice.status().phase")!='idle' or (len(NEW)==1 and home in SEEN)
+ # advance() moves only the page's animation clock. The new tab and its request arrive in real time, so wait for them
+ # (up to 5 s) instead of reading once: a single read failed now and then on a busy machine.
+ started=lambda:p.locator('#voiceConsentDialog').is_visible() or p.locator('#voiceConnectionDialog').is_visible() or p.evaluate("AtlasVoice.status().phase")!='idle' or (len(NEW)==1 and home in SEEN)
+ opened=started()
+ for _ in range(100):
+  if opened:break
+  p.wait_for_timeout(50);opened=started()
  check('click still does the button job (start flow began)',opened)
  check('no page errors',not ERR);print(ERR)
