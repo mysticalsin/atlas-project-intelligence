@@ -173,10 +173,23 @@ export function explainThenMore(sql) {
     return true;
   }
 }
+// The statement EXPLAIN QUERY PLAN describes. A later or nested verb is not it.
+// A read pragma has no verb in VERBS or READS, so the pragma token is that statement.
+function explainedAt(tokens) {
+  const at = topVerbAt(tokens);
+  if (at >= 0) return at;
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (token && token.kind === 'word' && !token.quoted && token.depth === 0 && token.text === 'pragma' && !blockedVerb(tokens, i)) return i;
+  }
+  return -1;
+}
 function strayWrite(tokens, sql) {
-  if (explainsPlan(tokens) && explainFirst(sql)) return false;
+  const plan = explainsPlan(tokens) && explainFirst(sql);
+  const explained = plan ? explainedAt(tokens) : -1;
   let seen = false;
   for (let i = 0; i < tokens.length; i++) {
+    if (i === explained) continue;
     const token = tokens[i];
     if (nestedWrite(tokens, i) || (writeVerbAt(tokens, i) && (token.depth > 0 || seen)) || (seen && trailingVerb(tokens, i))) return true;
     if (token && token.kind === 'word' && !token.quoted && token.depth === 0 && !blockedVerb(tokens, i)) {
@@ -219,7 +232,7 @@ function afterCteList(tokens, withAt) {
   }
   return i;
 }
-function topVerb(tokens) {
+function topVerbAt(tokens) {
   let i = 0;
   while (i < tokens.length) {
     const token = tokens[i];
@@ -228,11 +241,15 @@ function topVerb(tokens) {
       continue;
     }
     if (token && token.kind === 'word' && !token.quoted && token.depth === 0 && !blockedVerb(tokens, i)) {
-      if (listed(VERBS, token.text) || listed(READS, token.text)) return token.text;
+      if (listed(VERBS, token.text) || listed(READS, token.text)) return i;
     }
     i++;
   }
-  return '';
+  return -1;
+}
+function topVerb(tokens) {
+  const at = topVerbAt(tokens);
+  return at < 0 ? '' : tokens[at].text;
 }
 function hasStatementVerb(sql) {
   return listed(VERBS, topVerb(sqlTokens(sql)));
@@ -872,7 +889,7 @@ export function hiddenWrite(sql) {
   try {
     const words = leadingWords(sql);
     const verb = words[0] || '';
-    if (verb === 'explain' && words[1] === 'query' && words[2] === 'plan') return false;
+    if (verb === 'explain' && words[1] === 'query' && words[2] === 'plan') return strayWrite(sqlTokens(sql), sql);
     if (verb !== 'with' && verb !== 'explain') return false;
     return !provenRead(sql);
   } catch {
