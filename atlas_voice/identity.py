@@ -21,14 +21,16 @@ _FORWARDED = ('x-forwarded-user-email', 'x-forwarded-user-name', 'x-forwarded-us
 _USER_ID = re.compile(r'[A-Za-z0-9._:@-]{1,128}')
 
 
+_UUID_TEXT = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
 def _uuid_text(value):
     """Canonical UUID text, or None when value is not a UUID string."""
     if not isinstance(value, str):
         return None
-    try:
-        return str(uuid.UUID(value))
-    except (ValueError, AttributeError):
+    if not _UUID_TEXT.fullmatch(value):  # only the 36-character hyphenated form, in either case
         return None
+    return value.lower()
 
 
 def _same_audience(heard, configured):

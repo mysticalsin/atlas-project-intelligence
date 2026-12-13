@@ -27,6 +27,10 @@ const list = v => (Array.isArray(v) ? v : String(v ?? '').split(',')).map(x => S
 const nowMs = n => (typeof n === 'function' ? n() : typeof n === 'number' ? n : Date.now());
 
 // ---------------------------------------------------------------- 1. token validation
+// One client id is one audience whatever the letter case of its UUID (as atlas_voice/identity.py). Any other text,
+// including braces, urn:uuid: or bare hex, must match exactly.
+const sameAudience = (heard, configured) => heard === configured || (UUID.test(heard) && UUID.test(configured) && heard.toLowerCase() === configured.toLowerCase());
+
 export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audiences, cacheMs = 3_600_000, minRefetchMs = 30_000 } = {}) {
   const allowed = new Set(list(tenants));
   const auds = (Array.isArray(audiences) ? audiences : String(audiences ?? '').split(',')).map(a => String(a).trim()).filter(Boolean);
@@ -88,7 +92,7 @@ export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audienc
 
     if (payload.ver !== '2.0') fail('bad_version');
     const tokenAud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!tokenAud.some(a => typeof a === 'string' && auds.includes(a))) fail('bad_aud');
+    if (!tokenAud.some(a => typeof a === 'string' && auds.some(c => sameAudience(a, c)))) fail('bad_aud');
     const s = nowMs(now) / 1000, num = v => typeof v === 'number' && Number.isFinite(v);
     if (!num(payload.exp) || s > payload.exp + SKEW_S) fail('expired');
     if ((payload.nbf !== undefined && (!num(payload.nbf) || payload.nbf > s + SKEW_S)) || (payload.iat !== undefined && (!num(payload.iat) || payload.iat > s + SKEW_S))) fail('not_yet_valid');

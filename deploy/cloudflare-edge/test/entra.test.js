@@ -189,3 +189,13 @@ test('error messages carry no token, claim or key material', async () => {
     assert.match(e.message, /^entra: [a-z_]+$/);
   }
 });
+
+test('audience: one client UUID in either case is the same audience; other spellings and URIs are not', async () => {
+  const { v } = mk();
+  const ok = async aud => code(v.verify(await sign(K1, claims({ aud })), { kind: 'access' }));
+  assert.equal(await ok(CLIENT.toUpperCase()), 'none');
+  assert.equal(await ok('{' + CLIENT + '}'), 'bad_aud');
+  assert.equal(await ok('urn:uuid:' + CLIENT), 'bad_aud');
+  assert.equal(await ok(CLIENT.replace(/-/g, '')), 'bad_aud');
+  assert.equal(await ok(`API://${CLIENT}`), 'bad_aud');
+});
