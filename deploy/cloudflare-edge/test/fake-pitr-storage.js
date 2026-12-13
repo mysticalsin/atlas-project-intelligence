@@ -8,7 +8,6 @@
 //   abort()                                the object restarts (ctx.abort() in production); a pending restore is applied on that restart
 // What it is not: Cloudflare's log. A real object records every change continuously; here a test (or the drill) calls mark(atMs) to
 // keep a snapshot labelled with a time, and getBookmarkForTime picks the newest snapshot at or before the requested time.
-import { Library } from '../src/library.js';
 import { libraryFromStorage } from '../src/library-store.js';
 import { memorySql } from './sqlite.js';
 
@@ -86,4 +85,3 @@ export class FakeObject {
     return this.#lib;
   }
 }
-export { Library };

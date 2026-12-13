@@ -25,9 +25,3 @@ export async function boundedText(request, max) {
   const bytes = await boundedBytes(request, max);
   return bytes === null ? null : new TextDecoder().decode(bytes);
 }
-// JSON body: { value } on success, { tooLarge: true } past the cap, { invalid: true } when it does not parse.
-export async function boundedJson(request, max) {
-  const text = await boundedText(request, max);
-  if (text === null) return { tooLarge: true };
-  try { return { value: JSON.parse(text) }; } catch { return { invalid: true }; }
-}

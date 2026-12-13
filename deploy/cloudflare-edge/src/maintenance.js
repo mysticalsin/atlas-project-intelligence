@@ -127,7 +127,6 @@ const INSERT = "INSERT OR IGNORE INTO maintenance_jobs (name, cursor, next_at, l
 const SCOPE = 'UPDATE maintenance_jobs SET scope = ? WHERE name = ? AND scope != ?';
 const DUE = 'UPDATE maintenance_jobs SET next_at = ? WHERE name = ?';
 const SAVE = 'UPDATE maintenance_jobs SET cursor = ?, next_at = ?, last_ok = ?, last_error = ?, runs = runs + 1 WHERE name = ?';
-const DROP = 'DELETE FROM maintenance_jobs WHERE name = ?';
 const PUT = "INSERT OR REPLACE INTO maintenance_jobs (name, cursor, next_at, last_ok, last_error, runs, scope) VALUES (?, ?, ?, NULL, '', 0, ?)";
 // Creates the row when it is missing (due at once) and records the scope. Never moves next_at of an existing row: the cron calls this daily.
 export function ensureJob(lib, name, user, now = lib.now()) {
@@ -148,7 +147,6 @@ export function enqueue(lib, name, cursor, user, now = lib.now()) {
   if (!known(name)) throw new Error('Unknown maintenance job.');
   lib.housekeeping('maintenance', () => lib.exec(PUT, name, JSON.stringify(cursor), now, scopeOf(user)));
 }
-export function dropJob(lib, name) { lib.housekeeping('maintenance', () => lib.exec(DROP, name)); }
 export function status(lib) {
   return jobRows(lib).map(j => ({ name: j.name, running: j.cursor !== '', nextAt: j.next_at, lastOk: j.last_ok, lastError: j.last_error || '', runs: Number(j.runs) }));
 }

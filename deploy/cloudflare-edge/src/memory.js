@@ -8,8 +8,8 @@ import { scoringConfigured, scoringTarget } from './scoring-backend.js';
 import { maskOwnClient } from './name-match.js';
 import { contactLead } from './review.js';
 
-// Hindsight Cloud (docs.hindsight.vectorize.io/api-integration). HINDSIGHT_URL overrides it for a self-hosted server.
-export const HINDSIGHT_CLOUD = 'https://api.hindsight.vectorize.io';
+// Hindsight (docs.hindsight.vectorize.io/api-integration). There is no default server: memory stays off until HINDSIGHT_OPT_IN=1, a key and
+// HINDSIGHT_URL are set, and the public Hindsight Cloud host also needs HINDSIGHT_ALLOW_CLOUD=1 (memoryConfigured below).
 export const RETAIN_MISSION = 'Extract durable facts about this consultant and their project work: their role and expertise, how they like interviews to be run, and for each project its context, their personal contribution, approach, outcomes, what evidence exists or is still missing, and open follow-up questions. Everything is self-reported and unverified: keep it labelled that way. Never extract client company names, people\'s names or confidential identifiers.';
 export const REFLECT_MISSION = 'You help ATLAS, a project interviewer, continue conversations with one consultant: what was already covered, what is still open, and how they prefer to be interviewed. Never present memories as verified facts.';
 

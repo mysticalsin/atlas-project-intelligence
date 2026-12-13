@@ -2,7 +2,7 @@
 // integration and do not call DNA, MAP, Spotlight, Teams or any other network endpoint.
 
 import { Library } from './library.js';
-import { str, obj, fail, email } from './util.js';
+import { str, obj, fail } from './util.js';
 import { recordUsage } from './telemetry.js';
 
 export const STAGES = Object.freeze([
@@ -244,8 +244,4 @@ export function mapDraft(view) {
       submitted: false,
     },
   };
-}
-
-export function recipientEmail(value) {
-  return email(value);
 }

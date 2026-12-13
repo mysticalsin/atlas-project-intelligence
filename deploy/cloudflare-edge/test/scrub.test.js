@@ -204,10 +204,15 @@ test('Unicode: decomposed (NFD) text, names and prospects are matched like their
 test('PII masking stays linear on 60,000-character single tokens (no quadratic email scan)', async () => {
   const l = await lib(), rt = recordText(l);
   for (const s of ['x'.repeat(60000), '.a'.repeat(30000), 'a@' + 'b.'.repeat(29999), '1'.repeat(60000) + 'a', 'www.' + 'a'.repeat(59996)]) {
-    const t0 = performance.now();
-    piiText(s); maskedPreview(s, []); pseudonymise(l, s); rt(s);
-    const ms = performance.now() - t0;
-    assert.ok(ms < 1000, `${JSON.stringify(s.slice(0, 6))}… took ${ms.toFixed(0)} ms`);
+    // DC-6: the best of 3 runs, so a burst of CPU contention (another suite running) is not read as a quadratic scan. Idle this is
+    // about 40 to 80 ms; a quadratic scan of 60,000 characters takes seconds on every run, so the bound still catches it.
+    let ms = Infinity;
+    for (let run = 0; run < 3; run++) {
+      const t0 = performance.now();
+      piiText(s); maskedPreview(s, []); pseudonymise(l, s); rt(s);
+      ms = Math.min(ms, performance.now() - t0);
+    }
+    assert.ok(ms < 1000, `${JSON.stringify(s.slice(0, 6))}… took ${ms.toFixed(0)} ms (best of 3)`);
   }
   assert.equal(piiText(`Mail ${'a'.repeat(64)}@mail.example or jane.doe+x@mail.acme.example.`), 'Mail [email] or [email].');
 });

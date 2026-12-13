@@ -31,14 +31,6 @@ export function consentText(purpose, mode = 'voice') {
 }
 export const textHash = (purpose, mode = 'voice') => sha256Hex(consentText(purpose, mode));
 
-// What the browser needs to draw the consent dialog (wording, which toggles are required) and to link the notice. Part of /api/bootstrap.
-export function bootstrapView() {
-  const t = PRIVACY.toggles;
-  return { version: NOTICE_VERSION, noticeUrl: '/privacy', special: PRIVACY.special_category_sentence,
-    toggles: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { required: v.required, text: v.text, ...(v.text_mode_text ? { textModeText: v.text_mode_text } : {}) }])),
-    profileConsents: Object.fromEntries(Object.entries(PRIVACY.profile_consents).map(([k, v]) => [k, v.text])) };
-}
-
 // ---- the start message's consent ----
 // raw: true (legacy) or an object with boolean purposes. Returns { purposes: {transcription, draft, checkpoint, memory, notice}, legacy }. A voice interview needs
 // transcription AND draft; a typed one needs only the draft (no microphone, nothing to transcribe). Throws a plain Error for anything else.
@@ -224,7 +216,6 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 const period = c => (c.hours ? c.hours + ' hours' : c.days + ' days');
 const ACTION = { delete: 'deleted', erase_content: 'content erased', pseudonymise: 'pseudonymised', platform: 'handled by the platform', forget: 'forgotten' };
 export function retentionRows(retention) { return retention.categories.map(c => ({ category: c.label, period: period(c), from: c.from, action: ACTION[c.action] || c.action, status: c.status })); }
-export function noticeData(retention) { return { version: NOTICE_VERSION, status: PRIVACY.status, ...PRIVACY.notice, retention: retentionRows(retention) }; }
 export function renderNoticeHtml(retention) {
   const n = PRIVACY.notice, rows = retentionRows(retention);
   const sections = n.sections.map(s => `<section id="${esc(s.id)}"><h2>${esc(s.title)}</h2>${s.paragraphs.map(p => `<p>${esc(p)}</p>`).join('')}${s.id === 'retention'

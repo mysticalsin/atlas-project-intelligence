@@ -42,10 +42,6 @@ function checkedUrl(raw, name) {
   return u.href;
 }
 
-// Thresholds for the selected backend (the typesafe row when the backend value is invalid: nothing is called then).
-export function scoringThresholds(env) {
-  try { return SCORING_THRESHOLDS[scoringBackend(env)]; } catch { return SCORING_THRESHOLDS.typesafe; }
-}
 // null when the table was tuned for this backend; else the text a result carries.
 export function thresholdStatusOf(env) {
   let backend; try { backend = scoringBackend(env); } catch { return null; }
