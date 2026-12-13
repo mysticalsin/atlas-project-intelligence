@@ -83,8 +83,12 @@ export function unfinished(text, lang = 'en') {
   // "...the intake. And" starts a new sentence (not a name); a stop after an initial or a title ("Dr. A") does not.
   const stop = /([\p{L}']+)[.!?。]\s+[\p{L}']+$/u.exec(t);
   const newSentence = !!stop && stop[1].length > 1 && !TITLES.has(stop[1].toLowerCase());
-  if (tokens.length > 1 && last !== last.toLowerCase() && !newSentence) return false; // a name or "plan A"
   const low = tokens.map(w => w.toLowerCase()), list = TRAIL[lang] || TRAIL.en;
-  if (list.words.has(low.at(-1))) return true;
-  return list.phrases.some(ph => ph.length <= low.length && ph.every((w, k) => low[low.length - ph.length + k] === w));
+  const trailWord = list.words.has(low.at(-1));
+  const trailPhrase = list.phrases.some(ph => ph.length <= low.length && ph.every((w, k) => low[low.length - ph.length + k] === w));
+  // A capital that does not start a new sentence is a name or a label ("Jack Ma", "plan A", "Dr. A"), so the turn is
+  // finished. The one exception: a longer trailing word right after an abbreviation stop ("5 p.m. And", "King St. And"),
+  // where recognition capitalised a real trailing word (cursor #134).
+  if (tokens.length > 1 && last !== last.toLowerCase() && !newSentence && (last.length === 1 || !stop)) return false;
+  return trailWord || trailPhrase;
 }
