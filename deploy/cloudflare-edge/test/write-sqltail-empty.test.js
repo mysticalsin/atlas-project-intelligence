@@ -45,3 +45,18 @@ test('a comment in front of a real verb is still that verb', () => {
   lib.recorded(() => lib.exec('-- note\nDELETE FROM refs'));
   assert.equal(Number(lib.exec('SELECT COUNT(*) AS n FROM refs').toArray()[0].n), 0);
 });
+
+// Cursor #27: preparing an empty or comment-only string leaves a finalized statement handle that segfaults
+// node:sqlite at process exit (about 1 run in 3). No door may prepare one, including the test stand-in.
+test('no empty or comment-only string is ever handed to node:sqlite prepare', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { preparesNoStatement } = await import('../src/sql-tail.js');
+  const real = DatabaseSync.prototype.prepare, seen = [];
+  DatabaseSync.prototype.prepare = function (text, ...rest) { if (preparesNoStatement(String(text))) seen.push(text); return real.call(this, text, ...rest); };
+  try {
+    const { lib } = seeded();
+    for (const sql of NOISE) for (const run of [() => lib.exec(sql), () => lib.recorded(() => lib.exec(sql))]) { try { run(); } catch { /* SQL_EMPTY is asserted above */ } }
+    for (const sql of NOISE) { try { sqliteRemainder(sql); } catch { /* SQL_EMPTY */ } }
+  } finally { DatabaseSync.prototype.prepare = real; }
+  assert.deepEqual(seen, []);
+});

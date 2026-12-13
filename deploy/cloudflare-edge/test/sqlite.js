@@ -77,6 +77,8 @@ export function memorySql(file = process.env.SQLITE_PATH || ':memory:') {
   // A throw means this string did not prepare; the caller does not treat that as a tail.
   const statementTail = (q) => {
     const text = String(q ?? '');
+    // Preparing an empty or comment-only string leaves a finalized handle that segfaults node:sqlite at exit.
+    if (!lead(text).trim()) return null;
     let stmt;
     try { stmt = db.prepare(text); }
     catch { return null; }
