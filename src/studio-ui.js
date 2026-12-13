@@ -1,15 +1,16 @@
 /* Interaction Studio and Voice health panels for the admin view (ATL-69, ATL-70). Plain JavaScript, built with createElement and textContent only:
    nothing the server or an admin typed is ever parsed as markup. State transitions come from studio-machine.js (window.AtlasStudioMachine);
    this file is the only writer of the DOM and the network for these panels. Every call goes through window.ATLAS_APP.libraryApi (CSRF included).
-   Try live is DISABLED until the server says sandbox sessions exist (bootstrap.studioSandbox === true, default false; ATL-68 builds them). Until then
-   nothing sets the sessionStorage key 'atlas.studio.testDraft' and no STUDIO TEST banner shows, because nothing would consume the key and the
-   interview would run on the active config and be saved normally. The key, 'atlas.studio.testConsultant' ('1' | '0') and the banner are kept behind
-   that flag so ATL-68 only has to turn it on. */
+   Try live (ATL-68) opens a sandbox interview of the open draft. It is enabled only when the server says sandbox sessions exist (bootstrap.studioSandbox
+   === true, sent for verified admins; absent otherwise). Only then does this file set the sessionStorage key 'atlas.studio.testDraft' (the draft id),
+   'atlas.studio.testConsultant' ('1' | '0') and draw the STUDIO TEST banner. src/voice-client.js reads the same keys and, under the same flag, opens
+   /api/voice?studio=<draft>&as=consultant|admin, sends a start with no project, and saves nothing. Without the flag a stale key is cleared and no
+   banner shows, because the interview would run on the active config and be saved normally. */
 (function(){'use strict';
 const {initialStudio,studioTransition,canPublish,gateChecklist,audioPathChanged,diffSummary}=window.AtlasStudioMachine;
 const LANGS=['en','fr','es','pt','de','it','nl'];
 const TEST_DRAFT='atlas.studio.testDraft',TEST_CONSULT='atlas.studio.testConsultant';
-let sandboxSupported=false; // bootstrap.studioSandbox === true; false until ATL-68 ships the sandbox session
+let sandboxSupported=false; // bootstrap.studioSandbox === true (verified admins); false until the bootstrap has answered, and for any server that does not send it
 const SANDBOX_OFF='Sandbox session not available yet (ATL-68)';
 const NEED=3,SAMPLES={en:'Tell me about a project you led, and what you personally owned.',es:'Cuénteme sobre un proyecto que dirigió y qué hizo usted personalmente.'}; // synthetic text, 200 characters at most
 const WHY={identity:'Who Atlas is, and that she has no tools.',story:'The evidence contract: what a good story needs.',reference:'Never ask for names, contact details or price.',situations:'How to handle sensitive moments.',memory:'How private memory is treated.',ending:'How the interview ends.',about:'What Atlas says about itself.',rule:'The Opp ID opening rule.',tail:'Closing server rules.',server_rules:'Server rules restated last on purpose.'};
@@ -322,7 +323,7 @@ function createStudio(){
   el.evaluate.textContent='Run evaluation · '+evalCount()+' scenarios';
   el.publish.disabled=off||!canPublish(view)||modelBlocked()||publishIssues.length>0;
   el.discard.disabled=off||!has||isBusy||st==='published'||st==='loading';
-  // ATL-130: without the ATL-68 draft sandbox, Try live opens the provider sandbox panel when a usable provider key exists.
+  // ATL-130: when the server sends no studioSandbox flag (no draft sandbox), Try live opens the provider sandbox panel when a usable provider key exists.
   const aiReady=!sandboxSupported&&!!aiLive&&aiLive.ready;
   el.tryLive.textContent=sandboxSupported||aiReady?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
   el.tryLive.disabled=sandboxSupported?(off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st)):(off||!aiReady);
@@ -388,7 +389,7 @@ function createStudio(){
   });
  }
  function tryLive(){
-  if(!sandboxSupported){if(aiLive&&aiLive.ready)aiLive.open();return;} // ATL-130 provider sandbox; ATL-68 turns the draft path on
+  if(!sandboxSupported){if(aiLive&&aiLive.ready)aiLive.open();return;} // ATL-130 provider sandbox; with the flag, the ATL-68 draft sandbox below
   if(!draft)return;
   store.set(TEST_DRAFT,draft.id);store.set(TEST_CONSULT,el.consult.checked?'1':'0');syncTestBanner();A().switchView('interview');
  }
