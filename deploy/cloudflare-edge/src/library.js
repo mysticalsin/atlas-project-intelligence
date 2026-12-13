@@ -2255,7 +2255,9 @@ export class Library {
     if (dupe) return this.rows('SELECT * FROM invitations WHERE id = ?', dupe.id)[0];
     const id = this.newId(), slot = slotStamp(b.slot) ? String(b.slot).slice(0, 25) : '';
     // 200 is the address ceiling in email() (util.js). A shorter cut stores a prefix erase cannot match.
-    const source = str(b.source || actor, 255);
+    // A signed-in caller is always the sender. Only system callers (outreach, the six-month scan) name a source, so a
+    // reviewer cannot put an invitation into someone else's data export.
+    const source = str((user ? '' : b.source) || actor, 255);
     if (source.length > 254) throw fail(400, 'The invitation source is too long.');
     return this.recorded(() => {
       this.exec('INSERT INTO invitations (id, email, project_id, title, reason, slot, reference_id, status, created_at, source, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

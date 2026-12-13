@@ -57,3 +57,12 @@ test('a 60-character prefix of a longer sender is not treated as that sender', (
   assert.deepEqual(rows.map(row => row.id), ['whole']);
   assert.equal(rows[0].source, LONG);
 });
+
+test('a signed-in caller cannot name someone else as the sender of an invitation', () => {
+  const lib = open();
+  const reviewer = { email: OTHER, mail: OTHER, role: 'reviewer', tenant: A, tenantEnforced: true };
+  const row = lib.invite(reviewer.email, { email: 'x@example.test', source: SUBJECT, projectId: 'P1', title: 'Forged', reason: 'manual' }, reviewer);
+  assert.equal(row.source, OTHER);
+  const copy = exportMine(lib, { email: SUBJECT, mail: SUBJECT, role: 'user', tenant: A, tenantEnforced: true });
+  assert.equal(JSON.stringify(copy).includes('Forged'), false);
+});
