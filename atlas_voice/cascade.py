@@ -26,7 +26,7 @@ from .kyutai import stream_chat
 from .report import END_TOKEN, EndMarker, parse_report, report_messages, text_completer
 from .speech import KyutaiSpeech, WorkersSpeech, is_echo
 from .quality import InterviewLedger
-from .voice_frame import read_start, voice_response
+from .voice_frame import check_frame, read_start, voice_response
 
 HISTORY = 40  # long and stable, so the cached prompt prefix survives a whole interview
 CHUNK = 960  # 20 ms of 24 kHz PCM16, same pacing as the hosted route.
@@ -382,6 +382,7 @@ async def run(request, config, identity, memory, http, gate, active):
         async def client_input():
             nonlocal clean_end
             async for msg in ws:
+                check_frame(msg)
                 if msg.type == aiohttp.WSMsgType.BINARY:
                     data = msg.data
                     if not data or len(data) % 2 or len(data) > 3840:

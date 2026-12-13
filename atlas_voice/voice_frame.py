@@ -12,6 +12,8 @@ from aiohttp import web
 
 START_MAX_BYTES = 32768
 READ_MAX_BYTES = 262144
+POST_START_MAX_BYTES = 32768
+FRAME_OVERSIZE = 'A voice frame is larger than 32 KB.'
 OVERSIZE = 'The voice start is larger than 32 KB. Shorten the project and start again.'
 
 
@@ -26,3 +28,12 @@ async def read_start(ws):
     if len(message.data.encode('utf-8')) > START_MAX_BYTES:
         raise ValueError(OVERSIZE)
     return json.loads(message.data)
+
+
+def check_frame(message):
+    """Every frame after the start keeps the old 32 KB limit, although the socket itself reads up to READ_MAX_BYTES."""
+    data = message.data
+    if message.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY) and data is not None:
+        size = len(data.encode('utf-8')) if isinstance(data, str) else len(data)
+        if size > POST_START_MAX_BYTES:
+            raise ValueError(FRAME_OVERSIZE)

@@ -17,7 +17,7 @@ from aiohttp import web
 from .capacity import BUSY
 from .interview import project_context
 from .quality import InterviewLedger, session_config
-from .voice_frame import read_start, voice_response
+from .voice_frame import check_frame, read_start, voice_response
 
 VOICES=('cedar','marin','ash','sage','verse')
 
@@ -87,6 +87,7 @@ async def run(request,config,identity,memory,http,gate,active):
         async def client_input():
             nonlocal clean_end,bytes_in,last_input
             async for msg in ws:
+                check_frame(msg)
                 if msg.type==aiohttp.WSMsgType.BINARY:
                     data=msg.data
                     if not data or len(data)%2 or len(data)>3840:raise ValueError('Invalid PCM frame')

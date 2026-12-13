@@ -21,7 +21,7 @@ from .identity import Identity, COOKIE
 from .interview import project_context, make_prompt
 from .memory import PrivateMemory
 from .notes import make_notes
-from .voice_frame import read_start, voice_response
+from .voice_frame import check_frame, read_start, voice_response
 from .csp import REPORTING_ENDPOINTS, RUNTIME_BLOCK, html_csp, legacy_csp, script_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -318,6 +318,7 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
             async def client_audio():
                 nonlocal clean_end, last_input
                 async for msg in ws:
+                    check_frame(msg)
                     if msg.type == aiohttp.WSMsgType.BINARY:
                         data = msg.data
                         if not data or len(data) % 2 or len(data) > 3840:

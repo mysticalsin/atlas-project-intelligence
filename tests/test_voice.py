@@ -291,3 +291,24 @@ async def test_oversize_voice_start_sends_an_error(provider,code):
         assert not app['voice_gate'].locked()
     finally:
         await client.close();await runner.cleanup()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind',['text','binary'])
+async def test_post_start_frame_is_limited_to_32kb(kind):
+    from atlas_voice.voice_frame import FRAME_OVERSIZE
+    e=await Env().start()
+    try:
+        s=await e.ws();await e.event(s,'ready')
+        if kind=='text':await s.send_str('{"type":"end","pad":"'+'x'*200000+'"}')
+        else:await s.send_bytes(b'\x00\x00'*100000)
+        err=await e.event(s,'error');assert err['code']=='invalid-session' and err['message']==FRAME_OVERSIZE
+        await e.event(s,'ended');assert not e.app['voice_gate'].locked()
+    finally:await e.close()
+
+def test_frame_check_boundary():
+    from atlas_voice.voice_frame import FRAME_OVERSIZE, POST_START_MAX_BYTES, check_frame
+    ok=aiohttp.WSMessage(aiohttp.WSMsgType.BINARY,b'a'*POST_START_MAX_BYTES,'')
+    check_frame(ok)
+    for kind,data in ((aiohttp.WSMsgType.BINARY,b'a'*(POST_START_MAX_BYTES+1)),(aiohttp.WSMsgType.TEXT,'é'*(POST_START_MAX_BYTES//2+1))):
+        with pytest.raises(ValueError) as err:check_frame(aiohttp.WSMessage(kind,data,''))
+        assert str(err.value)==FRAME_OVERSIZE
