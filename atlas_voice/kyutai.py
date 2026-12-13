@@ -130,7 +130,7 @@ def _chat_delta(line):
     if payload == b'[DONE]':
         return _DONE
     try:
-        delta = json.loads(payload)['choices'][0].get('delta', {}).get('content') or ''
+        delta = (json.loads(payload)['choices'][0].get('delta') or {}).get('content') or ''
     except (ValueError, KeyError, IndexError, TypeError):
         return None
     return delta or None

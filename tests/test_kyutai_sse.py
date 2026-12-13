@@ -78,3 +78,9 @@ def test_a_delta_split_across_chunks_is_joined():
 def test_done_on_a_final_cr_line_stops_later_events():
     body = event('Hel') + b'\r' + b'data: [DONE]\r' + event('late') + b'\r'
     assert collect([body]) == ['Hel']
+
+
+def test_a_null_delta_is_skipped_not_raised():
+    from atlas_voice.kyutai import _chat_delta
+    assert _chat_delta(b'data: {"choices":[{"delta":null}]}') is None
+    assert _chat_delta(b'data: {"choices":[{"delta":{"content":"hi"}}]}') == 'hi'
