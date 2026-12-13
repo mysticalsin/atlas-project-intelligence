@@ -251,6 +251,10 @@ test('replay: every dead export found stays deleted, or stays KEPT with a reason
     const src = readFileSync(path.join(EDGE, s.file), 'utf8');
     if (s.kept) { assert.ok(exportedNames(src).has(s.name), s.name + ' was kept for a decision but is gone: update the seed'); continue; }
     assert.ok(!exportedNames(src).has(s.name), s.file + ' still exports ' + s.name);
+    if (s.importedFrom) { // a later change uses the constant from its home module: still no re-export, and the import is real
+      assert.ok(new RegExp('import \\{[^}]*\\b' + s.name + '\\b[^}]*\\} from \'' + s.importedFrom.replace(/[.\/]/g, '\\$&') + '\'').test(src), s.file + ' should import ' + s.name + ' from ' + s.importedFrom);
+      continue;
+    }
     assert.ok(!evidence(s.file, src).names.has(s.name), s.file + ' still names ' + s.name + ' in code'); // a comment may still mention it
   }
 });
