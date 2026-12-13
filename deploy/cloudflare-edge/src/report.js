@@ -22,13 +22,73 @@ export class EndMarker {
   }
 }
 
+const SPEAKER_ROLES = ['Consultant: ', 'ATLAS: '];
+const OMITTED = '\n[... middle of the interview omitted ...]\n';
+// A cut inside a short line keeps that whole line. A much longer line keeps a labeled tail.
+const TAIL_LINE = 400;
+const speaker = line => SPEAKER_ROLES.find(role => line.startsWith(role)) || '';
+const isSpace = ch => ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r' || ch === '\f' || ch === '\v';
+
+// Lengths and offsets are in code points, as in report.py: the transcript is handled as an array of characters, so an astral
+// character is one unit (not two UTF-16 units) and a cut can never split a surrogate pair.
+const text = (t, a, b) => t.slice(a, b).join('');
+
+// The speaker of the message whose line contains pos: the last labeled line at or before it (parity with _owner).
+function owner(t, pos) {
+  for (;;) {
+    const role = speaker(text(t, pos, pos + 12));
+    if (role) return role;
+    if (pos === 0) return '';
+    pos = pos < 2 ? 0 : t.lastIndexOf('\n', pos - 2) + 1;
+  }
+}
+
+// Label the leading lines of a tail whose message label was cut off, up to the next labeled line (parity with _label_orphans).
+function labelOrphans(tail, role) {
+  if (!role) return tail;
+  let orphan = true;
+  return tail.split('\n').map(line => {
+    if (speaker(line)) orphan = false;
+    else if (orphan && line) return role + line;
+    return line;
+  }).join('\n');
+}
+
+// Head and tail of a long interview. Every kept line still names ATLAS or the consultant.
+// A raw character cut can start the tail inside an ATLAS sentence. The report model
+// would then read the interviewer's words as the consultant's.
+function boundedTranscript(transcript) {
+  const t = Array.from(transcript);
+  if (t.length <= REPORT_TRANSCRIPT_CHARS) return transcript;
+  const headN = Math.floor(REPORT_TRANSCRIPT_CHARS / 3), tailN = REPORT_TRANSCRIPT_CHARS - headN;
+  let head = t.slice(0, headN);
+  if (headN < t.length && t[headN - 1] !== '\n') {
+    const lineStart = head.lastIndexOf('\n') + 1, partial = text(head, lineStart), role = speaker(text(t, lineStart, lineStart + 12));
+    if (!(role && partial.length >= role.length && partial.startsWith(role))) {
+      const cut = head.lastIndexOf('\n');
+      if (cut >= 0) head = head.slice(0, cut);
+    }
+  }
+  const tailStart = t.length - tailN, lineStart = t.lastIndexOf('\n', tailStart - 1) + 1;
+  const role = speaker(text(t, lineStart, lineStart + 12)), extra = tailStart - lineStart;
+  let tail;
+  if (extra <= 0 || t[tailStart] === '\n') tail = text(t, tailStart);
+  else if (role && extra <= TAIL_LINE) tail = text(t, lineStart);
+  else if (role) {
+    let chunk = t.slice(tailStart);
+    if (extra > role.length && !isSpace(t[tailStart - 1]) && !isSpace(t[tailStart])) {
+      const space = chunk.indexOf(' '), newline = chunk.indexOf('\n');
+      if (space >= 0 && space < 40 && (newline < 0 || space < newline)) chunk = chunk.slice(space + 1);
+    }
+    tail = role + chunk.join('');
+  } else tail = text(t, tailStart);
+  // A cut inside a multi-line message loses its label: every kept line must still name a speaker.
+  return head.join('') + OMITTED + labelOrphans(tail, owner(t, lineStart));
+}
+
 // history: [{role: 'user'|'assistant', content}] in speaking order. Keeps the head and the tail of long interviews.
 export function reportMessages(history, sections, stage) {
-  let transcript = history.filter(m => m?.content).map(m => (m.role === 'user' ? 'Consultant: ' : 'ATLAS: ') + String(m.content)).join('\n');
-  if (transcript.length > REPORT_TRANSCRIPT_CHARS) {
-    const head = Math.floor(REPORT_TRANSCRIPT_CHARS / 3);
-    transcript = transcript.slice(0, head) + '\n[... middle of the interview omitted ...]\n' + transcript.slice(-(REPORT_TRANSCRIPT_CHARS - head));
-  }
+  const transcript = boundedTranscript(history.filter(m => m?.content).map(m => (m.role === 'user' ? 'Consultant: ' : 'ATLAS: ') + String(m.content)).join('\n'));
   const notes = Object.fromEntries(REPORT_TOPICS.map((t, i) => [t, sections[i] ?? '']));
   return [{ role: 'system', content: REPORT_POLICY },
     { role: 'user', content: JSON.stringify({ project_stage: stage, interview_transcript: transcript, quote_linked_notes: notes }) }];

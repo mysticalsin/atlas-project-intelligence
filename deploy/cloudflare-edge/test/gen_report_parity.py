@@ -21,5 +21,20 @@ HIST = [{'role': 'assistant', 'content': 'What was going on?'}, {'role': 'user',
         {'role': 'assistant', 'content': 'How did you know?'}, {'role': 'user', 'content': 'x' * 30000}]
 out['messages'] = report_messages(HIST, ['ctx', '', '', 'out'], 'Pilot')
 out['history'] = HIST
+# A tail cut inside a multi-line message: every kept line names a speaker. Several lengths move the cut across the branches.
+def multi(n): return [{'role': 'user', 'content': 'H' * 9000}, {'role': 'assistant', 'content': 'Question?\n' + 'b' * n + '\nlast interviewer line'}, {'role': 'user', 'content': 'V' * 15000}]
+out['messages_cases'] = [{'history': h, 'messages': report_messages(h, [''] * 6, 'Pilot')} for h in (multi(n) for n in (14000, 14978, 14990, 15000, 15100))]
+# Length is counted in code points on both sides: an astral character is one, not two UTF-16 units.
+out['messages_cases'] += [{'history': h, 'messages': report_messages(h, [''] * 6, 'Pilot')} for h in (
+    [{'role': 'user', 'content': '\U0001F600' * 13000}, {'role': 'assistant', 'content': 'Next?'}],
+    [{'role': 'user', 'content': 'H' * 9000}, {'role': 'assistant', 'content': 'word ' * 3000}, {'role': 'user', 'content': '\U0001F600' * 9000 + ' tail words'}])]
+# Only ' \\t\\n\\r\\f\\v' are spaces for the cut: U+00A0, U+2009 and U+3000 are not (str.isspace says they are).
+def odd_space(ch, at_cut):
+    # The transcript is 4010 characters longer than 16000 + the offset of ch (cut = length - 16000), so a pad of 4010 puts ch at the cut
+    # and 4009 puts the cut just after it.
+    pad = 4010 if at_cut else 4009
+    return [{'role': 'user', 'content': 'H' * 9000}, {'role': 'assistant', 'content': 'x' * 1000 + ch + 'yyyy zzzz' + 'w' * (20000 - pad)}]
+out['messages_cases'] += [{'history': h, 'messages': report_messages(h, [''] * 6, 'Pilot')} for h in (
+    odd_space(ch, at_cut) for ch in ('\u00a0', '\u2009', '\u3000') for at_cut in (True, False))]
 (Path(__file__).parent / 'report.vectors.json').write_text(json.dumps(out, ensure_ascii=False))
 print(len(out['parse']), len(out['marker']))

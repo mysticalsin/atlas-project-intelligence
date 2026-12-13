@@ -1003,6 +1003,243 @@
   ],
   [
    [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
+      "\u0ec0\u0ea7\u0ea5\u0eb2\u0e82\u0eb1\u0e9a\u0e81\u0eb2\u0e99\u0ea5\u0ebb\u0e94\u0ea5\u0ebb\u0e87\u0e88\u0eb2\u0e81\u0e81\u0ebb\u0e87"
+     ],
+     "G2": [
+      "\u1796\u17c1\u179b\u179c\u17c1\u179b\u17b6\u178a\u17c6\u178e\u17be\u179a\u1780\u17b6\u179a\u1780\u17b6\u178f\u17cb\u1794\u1793\u17d2\u1790\u17c4\u1799"
+     ],
+     "G3": [
+      "\u1005\u102e\u1019\u1036\u1001\u1014\u1037\u103a\u1001\u103d\u1032\u1019\u103e\u102f\u1000\u102d\u102f\u1000\u103c\u102c\u1000\u103c\u102c\u1015\u103c\u102e"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "answered_unverified",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
+      "\ud87e\udc00\ud87e\udc01\ud87e\udc02\ud87e\udc03\ud87e\udc04\ud87e\udc05\ud87e\udc06"
+     ],
+     "G2": [
+      "\ud87e\udc00\ud87e\udc01\ud87e\udc02\ud87e\udc03\ud87e\udc04"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "open",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "open",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
+      "\u6211\u4e0d\u77e5\u9053\uff0c\u6211\u4eec\u6ca1\u6709\u8fd9\u65b9\u9762\u7684\u6570\u636e"
+     ],
+     "G2": [
+      "\u305d\u308c\u306b\u3064\u3044\u3066\u306f\u3088\u304f\u308f\u304b\u308a\u307e\u305b\u3093\u3001\u30c7\u30fc\u30bf\u3082\u3042\u308a\u307e\u305b\u3093"
+     ],
+     "G3": [
+      "\u0e1c\u0e21\u0e44\u0e21\u0e48\u0e23\u0e39\u0e49\u0e04\u0e23\u0e31\u0e1a \u0e40\u0e23\u0e32\u0e44\u0e21\u0e48\u0e21\u0e35\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07\u0e19\u0e35\u0e49"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "unknown",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "unknown",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "unknown",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
+      "\u6211\u5011\u6c92\u6709\u9019\u65b9\u9762\u7684\u6578\u64da\uff0c\u5be6\u5728\u4e0d\u6e05\u695a"
+     ],
+     "G2": [
+      "\u5904\u7406\u65f6\u95f4\u4ece\u4e5d\u5929\u964d\u5230\u4e86\u56db\u5929"
+     ],
+     "G3": [
+      "\u5904\u7406\u65f6\u95f4\u4ece\u4e5d\u5929\u964d\u5230\u4e86\u56db\u5929\uff0c\u4f46\u6211\u4e0d\u77e5\u9053\u57fa\u7ebf\u662f\u591a\u5c11"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "unknown",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "unknown",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
     [],
     {},
     {},
@@ -1570,6 +1807,230 @@
     "question": "Proof the bid needs: a measured reduction in claims handling time for [company]",
     "why": "The bid team asked for this proof.",
     "action": "ask_one_question",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "answered_unverified",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": null,
+    "field": null,
+    "label": null,
+    "question": "Reflect back briefly what you heard for each item and ask if anything is wrong.",
+    "why": "Every requested item has an answer, an unknown or a deferral.",
+    "action": "reflect_and_confirm",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "open",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "open",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": "G2",
+    "field": "evidence",
+    "label": "Supporting artifact",
+    "question": "Proof the bid needs: an ISO 27001 audit report",
+    "why": "The bid team asked for this proof.",
+    "action": "ask_one_question",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "unknown",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "unknown",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "unknown",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": null,
+    "field": null,
+    "label": null,
+    "question": "Reflect back briefly what you heard for each item and ask if anything is wrong.",
+    "why": "Every requested item has an answer, an unknown or a deferral.",
+    "action": "reflect_and_confirm",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "unknown",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "unknown",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": null,
+    "field": null,
+    "label": null,
+    "question": "Reflect back briefly what you heard for each item and ask if anything is wrong.",
+    "why": "Every requested item has an answer, an unknown or a deferral.",
+    "action": "reflect_and_confirm",
     "deferred": []
    }
   ],

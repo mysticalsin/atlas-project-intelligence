@@ -11,3 +11,4 @@ test('end marker parity', () => {
 });
 test('report messages parity (Q/A transcript, head + tail kept)', () => { const m = reportMessages(V.history, ['ctx', '', '', 'out'], 'Pilot'); assert.deepEqual(m, V.messages);
   const t = JSON.parse(m[1].content).interview_transcript; assert.ok(t.startsWith('ATLAS: What was going on?\nConsultant: First answer.') && t.includes('middle of the interview omitted')); });
+test('report messages parity (cut inside a multi-line message)', () => { for (const c of V.messages_cases) assert.deepEqual(reportMessages(c.history, ['', '', '', '', '', ''], 'Pilot'), c.messages); });

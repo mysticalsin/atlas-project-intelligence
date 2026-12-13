@@ -41,6 +41,21 @@ def test_measurement_cues_are_whole_latin_words(measurement,gaps):
  l=InterviewLedger();l.add_transcript('u1','Throughput went up 40% across the board.');l.add_transcript('u2',measurement)
  candidate(l,quote='Throughput went up 40% across the board.');s=candidate(l,field='measurement',quote=measurement,ident='u2')
  assert s['measurement_gaps']==gaps and (s['story_route']=='quantified candidate')==(gaps==[])
+def test_quote_inside_a_word_is_not_an_excerpt():
+ l=InterviewLedger();l.add_transcript('u1','The account was closed after the handover to the team.')
+ with pytest.raises(ValueError):candidate(l,quote='count')
+ assert not l.details
+ assert candidate(l,quote='The account was closed')['candidate_details'][0]['quote']=='The account was closed'
+ l.add_transcript('u2','The open count was twelve after the handover.')
+ candidate(l,quote='count',ident='u2')
+ assert 'count' in {line for part in l.notes() for line in part.splitlines()}
+ l3=InterviewLedger();l3.add_transcript('u1','The queue handled 100000 tickets in the quarter.')
+ with pytest.raises(ValueError):candidate(l3,quote='10000')
+def test_combining_mark_is_a_word_character_for_quotes():
+ """A decomposed accent (category M) is part of the word: "unit" inside re+U+0301+"unit" is not its own span. Parity: parity.vectors.json."""
+ for text in ('Median time was 9; re\u0301units weekly','Median time was 9; units\u0301 weekly'):
+  l=InterviewLedger();l.add_transcript('u1',text)
+  with pytest.raises(ValueError):candidate(l,quote='units')
 def test_missing_transcript_rejected():
  with pytest.raises(ValueError):candidate(InterviewLedger())
 def test_model_own_speech_cannot_be_recorded():
@@ -226,3 +241,13 @@ def test_jev_accepts_two_decimal_rounding_like_the_live_model():
  parse_result(r)
  r['answers']['evidence']['score']=2.9
  with pytest.raises(ValueError):parse_result(r)
+
+
+def test_jev_composite_is_summed_with_fsum(monkeypatch):
+    """Exact parity with the JS preciseSum must not depend on the CPython version, so the composite uses math.fsum."""
+    import math
+    calls = []
+    real = math.fsum
+    monkeypatch.setattr(math, 'fsum', lambda values: calls.append(1) or real(values))
+    assert parse_result(jev_result())['relevance_score'] == 75
+    assert calls

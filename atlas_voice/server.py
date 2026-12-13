@@ -21,6 +21,7 @@ from .identity import Identity, COOKIE
 from .interview import project_context, make_prompt
 from .memory import PrivateMemory
 from .notes import make_notes
+from .voice_frame import check_frame, read_start, voice_response
 from .csp import REPORTING_ENDPOINTS, RUNTIME_BLOCK, html_csp, legacy_csp, script_hashes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,23 +184,33 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
 
     async def preference(request):
         subject = identity.require(request)
+        try:
+            data = await request.json()
+            if not isinstance(data, dict) or set(data) != {'preference'}:
+                raise ValueError('Only a preference is accepted; the server selects the user bank.')
+        except ValueError as e:
+            raise web.HTTPBadRequest(text=str(e)) from None
         now = time.monotonic()
         if now - preference_times.get(subject.subject_key, -100) < 10:
             raise web.HTTPTooManyRequests(text='Wait a few seconds before saving another preference.')
         preference_times[subject.subject_key] = now
         if len(preference_times) > 1000:
-            for key in [k for k,v in preference_times.items() if now-v>60]:
+            for key in [k for k, v in preference_times.items() if now - v > 60]:
                 preference_times.pop(key, None)
+
+        def release():
+            if preference_times.get(subject.subject_key) == now:
+                preference_times.pop(subject.subject_key, None)
+
         try:
-            data = await request.json()
-            if set(data) != {'preference'}:
-                raise ValueError('Only a preference is accepted; the server selects the user bank.')
             await memory.retain(subject, data['preference'])
-            return web.json_response({'saved': True})
         except ValueError as e:
+            release()
             raise web.HTTPBadRequest(text=str(e)) from None
         except Exception:
+            release()
             raise web.HTTPBadGateway(text='Hindsight did not confirm this write. No success is assumed.') from None
+        return web.json_response({'saved': True})
 
     async def logout(request):
         key = identity.session_key(request)
@@ -220,7 +231,7 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
         subject = identity.require(request)
         if not same_origin(request, config):
             raise web.HTTPForbidden(text='Voice must use the configured same-origin page.')
-        ws = web.WebSocketResponse(max_msg_size=32768, heartbeat=20)
+        ws = voice_response()
         ws.headers['Cache-Control'] = 'no-store'
         await ws.prepare(request)
         held = False
@@ -238,7 +249,7 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
                 await ws.send_json({'type': kind, **values})
 
         try:
-            init = await asyncio.wait_for(ws.receive_json(), 15)
+            init = await asyncio.wait_for(read_start(ws), 15)
             if not isinstance(init, dict) or set(init) - {'type', 'csrf', 'consent', 'project', 'voice', 'capture', 'memory', 'language'}:
                 raise ValueError('Invalid start message.')
             if init.get('type') != 'start' or init.get('consent') is not True or not secrets.compare_digest(
@@ -307,6 +318,7 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
             async def client_audio():
                 nonlocal clean_end, last_input
                 async for msg in ws:
+                    check_frame(msg)
                     if msg.type == aiohttp.WSMsgType.BINARY:
                         data = msg.data
                         if not data or len(data) % 2 or len(data) > 3840:

@@ -6,7 +6,9 @@ export const para = (v, n) => typeof v === 'string' ? v.replace(/\r/g, '').trim(
 export const list = (v, n, l) => [...new Set((Array.isArray(v) ? v : []).slice(0, 50).map(x => str(x, l)).filter(Boolean))].slice(0, n);
 // Longer than 254 characters (RFC 5321) is never an address: refused before the regex, which backtracks quadratically on
 // a long run of dots (a 250,000-character body field cost 36 s of Durable Object CPU; review #7, same class).
-export const email = v => { const e = String(v || '').trim().toLowerCase(); return e.length <= 254 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e) ? e.slice(0, 200) : ''; };
+// The stored cap is 200 characters. A longer address is refused whole. Returning the first 200 characters would
+// store a different address, and two consultants could share that prefix.
+export const email = v => { const e = String(v || '').trim().toLowerCase(); return e.length <= 200 && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(e) ? e : ''; };
 export const https = v => { try { const u = new URL(String(v)); return u.protocol === 'https:' && !u.username && !u.password ? u.href : ''; } catch { return ''; } };
 export const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 export const fail = (status, message) => Object.assign(new Error(message), { status });
@@ -31,4 +33,17 @@ export function rateLimit(lib, key, max, windowMs) {
   if (hits.length >= max) { map.set(k, hits); return false; }
   hits.push(now); map.set(k, hits);
   return true;
+}
+
+// A matching digit pattern is not a calendar day. 31 February and 24:00 are not a meeting.
+export function slotStamp(slot) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(slot || ''));
+  if (!m) return '';
+  const year = Number(m[1]), month = Number(m[2]), day = Number(m[3]), hour = Number(m[4]), minute = Number(m[5]);
+  if (month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59) return '';
+  const probe = new Date(0);
+  probe.setUTCFullYear(year, month - 1, day);
+  probe.setUTCHours(0, 0, 0, 0);
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return '';
+  return m[1] + m[2] + m[3] + 'T' + m[4] + m[5] + '00';
 }

@@ -26,6 +26,7 @@ from .kyutai import stream_chat
 from .report import END_TOKEN, EndMarker, parse_report, report_messages, text_completer
 from .speech import KyutaiSpeech, WorkersSpeech, is_echo
 from .quality import InterviewLedger
+from .voice_frame import check_frame, read_start, voice_response
 
 HISTORY = 40  # long and stable, so the cached prompt prefix survives a whole interview
 CHUNK = 960  # 20 ms of 24 kHz PCM16, same pacing as the hosted route.
@@ -151,11 +152,27 @@ def talker_messages(project, preferences, guidance, history, instruction=None, n
     return messages
 
 
+# A reply that still asks a question is not a closing, whatever end token it carries.
+# ASCII ? is not the only mark. Spanish, Greek, Armenian, Arabic and fullwidth CJK
+# questions use their own marks. Those languages are ones ATLAS already names.
+_QUESTION_MARKS = ('?', '\u00bf', '\u037e', '\u055e', '\u061f', '\uff1f')
+
+
+def asks_question(text):
+    sample = '' if text is None else str(text)
+    return any(mark in sample for mark in _QUESTION_MARKS)
+
+
+def reply_closes(instruction, said, *, admin=False, end_seen=False):
+    """True when this reply should end the interview. Time being up still ends it."""
+    return instruction == TIME_UP or (end_seen and (admin or not asks_question(said)))
+
+
 async def run(request, config, identity, memory, http, gate, active):
     subject = identity.require(request)
     if request.headers.get('Origin') != config.origin:
         raise web.HTTPForbidden(text='Invalid voice origin')
-    ws = web.WebSocketResponse(max_msg_size=32768, heartbeat=20)
+    ws = voice_response()
     await ws.prepare(request)
     session_cookie = identity.session_key(request)
     held = capture = clean_end = False
@@ -214,7 +231,7 @@ async def run(request, config, identity, memory, http, gate, active):
             await stt.speak(deltas(), emit)
             interrupted = False
             # A reply that still asks a question is not a closing, whatever token it carries (admin may end at will).
-            closes = instruction == TIME_UP or (marker.seen and (admin or '?' not in ''.join(said)))
+            closes = reply_closes(instruction, ''.join(said), admin=admin, end_seen=marker.seen)
             if closes and state['turns'] >= 1:
                 side_task(wrap_up(state['turns']))
         finally:
@@ -299,7 +316,7 @@ async def run(request, config, identity, memory, http, gate, active):
         start_reply()
 
     try:
-        init = await asyncio.wait_for(ws.receive_json(), 15)
+        init = await asyncio.wait_for(read_start(ws), 15)
         if isinstance(init, dict) and 'gap' in init:  # focused gap interviews need the edge's library and gap requests
             raise ValueError(GAP_REFUSED)
         if (not isinstance(init, dict) or set(init) - {'type', 'csrf', 'consent', 'project', 'voice', 'capture', 'memory', 'language'}
@@ -365,6 +382,7 @@ async def run(request, config, identity, memory, http, gate, active):
         async def client_input():
             nonlocal clean_end
             async for msg in ws:
+                check_frame(msg)
                 if msg.type == aiohttp.WSMsgType.BINARY:
                     data = msg.data
                     if not data or len(data) % 2 or len(data) > 3840:

@@ -4,7 +4,7 @@
 // Confidential client details are visible only to the record's people and reviewers, and never reach a model.
 import { reviewReference, forModel, clientScrub, contactLead, READY_SCORE } from './review.js';
 import { searchText, cosine, lexical, TARGET_POLICY, parseTarget, RERANK_POLICY, parseRerankStrict, candidateCard, SLIDES_POLICY, parseSlides, INSIGHTS_POLICY, parseInsights, reusable } from './reuse.js';
-import { str, para, list, email, https, obj, fail } from './util.js';
+import { str, para, list, email, https, obj, fail, slotStamp } from './util.js';
 import { validCrmRef } from './connectors/index.js';
 // Model input from a record goes through recordView (other library clients, contacts and PII masked too); text a
 // user types is pseudonymised and the caller gets their own words back (WOW_SPEC §2.3).
@@ -2079,9 +2079,12 @@ export class Library {
     if (!pool.length) return { target: mine(target), results: [], method: 'none', note: 'No references are available to you yet.' };
     if (!near) qv = qv ?? (this.embed ? await this.embed(want).catch(() => null) : null);
     const wins = winSignals(this, user); // bounded win-history boost (F7): order only, never model relevance, this tenant only
+    // The industry's first word matches a sector only as its own word. Air does not boost repair or airline.
+    const industryWord = target.industry ? target.industry.toLowerCase().split(/\s+/)[0] : '';
+    const industryWordHit = industryWord ? new RegExp('(?<![\\p{L}\\p{N}])' + industryWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}])', 'u') : null;
     const scored = pool.map(([r, level]) => {
       const m = forModel(r.data), sem = qv && r.embedding ? cosine(qv, JSON.parse(r.embedding)) : null, lex = lexical(want, searchText(m));
-      const boost = (target.industry && (r.data.sector || '').toLowerCase().includes(target.industry.toLowerCase().split(/\s+/)[0]) ? 0.05 : 0) + (wins.get(r.id)?.boost || 0);
+      const boost = (industryWordHit && industryWordHit.test((r.data.sector || '').toLowerCase()) ? 0.05 : 0) + (wins.get(r.id)?.boost || 0);
       return { r, level, score: (sem ?? lex) + boost, similarity: sem ?? lex };
     }).sort((a, b) => b.score - a.score).slice(0, 12);
     const cards = scored.map(s => candidateCard(s.r.id, recordView(this, s.r.data)));
@@ -2217,11 +2220,13 @@ export class Library {
     if (refId && !user && this.auditId(refId, tenant) !== refId) throw fail(404, 'Reference not found.');
     const dupe = this.rows("SELECT id FROM invitations WHERE lower(email) = ? AND reason = ? AND status IN ('open','scheduled') AND lower(project_id) = lower(?) AND reference_id = ? AND lower(COALESCE(tenant, '')) = ?", to, reason, pid, refId, tenant)[0];
     if (dupe) return this.rows('SELECT * FROM invitations WHERE id = ?', dupe.id)[0];
-    const id = this.newId(), slot = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(b.slot || '')) ? String(b.slot).slice(0, 25) : '';
-    // 200 is the cap inside email(), so a 73-character tid:oid is stored whole.
+    const id = this.newId(), slot = slotStamp(b.slot) ? String(b.slot).slice(0, 25) : '';
+    // 200 is the address ceiling in email() (util.js). A shorter cut stores a prefix erase cannot match.
+    const source = str(b.source || actor, 255);
+    if (source.length > 254) throw fail(400, 'The invitation source is too long.');
     return this.recorded(() => {
       this.exec('INSERT INTO invitations (id, email, project_id, title, reason, slot, reference_id, status, created_at, source, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        id, to, pid, str(b.title, 140), reason, slot, refId, slot ? 'scheduled' : 'open', this.now(), str(b.source || actor, 200), tenant);
+        id, to, pid, str(b.title, 140), reason, slot, refId, slot ? 'scheduled' : 'open', this.now(), source, tenant);
       this.log(this.auditId(refId, tenant), actor, 'interview invitation', `${reason} for ${to}`);
       return this.rows('SELECT * FROM invitations WHERE id = ?', id)[0];
     });
@@ -2286,7 +2291,7 @@ export class Library {
       });
     }
     const auditOn = storyOpen ? this.auditFor(user, keptRef, inv.tenant) : 'library';
-    if (action === 'schedule') { const slot = String(obj(body).slot || ''); if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(slot)) throw fail(400, 'Pick a date and time.'); }
+    if (action === 'schedule') { const slot = String(obj(body).slot || ''); if (!slotStamp(slot)) throw fail(400, 'Pick a date and time.'); }
     return this.recorded(() => {
       if (action === 'schedule') this.exec(`UPDATE invitations SET slot = ?, status = 'scheduled' WHERE id = ? AND ${OPEN_INVITATION_SQL}`, String(obj(body).slot || '').slice(0, 25), inv.id);
       else if (action === 'dismiss') this.exec(`UPDATE invitations SET status = 'dismissed' WHERE id = ? AND ${OPEN_INVITATION_SQL}`, inv.id);

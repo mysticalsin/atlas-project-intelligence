@@ -41,6 +41,14 @@ STATUS = [
     [ASKS, {}, {'G1': ['one two three four five'], 'G2': ['a\x1fb c d e f'], 'G3': ['Nous avons réduit le délai de traitement']}, []],
     [ASKS, {'G2': 1}, {'G1': ['one two three four five six'], 'G2': ['a﻿b c d e f'], 'G3': [None, 7, 'x']}, []],
     [ASKS[:1], {'G1': 0}, {'G1': []}, []],
+    # Lao, Khmer, Myanmar and the CJK compatibility ideograph supplement are unspaced too: a long answer counts per letter.
+    [ASKS, {}, {'G1': ['\u0ec0\u0ea7\u0ea5\u0eb2\u0e82\u0eb1\u0e9a\u0e81\u0eb2\u0e99\u0ea5\u0ebb\u0e94\u0ea5\u0ebb\u0e87\u0e88\u0eb2\u0e81\u0e81\u0ebb\u0e87'],
+                'G2': ['\u1796\u17c1\u179b\u179c\u17c1\u179b\u17b6\u178a\u17c6\u178e\u17be\u179a\u1780\u17b6\u179a\u1780\u17b6\u178f\u17cb\u1794\u1793\u17d2\u1790\u17c4\u1799'],
+                'G3': ['\u1005\u102e\u1019\u1036\u1001\u1014\u1037\u103a\u1001\u103d\u1032\u1019\u103e\u102f\u1000\u102d\u102f\u1000\u103c\u102c\u1000\u103c\u102c\u1015\u103c\u102e']}, []],
+    [ASKS, {}, {'G1': ['\U0002f800\U0002f801\U0002f802\U0002f803\U0002f804\U0002f805\U0002f806'], 'G2': ['\U0002f800\U0002f801\U0002f802\U0002f803\U0002f804']}, []],
+    # Unspaced scripts count a word per letter, so "I don't know / we have no data" in Chinese, Japanese and Thai must still be unknown.
+    [ASKS, {}, {'G1': ['我不知道，我们没有这方面的数据'], 'G2': ['それについてはよくわかりません、データもありません'], 'G3': ['ผมไม่รู้ครับ เราไม่มีข้อมูลเรื่องนี้']}, []],
+    [ASKS, {}, {'G1': ['我們沒有這方面的數據，實在不清楚'], 'G2': ['处理时间从九天降到了四天'], 'G3': ['处理时间从九天降到了四天，但我不知道基线是多少']}, []],
     [[], {}, {}, [D('D-001', 'outcome', 'reported')]],
 ]
 

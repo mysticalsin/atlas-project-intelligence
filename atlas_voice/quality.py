@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import time
+import unicodedata
 
 FIELDS = {
     'problem': ('Customer problem', 'What was happening before, and who was affected?'),
@@ -23,7 +24,12 @@ FIELDS = {
 }
 NUMERIC = re.compile(r'(?<!\w)(?:\d+(?:[.,]\d+)?\s*(?:%|percent|hours?|minutes?|days?|million|[kmb]\b)|[$€£]\s*\d+)', re.I)
 UNCERTAIN = re.compile(r'\b(?:guess|roughly|about|approximately|estimate|not sure|maybe|think|probably)\b', re.I)
-UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b", re.I)
+# The English phrases are whole words. The Chinese, Japanese and Thai phrases are not: those scripts do not space words, so a
+# \b boundary would miss "but I don't know" written without spaces. Keep this list short: "I don't know" and "we have no data".
+UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b"
+                     r"|不知道|不清楚|没有(?:这方面的)?数据|沒有(?:這方面的)?數據"
+                     r"|分かりません|わかりません|分からない|わからない|知りません|データ(?:が|は)(?:ありません|ない)"
+                     r"|ไม่รู้|ไม่ทราบ|ไม่มีข้อมูล", re.I)
 # Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining
 # accent may touch either side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit,
 # while "5days" still has a unit. No case folding: each cue letter is spelled [xX], so the class is the same code points as in
@@ -40,6 +46,27 @@ CUES = {
     'population': _cue('cohort|sample|population|team|queue|ticket|case|observation|region'),
 }
 TO_TOPIC = {'problem':0,'stakes':0,'contribution':1,'intervention':2,'decision':2,'adoption':2,'outcome':3,'measurement':3,'evidence':4,'limitations':4,'customer_fit':5,'poor_fit':5}
+
+def _word_char(ch):
+    # Letters, digits and combining marks (category M): a decomposed accent belongs to its letter. Parity: ledger.js WORD_CHAR.
+    return ch.isalnum() or unicodedata.category(ch)[0] == 'M'
+
+def verbatim_excerpt(quote, source):
+    """True when quote occurs as its own span, not inside a longer word or number."""
+    if not quote or not source:
+        return False
+    start = 0
+    n = len(quote)
+    while True:
+        i = source.find(quote, start)
+        if i < 0:
+            return False
+        before = i == 0 or not _word_char(source[i - 1])
+        end = i + n
+        after = end == len(source) or not _word_char(source[end])
+        if before and after:
+            return True
+        start = i + 1
 
 INTERVIEW_POLICY = '''You are ATLAS, Mantu's project-experience interviewer. Your job is to discover a defensible account of what happened, not to flatter, maximize claims, or fill a form.
 Speak naturally, warmly and concisely. Ask ONE main question, then wait. Usually 1-2 sentences. Acknowledge the specific detail you heard, not generic praise. Never say you are sentient, infer emotions, or pretend to remember facts not supplied by authorized memory. Do not narrate tools.
@@ -100,7 +127,7 @@ class InterviewLedger:
                 raise ValueError('Invalid field, transcript reference or quote length')
             # Whitespace normalization only: preserve numbers, negation and spelling.
             quote=' '.join(q.split());source=' '.join(self.transcripts[ident].split())
-            if quote not in source: raise ValueError('Quote is not in the consultant transcript')
+            if not verbatim_excerpt(quote, source): raise ValueError('Quote is not in the consultant transcript')
             supersedes=x.get('supersedes','')
             if supersedes and not any(d['id']==supersedes and d['field']==f and d['active'] for d in self.details):
                 raise ValueError('Correction must reference an active same-field candidate')
@@ -213,7 +240,7 @@ class InterviewLedger:
         for x in self.details:
             if x['active']:
                 i=TO_TOPIC[x['field']]
-                if x['quote'] not in sections[i]:sections[i]=(sections[i]+'\n'+x['quote']).strip()[:6000]
+                if not verbatim_excerpt(x['quote'], sections[i]):sections[i]=(sections[i]+'\n'+x['quote']).strip()[:6000]
         return sections
 
 

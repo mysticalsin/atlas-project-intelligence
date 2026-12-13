@@ -131,7 +131,12 @@ def _boundaries(text):
                     continue  # "1." opens a list item
                 if stops == '.':
                     token = _letters_before(before)
-                    if all(len(part) == 1 for part in token.split('.')) or token.lower() in ABBREVIATIONS:
+                    initial = bool(token) and all(len(part) == 1 for part in token.split('.'))
+                    # "don't." ends on t. That letter follows an apostrophe that follows a letter, so it is not the initial in
+                    # "J." or "A.I."; an apostrophe that opens a quote ("'J. Smith'") has no letter before it.
+                    lead = before[:len(before) - len(token)]
+                    contracted = initial and len(lead) >= 2 and lead[-1] in ("'", "\u2019") and unicodedata.category(lead[-2]).startswith('L')
+                    if (initial or token.lower() in ABBREVIATIONS) and not contracted:
                         continue  # "A.I.", "e.g.", "U.S.", "J.", "Dr.", "vs."
         cuts.append((end, nxt))
         start = nxt

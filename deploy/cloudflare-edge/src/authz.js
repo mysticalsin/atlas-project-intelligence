@@ -74,7 +74,9 @@ export function tenantEnforced(env = {}) {
 // (DATA_MODE or ATLAS_TENANT_ISOLATION) decides. Unit tests omit both and may still pass the header.
 // An omitted or forged 0 cannot turn enforcement off once the deployment env is present.
 export function resolveTenantEnforcement(env = {}, header) {
-  if (env.ATLAS_TENANT_ISOLATION === 'local-synthetic' && env.DATA_MODE !== 'production') return false;
+  // Production in any letter case is always enforced, even when a demo switch is left on.
+  if (productionDataMode(env)) return true;
+  if (env.ATLAS_TENANT_ISOLATION === 'local-synthetic') return false;
   // Any DATA_MODE, including "test", is a deployment signal. It does not trust the request header.
   if (env.DATA_MODE || Object.prototype.hasOwnProperty.call(env, 'ATLAS_TENANT_ISOLATION') || env.ORIGIN || env.CSRF_SECRET) return tenantEnforced(env);
   return header === '1';
@@ -95,10 +97,15 @@ export function demoIdentityConfigured(env = {}) {
   return switchConfigured(env.ATLAS_DEV_IDENTITY);
 }
 
+// The audit key treats any letter case of this word as production. A surrounding space does not.
+function productionDataMode(env) {
+  return String(env.DATA_MODE || '').toLowerCase() === 'production';
+}
+
 // local-synthetic skips tenant equality. That is the local demo only.
 // DATA_MODE=production with that switch, with demo identity, or with ATLAS_LOCAL_TENANT, is a refused deployment.
 export function productionDemoConflict(env = {}) {
-  if (env.DATA_MODE !== 'production') return null;
+  if (!productionDataMode(env)) return null;
   const reasons = [];
   if (env.ATLAS_TENANT_ISOLATION === 'local-synthetic') reasons.push('ATLAS_TENANT_ISOLATION=local-synthetic');
   if (demoIdentityConfigured(env)) reasons.push('ATLAS_DEV_IDENTITY');

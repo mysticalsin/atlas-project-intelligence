@@ -5,7 +5,7 @@
 // Teams card is sent only through a connected client (BLOCKED_EXTERNAL in this build), phone is always blocked.
 // Previews, cards and audit rows never carry client names (record masking; audit = kind and channel only).
 import { Library } from './library.js';
-import { str, email, obj, fail, uuidish } from './util.js';
+import { str, email, obj, fail, uuidish, slotStamp } from './util.js';
 import { TENANT_ID } from './authz.js';
 import { neutralizeFormula } from './csvsafe.js';
 import { recordText, forOthers } from './scrub.js';
@@ -96,6 +96,11 @@ export function ensure(lib) {
 const parsed = t => { try { return obj(JSON.parse(t)); } catch { return {}; } };
 const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const isoDate = v => { const s = String(v ?? '').trim(); return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s ? s : ''; };
+// Tomorrow at the same time. A stored slot that is not a real date (written before slots were checked) counts as no slot: start from now.
+export function snoozeSlot(slot, now) {
+  const base = slotStamp(slot) ? String(slot).slice(0, 16) : String(now).slice(0, 16);
+  return new Date(Date.parse(base + ':00Z') + 864e5).toISOString().slice(0, 16);
+}
 const originOf = ctx => { for (const v of [ctx.env?.ORIGIN, ctx.url?.href]) { try { const o = new URL(String(v)).origin; if (/^https?:\/\//.test(o)) return o; } catch { /* next */ } } return ''; };
 
 function view(o) {
@@ -418,19 +423,18 @@ function subjectOpen(lib, o) {
   return lib.rows('SELECT status FROM gap_requests WHERE id = ?', o.subject_id)[0]?.status === 'open';
 }
 
-const ics = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const ics = s => String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
 function emailDraft(lib, o, origin) {
   const p = parsed(o.payload), pv = obj(p.preview), link = origin + (p.path || PATH[o.kind](o.subject_id)), subject = p.subject || SUBJECT[o.kind];
   const body = o.kind === 'confirmation_request' ? link
     : o.kind === 'interview_invite' ? `A short ATLAS interview about ${pv.title || 'your recent project'} is ready (about 12 minutes).\n\nStart it here: ${link}`
       : `${pv.text || 'A bid team asks for 5 minutes of proof.'}\n\nOpen it here: ${link}`;
   const draft = { to: o.to_email, subject, body };
-  const slot = o.kind === 'interview_invite' ? String(lib.rows('SELECT slot FROM invitations WHERE id = ?', o.subject_id)[0]?.slot || '') : '';
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(slot);
-  if (m) {
+  const start = o.kind === 'interview_invite' ? slotStamp(lib.rows('SELECT slot FROM invitations WHERE id = ?', o.subject_id)[0]?.slot) : '';
+  if (start) {
     const stamp = lib.now().replace(/[-:]/g, '').replace(/\.\d+/, '').slice(0, 15) + 'Z';
     draft.ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ATLAS//Interview//EN', 'BEGIN:VEVENT', `UID:${o.id}@atlas`, `DTSTAMP:${stamp}`,
-      `DTSTART:${m[1]}${m[2]}${m[3]}T${m[4]}${m[5]}00`, 'DURATION:PT15M', `SUMMARY:${ics(subject)}`, `DESCRIPTION:${ics(link)}`, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+      `DTSTART:${start}`, 'DURATION:PT15M', `SUMMARY:${ics(subject)}`, `DESCRIPTION:${ics(link)}`, 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
   }
   return draft;
 }
@@ -631,8 +635,7 @@ export async function system(ctx) {
     const p = parsed(o.payload), origin = originOf(ctx);
     let slot = '';
     if (e.verb !== 'decline') {
-      const base = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(inv.slot || '') ? inv.slot.slice(0, 16) : now.slice(0, 16);
-      slot = new Date(Date.parse(base + ':00Z') + 864e5).toISOString().slice(0, 16);
+      slot = snoozeSlot(inv.slot, now);
     }
     try {
       return recorded(lib, () => {

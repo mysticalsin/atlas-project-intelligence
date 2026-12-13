@@ -78,6 +78,11 @@ def test_exact_excerpts_only():
     assert result[0]=='I built ingestion.' and result[1]==''
     with pytest.raises(ValueError):validate_notes({'sections':[{'excerpts':['We saved millions.']}]*6},'I built ingestion.')
 
+def test_excerpt_inside_a_word_is_rejected():
+    with pytest.raises(ValueError):validate_notes({'sections':[{'excerpts':['count']}]+[{'excerpts':[]}]*5},'The account was closed after the handover.')
+    result=validate_notes({'sections':[{'excerpts':['The account was closed']}]+[{'excerpts':[]}]*5},'The account was closed after the handover.')
+    assert result[0]=='The account was closed'
+
 def test_identity_role_tenant_audience_expiry():
     cfg=replace(Config(),tenant='11111111-1111-1111-1111-111111111111',client_id='22222222-2222-2222-2222-222222222222')
     i=Identity(cfg)
@@ -237,3 +242,73 @@ def test_private_model_launcher_refuses_unexpected_source():
     changed=transform(source)
     assert 'host="127.0.0.1"' in changed and 'access_log=None' in changed
     assert "{request.query['text_prompt']}" not in changed
+
+def test_read_start_bounds_utf8_bytes():
+    from atlas_voice.voice_frame import OVERSIZE, START_MAX_BYTES, read_start
+    prefix,suffix='{"t":"','"}'
+    pad=START_MAX_BYTES-len(prefix)-len(suffix)
+    exact=prefix+('a'*pad)+suffix
+    assert len(exact.encode('utf-8'))==START_MAX_BYTES
+    wide='{"t":"'+('\u00e9'*20000)+'"}'
+    assert len(wide)<START_MAX_BYTES<len(wide.encode('utf-8'))
+    class WS:
+        def __init__(self,text):self.text=text
+        async def receive(self):return aiohttp.WSMessage(aiohttp.WSMsgType.TEXT,self.text,'')
+    assert asyncio.run(read_start(WS(exact)))=={'t':'a'*pad}
+    for text in (exact+'b',wide):
+        with pytest.raises(ValueError) as err:asyncio.run(read_start(WS(text)))
+        assert str(err.value)==OVERSIZE
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('provider,code',[('personaplex','invalid-session'),('kyutai','voice-contract'),('openai','voice-contract')])
+async def test_oversize_voice_start_sends_an_error(provider,code):
+    import socket
+    with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+    origin=f'http://127.0.0.1:{port}'
+    extra={}
+    if provider=='kyutai':
+        extra=dict(voice_provider='kyutai',kyutai_stt_url='ws://127.0.0.1:9',kyutai_tts_url='ws://127.0.0.1:9',
+                   conversation_url='http://127.0.0.1:9/v1',conversation_model='fixture-talker',kyutai_voice='fixture-voice')
+    elif provider=='openai':extra=dict(voice_provider='openai')
+    app=create_app(replace(Config(),origin=origin,port=port,**extra))
+    runner=web.AppRunner(app,access_log=None);await runner.setup();await web.TCPSite(runner,'127.0.0.1',port).start()
+    client=aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True))
+    try:
+        async with client.get(origin) as response:assert response.status==200
+        async with client.get(origin+'/api/bootstrap') as response:boot=await response.json()
+        ws=await client.ws_connect(origin+'/api/voice',headers={'Origin':origin})
+        project={**PROJECT,'title':'x'*40000}
+        await ws.send_json({'type':'start','consent':True,'csrf':boot['csrf'],'project':project,'voice':'NATF2.pt','capture':False,'memory':False})
+        body=None
+        while True:
+            msg=await asyncio.wait_for(ws.receive(),5)
+            if msg.type==aiohttp.WSMsgType.TEXT:
+                event=json.loads(msg.data)
+                if event['type']=='error':body=event;break
+            elif msg.type in (aiohttp.WSMsgType.CLOSE,aiohttp.WSMsgType.CLOSED,aiohttp.WSMsgType.CLOSING):
+                raise AssertionError('closed before an error: '+str(msg.data))
+        assert body['code']==code and body['message']=='The voice start is larger than 32 KB. Shorten the project and start again.'
+        assert not app['voice_gate'].locked()
+    finally:
+        await client.close();await runner.cleanup()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind',['text','binary'])
+async def test_post_start_frame_is_limited_to_32kb(kind):
+    from atlas_voice.voice_frame import FRAME_OVERSIZE
+    e=await Env().start()
+    try:
+        s=await e.ws();await e.event(s,'ready')
+        if kind=='text':await s.send_str('{"type":"end","pad":"'+'x'*200000+'"}')
+        else:await s.send_bytes(b'\x00\x00'*100000)
+        err=await e.event(s,'error');assert err['code']=='invalid-session' and err['message']==FRAME_OVERSIZE
+        await e.event(s,'ended');assert not e.app['voice_gate'].locked()
+    finally:await e.close()
+
+def test_frame_check_boundary():
+    from atlas_voice.voice_frame import FRAME_OVERSIZE, POST_START_MAX_BYTES, check_frame
+    ok=aiohttp.WSMessage(aiohttp.WSMsgType.BINARY,b'a'*POST_START_MAX_BYTES,'')
+    check_frame(ok)
+    for kind,data in ((aiohttp.WSMsgType.BINARY,b'a'*(POST_START_MAX_BYTES+1)),(aiohttp.WSMsgType.TEXT,'é'*(POST_START_MAX_BYTES//2+1))):
+        with pytest.raises(ValueError) as err:check_frame(aiohttp.WSMessage(kind,data,''))
+        assert str(err.value)==FRAME_OVERSIZE

@@ -42,7 +42,7 @@ def parse_result(data, freshness=None):
         # JEV prints probabilities to 2 decimals: the implied score may differ by up to (0+1+2+3+4) x 0.005
         if abs(expected-a['score'])>.05:raise ValueError('Score does not match distribution')
         dimensions[k]={'score':a['score'],'confidence':a['confidence']}
-    composite=round(sum(dimensions[k]['score']/4*w for k,(_,w) in DIMENSIONS.items())*100,1)
+    composite=round(math.fsum(dimensions[k]['score']/4*w for k,(_,w) in DIMENSIONS.items())*100,1)
     return {'model':str(data.get('model','unknown')),'rubric_version':('customer-value-v2' if freshness is not None else RUBRIC_VERSION),'dimensions':dimensions,
       'relevance_score':composite,'confidence':min(v['confidence'] for v in dimensions.values() if v['confidence'] is not None),
       'notice':'Model-estimated relevance, not probability of customer success. Weights are proposed and uncalibrated.'}

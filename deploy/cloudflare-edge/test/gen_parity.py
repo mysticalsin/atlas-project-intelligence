@@ -66,6 +66,23 @@ SCENARIOS = {
    R('c2', D('measurement', 'u2', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.')), ['inspect'],
    ['t', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.'],
    R('c3', D('measurement', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.', supersedes='D-002')), ['inspect']]),
+ # A quote must be its own span by code point: an astral letter next to it is part of the word in both languages (Python isalnum
+ # tests the code point, JavaScript tested one UTF-16 unit).
+ 'astral_neighbour_is_a_word_character': ('Delivery', [
+   ['t', 'u1', '\U00020000' + '10000 tickets were closed.'],
+   R('c1', D('outcome', 'u1', '10000')),
+   ['t', 'u2', '10000\U00020000 tickets were closed.'],
+   R('c2', D('outcome', 'u2', '10000')),
+   ['t', 'u3', 'About \U0001F600 10000 tickets were closed.'],
+   R('c3', D('outcome', 'u3', '10000'))]),
+ # A combining accent (category M) is part of the word: "units" next to a decomposed e-acute is not its own span.
+ 'combining_mark_is_a_word_character': ('Delivery', [
+   ['t', 'u1', 'Median time was 9; re\u0301units weekly'],
+   R('c1', D('outcome', 'u1', 'units')),
+   ['t', 'u2', 'Median time was 9; units\u0301 weekly'],
+   R('c2', D('outcome', 'u2', 'units')),
+   ['t', 'u3', 'Median time was 9; units weekly'],
+   R('c3', D('outcome', 'u3', 'units'))]),
 }
 
 def run(stage, ops):

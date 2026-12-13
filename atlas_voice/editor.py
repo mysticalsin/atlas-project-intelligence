@@ -16,6 +16,29 @@ NUMBER = re.compile(r'(?<!\w)\d+(?:[.,]\d+)*\s*%?')
 def numbers(text):
     return {m.group().replace(' ', '') for m in NUMBER.finditer(text)}
 
+WORD = re.compile(r'\w')
+DIGIT = re.compile(r'\d')
+
+def kept_span(original, text):
+    """True when original occurs as its own span: no word character (letters, digits, underscore) touches it, and no
+    digit separator (. or ,) joins it to a neighbouring digit, so "10" is not inside "1.10" or "10,5"."""
+    if not original or not isinstance(text, str):
+        return False
+    start = 0
+    size = len(original)
+    while True:
+        index = text.find(original, start)
+        if index < 0:
+            return False
+        end = index + size
+        before = index == 0 or not (WORD.match(text[index - 1]) or (
+            text[index - 1] in '.,' and index >= 2 and DIGIT.match(text[index - 2]) and DIGIT.match(original[0])))
+        after = end == len(text) or not (WORD.match(text[end]) or (
+            text[end] in '.,' and end + 1 < len(text) and DIGIT.match(text[end + 1]) and DIGIT.match(original[-1])))
+        if before and after:
+            return True
+        start = index + 1
+
 def references(story):
     refs = {f'account:{k}': {'text': v, 'kind': 'consultant-account', 'supports': [k]}
             for k, v in story['sections'].items()}
@@ -66,7 +89,7 @@ def parse_edit(data, story):
     candidate['title']=title.strip();candidate['sections']={k:'\n\n'.join(v) for k,v in sections.items()}
     # Never silently erase an existing limitation or uncertainty paragraph in the rewrite.
     original=story['sections']['limitations']
-    if original not in candidate['sections']['limitations']:
+    if not kept_span(original, candidate['sections']['limitations']):
         candidate['sections']['limitations']+='\n\nOriginal scope and limitations (retained verbatim):\n'+original
     candidate=clean_story(candidate)
     return {'candidate':candidate,'citations':citations,'open_questions':questions,
