@@ -236,3 +236,13 @@ def test_jev_accepts_two_decimal_rounding_like_the_live_model():
  parse_result(r)
  r['answers']['evidence']['score']=2.9
  with pytest.raises(ValueError):parse_result(r)
+
+
+def test_jev_composite_is_summed_with_fsum(monkeypatch):
+    """Exact parity with the JS preciseSum must not depend on the CPython version, so the composite uses math.fsum."""
+    import math
+    calls = []
+    real = math.fsum
+    monkeypatch.setattr(math, 'fsum', lambda values: calls.append(1) or real(values))
+    assert parse_result(jev_result())['relevance_score'] == 75
+    assert calls
