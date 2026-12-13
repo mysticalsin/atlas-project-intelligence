@@ -2,10 +2,10 @@
 project: atlas-project-intelligence
 shift: 3
 agent: claude-code
-updated: 2026-12-13 01:40 America/Toronto
+updated: 2026-12-13 03:30 America/Toronto
 status: ready-for-review
-branch: swarm/integration (PR #179)
-head: 9cc1ef9
+branch: cursor/groups-1-2 (PR #180, stacked on #179)
+head: e858055
 ---
 
 # Handoff: ATLAS project intelligence
@@ -19,6 +19,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - `main` at `15e8cf4` (#178 merged). Nothing deployed.
 - PR #179 open (`swarm/integration`): the invariant swarm (Tony pointed the game "rageprompt" at ATLAS on 2026-12-12). Branches library, once, grief, rats, perf, deadcode merged; session partial (eb21cda excluded: its lease retake can leave a live window uncounted); bounds excluded pending Tony. Details and behaviour changes in the PR body and `handoff/BUILD_STATUS.md` (2026-12-13).
 - Branches `swarm/*` (8) kept locally; only `swarm/integration` is pushed.
+- PR #180 open (`cursor/groups-1-2`, base `swarm/integration`): 13 cursor fixes from triage groups 1 and 2, each test seen failing first, plus 6 fixes from an independent review (#147 masking, #161 zero span, #150 body cancel, #134, #146, #132). Gates on e858055: edge 2414 pass / 0 fail, root 523, pytest 433, handoff 0 FAIL. #145 held: conflicts with #179's rule that a test copy both lanes approve is published (Tony decides).
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
 
 ## Done this shift (2026-12-12 to 13)
@@ -40,7 +41,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 4. Browser suites. JS suites need `NODE_PATH` pointing at a `node_modules` with `playwright-core` and `CHROMIUM_PATH` set to a Chromium headless shell; Python suites need Playwright for Python.
 
 ## Executed side effects: do NOT repeat
-- Merged #174 to #178 on GitHub (2026-12-10 to 12). Pushed `swarm/integration` and opened PR #179 (2026-12-13). No cursor PR was merged, closed or commented on.
+- Merged #174 to #178 on GitHub (2026-12-10 to 12). Pushed `swarm/integration` and opened PR #179, pushed `cursor/groups-1-2` and opened PR #180 (2026-12-13). No cursor PR was merged, closed or commented on.
 - Removed the 8 swarm worktrees (`.claude/worktrees/wf_9946ef2c-def-*`) after confirming they were clean; branches kept.
 - No deploys, no provider calls, no secrets set, no messages sent. Load and fuzz runs hit the local target only.
 
@@ -50,7 +51,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 ## Next steps (in order)
 1. PR #179: if CI fails, fix on `swarm/integration` (regenerate `MANIFEST.json`, rebuild the page if `src/` changed). Tony merges.
 2. Tony's decisions listed under "Open for Tony" in the #179 body (bounds erasure scope, DC-1 privacy flags, Studio config per tenant, voice gate lease, F9/F10 idempotency, rats product calls, PERF-5, D2/ATL-44). After a bounds decision, rebase `swarm/bounds` (8f9a912) and fix the legacy privacy-log pseudonymisation regression and the PLATFORM_CLOCK oracle false positive first.
-3. Cursor PRs group 1 and 2 of `_relay/CURSOR_PR_TRIAGE.md`: one branch from `main` cherry-picking #161, #145, #133, #140, #137, then #149, #148, #150, #146, #142, #147, #138, #134, #132 (source and test files only; regenerate `MANIFEST.json` once), full gates, one PR.
+3. After #179 merges, retarget #180 to `main`. Then triage group 3 (rework #153, #139, #144) and group 4 (frontend #151, #155, #154, one page rebuild) of `_relay/CURSOR_PR_TRIAGE.md` the same way: test alone fails, fix passes, independent review, one PR.
 4. Triage cursor PRs #2 to #131 read-only, append to `_relay/CURSOR_PR_TRIAGE.md`.
 5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
 
