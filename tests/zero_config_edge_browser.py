@@ -174,9 +174,13 @@ try:
             p.evaluate("for(const d of document.querySelectorAll('dialog[open]'))d.close()")
 
         def import_csv(p, text, name='dna.csv'):
+            # Reopening the dialog re-renders the directory after its own fetches. Mark the old file input first and wait
+            # for the new one: a file set on the old input is wiped with it, and Import never appears (a flake seen 1 in 3).
+            p.evaluate("document.getElementById('dirFile')?.setAttribute('data-stale','1')")
             p.evaluate("document.getElementById('openInsights').click()"); p.locator('#peopleDirectory').wait_for(state='visible', timeout=8000)
-            p.locator('#dirFile').wait_for(state='visible', timeout=8000)
-            p.locator('#dirFile').set_input_files(files=[{'name': name, 'mimeType': 'text/csv', 'buffer': text.encode()}]); p.wait_for_timeout(300)
+            p.locator('#dirFile:not([data-stale])').wait_for(state='visible', timeout=8000)
+            p.locator('#dirFile').set_input_files(files=[{'name': name, 'mimeType': 'text/csv', 'buffer': text.encode()}])
+            p.locator('#dirMap button.btn.primary').wait_for(state='visible', timeout=8000)
             n = len(p.bodies); p.locator('#dirMap button.btn.primary').click()
             wait(p, lambda: 'people imported' in p.locator('#dirStatus').inner_text(), 8)
             return [json.loads(b) for m, path, b, _ in p.bodies[n:] if m == 'POST' and path == '/api/library/directory/import']
