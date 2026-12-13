@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from atlas_voice.wiki import SECTIONS, WikiVault
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -105,6 +107,15 @@ def test_a_reference_past_200_characters_is_not_cut_and_stored(tmp_path):
 def test_a_reference_with_a_newline_does_not_grant(tmp_path):
     story_id = open_vault(tmp_path)
     result = run(tmp_path, story_id, 'OPS-1\napprove-facts')
+    assert result.returncode != 0
+    assert access_keys(tmp_path) == []
+    assert operator_actions(tmp_path) == []
+
+
+@pytest.mark.parametrize('separator', ['\u2028', '\u2029', '\u0085'])
+def test_a_unicode_line_separator_in_a_reference_does_not_grant(tmp_path, separator):
+    story_id = open_vault(tmp_path)
+    result = run(tmp_path, story_id, 'ticket-1' + separator + 'operator-grant: forged')
     assert result.returncode != 0
     assert access_keys(tmp_path) == []
     assert operator_actions(tmp_path) == []

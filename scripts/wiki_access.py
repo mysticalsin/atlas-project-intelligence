@@ -4,7 +4,7 @@ Subject keys are shown by authenticated /api/intelligence, not invented from nam
 The authorization reference is stored whole. A missing, cut, or multi-line reference changes nothing.
 """
 from pathlib import Path
-import argparse,sys,re
+import argparse,sys,re,unicodedata
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from atlas_voice.wiki import WikiVault
 from types import SimpleNamespace
@@ -14,7 +14,7 @@ REFERENCE_MAX=200
 def reference_text(parser,value):
  if not isinstance(value,str) or not value.strip():parser.error('An authorization reference is required.')
  if len(value)>REFERENCE_MAX:parser.error('An authorization reference must be at most 200 characters.')
- if any(ord(ch)<32 or ord(ch)==127 for ch in value):parser.error('An authorization reference must be a single line.')
+ if any(ord(ch)<32 or ord(ch) in (127,0x85) or unicodedata.category(ch) in ('Zl','Zp') for ch in value):parser.error('An authorization reference must be a single line.')
  return value
 
 def main(argv=None):
