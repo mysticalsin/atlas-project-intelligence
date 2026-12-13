@@ -3,9 +3,9 @@ project: atlas-project-intelligence
 shift: 5
 agent: claude-code
 updated: 2026-12-13 15:00 America/Toronto
-status: done
-branch: main
-head: 976d70b0
+status: ready-for-review
+branch: atl-68/studio-sandbox (PR #186, base main)
+head: 21dccecd
 ---
 
 # Handoff: ATLAS project intelligence
@@ -18,6 +18,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 ## Current state
 - `main` at `976d70b0`: Tony approved and #182 (dev fakes, 82b342dd), #183 (cursor bucket A, 8660756b) and #184 (cursor buckets B and C, 976d70b0) were merged in order on 2026-12-13, each at its reviewed head with CI green. Nothing deployed.
 - Cursor PRs #1 to #169 are all triaged and every viable fix is on main. Still open for Tony: the 20 decision PRs listed in #184's body, #183's three questions (#115, #118, #109), and closing the applied, merged-equivalent and obsolete cursor PRs.
+- PR #186 open (`atl-68/studio-sandbox`): ATL-68 Studio Try live runs a sandbox voice interview on a draft config; sandbox on for every verified admin (Tony, 2026-12-13). Independent review: 1 high (zero-turn runs unlocked publish), 3 medium, 3 low, all fixed test-first. Gates on 21dccecd green (edge 2615/0 fail, root 556, pytest 624, 36 browser suites). Provider verified: nothing.
 - Group 6 (frozen Python gateway: #152, #143, #141, #136, #135) not applied: the gateway is frozen; needs Tony's word.
 - Swarm `swarm/bounds` (8f9a912) and session commit eb21cda still excluded; `swarm/*` branches kept locally.
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
@@ -47,7 +48,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 2. Tony's decisions: bounds erasure scope, DC-1, Studio config per tenant, voice gate lease, F9/F10, rats, PERF-5, D2/ATL-44, group 6. After bounds: rebase `swarm/bounds` (8f9a912), fix the privacy-log pseudonymisation regression and the PLATFORM_CLOCK false positive.
 3. Product gap: telemetry is purged only when an admin runs it, but the disclosure states a retention period. Decide: schedule it or change the disclosure.
 4. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
-5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
+5. PR #186 (ATL-68): Tony merges once CI is green. Then the first real check: an admin runs Try live on a deployed build. Next build work: ATL-71/73 (streaming speech, flux-en turn engine), sandbox only; ATL-74 provider voices in the sandbox run path.
 
 ## Decisions made (don't relitigate)
 - Voice: Cloudflare Workers AI, ElevenLabs for languages Workers AI cannot speak. Python gateway frozen. Decision note: `handoff/decisions/ATL-60-interaction-studio.md`.
