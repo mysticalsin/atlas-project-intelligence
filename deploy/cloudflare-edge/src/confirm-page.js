@@ -143,7 +143,8 @@ const SCRIPT = String.raw`(function () {
         var key = next && next.afterCreatedAt && next.afterId ? String(next.afterCreatedAt) + '\n' + String(next.afterId) : '';
         if (!key || seen[key] || left <= 0) return items;
         seen[key] = true;
-        return collectInbox(next, seen, left - 1).then(function (rest) { return items.concat(rest); });
+        // A later page that fails keeps what loaded so far; only a failing first page is an error.
+        return collectInbox(next, seen, left - 1).then(function (rest) { return items.concat(rest); }, function () { return items; });
       });
     });
   }

@@ -103,3 +103,15 @@ test('a repeated inbox cursor is requested once', async () => {
   assert.deepEqual(calls, ['/api/bootstrap', '/api/library/confirmations/inbox', NEXT]);
   assert.deepEqual(headings(root), ['Nothing to confirm']);
 });
+
+test('a later inbox page that fails keeps the first page on screen instead of an error', async () => {
+  const { calls, root, doc } = page({
+    '/api/bootstrap': { csrf: 'token', features: { claims: true } },
+    '/api/library/confirmations/inbox': { items: [item('first', 'First request')], truncated: true, next: CURSOR },
+    // NEXT is not routed: the fake answers it with ok:false
+  });
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.deepEqual(calls, ['/api/bootstrap', '/api/library/confirmations/inbox', NEXT]);
+  assert.equal(root.all().some(node => node.getAttribute('data-request') === 'first'), true);
+  assert.equal(doc.getElementById('confirmError').hidden, true);
+});
