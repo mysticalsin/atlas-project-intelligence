@@ -44,3 +44,12 @@ def test_tail_cut_inside_a_multi_line_message_labels_every_kept_line():
     for line in tail.split('\n'):
         assert line.startswith('ATLAS: ') or line.startswith('Consultant: '), line[:40]
     assert 'ATLAS: last interviewer line' in tail
+
+
+def test_only_ascii_whitespace_trims_the_cut_word():
+    # str.isspace accepts U+00A0, U+2009 and U+3000; the JavaScript twin does not. Both use ' \t\n\r\f\v'.
+    for ch in (' ', ' ', '　'):
+        history = [{'role': 'user', 'content': 'H' * 9000},
+                   {'role': 'assistant', 'content': 'x' * 1000 + ch + 'yyyy zzzz' + 'w' * (20000 - 4010)}]
+        tail = transcript(history).split('\n[... middle of the interview omitted ...]\n', 1)[1]
+        assert tail.startswith('ATLAS: zzzz'), repr(tail[:20])

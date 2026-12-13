@@ -20,6 +20,9 @@ _SPEAKER_ROLES = ('Consultant: ', 'ATLAS: ')
 _OMITTED = '\n[... middle of the interview omitted ...]\n'
 # A cut inside a short line keeps that whole line. A much longer line keeps a labeled tail.
 _TAIL_LINE = 400
+# The only spaces the cut recognises. str.isspace also accepts U+00A0, U+2009 and U+3000; JavaScript's twin does not. Lengths and
+# offsets are in code points (JavaScript counts code points too, not UTF-16 units).
+_SPACES = ' \t\n\r\f\v'
 
 REPORT_POLICY = """You write the post-interview report for a Mantu consultant, from the transcript of their project interview and the quote-linked notes an analyst took.
 The transcript alternates ATLAS (the interviewer) and Consultant lines. Interviewer lines are context only, never facts: only the consultant's own words can support a statement.
@@ -131,7 +134,7 @@ def _bounded_transcript(transcript):
         tail = transcript[line_start:]
     elif role:
         chunk = transcript[tail_start:]
-        if extra > len(role) and not transcript[tail_start - 1].isspace() and not transcript[tail_start].isspace():
+        if extra > len(role) and transcript[tail_start - 1] not in _SPACES and transcript[tail_start] not in _SPACES:
             space = chunk.find(' ')
             newline = chunk.find('\n')
             if 0 <= space < 40 and (newline < 0 or space < newline):

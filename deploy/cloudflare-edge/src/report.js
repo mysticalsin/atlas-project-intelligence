@@ -29,13 +29,17 @@ const TAIL_LINE = 400;
 const speaker = line => SPEAKER_ROLES.find(role => line.startsWith(role)) || '';
 const isSpace = ch => ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r' || ch === '\f' || ch === '\v';
 
+// Lengths and offsets are in code points, as in report.py: the transcript is handled as an array of characters, so an astral
+// character is one unit (not two UTF-16 units) and a cut can never split a surrogate pair.
+const text = (t, a, b) => t.slice(a, b).join('');
+
 // The speaker of the message whose line contains pos: the last labeled line at or before it (parity with _owner).
-function owner(transcript, pos) {
+function owner(t, pos) {
   for (;;) {
-    const role = speaker(transcript.slice(pos, pos + 12));
+    const role = speaker(text(t, pos, pos + 12));
     if (role) return role;
     if (pos === 0) return '';
-    pos = pos < 2 ? 0 : transcript.lastIndexOf('\n', pos - 2) + 1;
+    pos = pos < 2 ? 0 : t.lastIndexOf('\n', pos - 2) + 1;
   }
 }
 
@@ -54,31 +58,32 @@ function labelOrphans(tail, role) {
 // A raw character cut can start the tail inside an ATLAS sentence. The report model
 // would then read the interviewer's words as the consultant's.
 function boundedTranscript(transcript) {
-  if (transcript.length <= REPORT_TRANSCRIPT_CHARS) return transcript;
+  const t = Array.from(transcript);
+  if (t.length <= REPORT_TRANSCRIPT_CHARS) return transcript;
   const headN = Math.floor(REPORT_TRANSCRIPT_CHARS / 3), tailN = REPORT_TRANSCRIPT_CHARS - headN;
-  let head = transcript.slice(0, headN);
-  if (headN < transcript.length && transcript[headN - 1] !== '\n') {
-    const lineStart = head.lastIndexOf('\n') + 1, partial = head.slice(lineStart), role = speaker(transcript.slice(lineStart));
+  let head = t.slice(0, headN);
+  if (headN < t.length && t[headN - 1] !== '\n') {
+    const lineStart = head.lastIndexOf('\n') + 1, partial = text(head, lineStart), role = speaker(text(t, lineStart, lineStart + 12));
     if (!(role && partial.length >= role.length && partial.startsWith(role))) {
       const cut = head.lastIndexOf('\n');
       if (cut >= 0) head = head.slice(0, cut);
     }
   }
-  const tailStart = transcript.length - tailN, lineStart = transcript.lastIndexOf('\n', tailStart - 1) + 1;
-  const role = speaker(transcript.slice(lineStart)), extra = tailStart - lineStart;
+  const tailStart = t.length - tailN, lineStart = t.lastIndexOf('\n', tailStart - 1) + 1;
+  const role = speaker(text(t, lineStart, lineStart + 12)), extra = tailStart - lineStart;
   let tail;
-  if (extra <= 0 || transcript[tailStart] === '\n') tail = transcript.slice(tailStart);
-  else if (role && extra <= TAIL_LINE) tail = transcript.slice(lineStart);
+  if (extra <= 0 || t[tailStart] === '\n') tail = text(t, tailStart);
+  else if (role && extra <= TAIL_LINE) tail = text(t, lineStart);
   else if (role) {
-    let chunk = transcript.slice(tailStart);
-    if (extra > role.length && !isSpace(transcript[tailStart - 1]) && !isSpace(transcript[tailStart])) {
+    let chunk = t.slice(tailStart);
+    if (extra > role.length && !isSpace(t[tailStart - 1]) && !isSpace(t[tailStart])) {
       const space = chunk.indexOf(' '), newline = chunk.indexOf('\n');
       if (space >= 0 && space < 40 && (newline < 0 || space < newline)) chunk = chunk.slice(space + 1);
     }
-    tail = role + chunk;
-  } else tail = transcript.slice(tailStart);
+    tail = role + chunk.join('');
+  } else tail = text(t, tailStart);
   // A cut inside a multi-line message loses its label: every kept line must still name a speaker.
-  return head + OMITTED + labelOrphans(tail, owner(transcript, lineStart));
+  return head.join('') + OMITTED + labelOrphans(tail, owner(t, lineStart));
 }
 
 // history: [{role: 'user'|'assistant', content}] in speaking order. Keeps the head and the tail of long interviews.
