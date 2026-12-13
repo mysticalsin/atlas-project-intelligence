@@ -12,6 +12,20 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = m => { throw new Error(m); };
 const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : isObj(v) ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
 
+// Measurement cues are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining accent may touch either
+// side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit, while "5days" still has a
+// unit. No i flag: it case-folds class members ("\u0259" into "\u018F"), which Python does not, so each cue letter is spelled [xX].
+// Same class and spelling as quality.py.
+const CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0300-\u036F\u1E00-\u1EFF';
+const cue = words => new RegExp(`(?<![${CUE_LETTER}])(?:${words.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)})[sS]?(?![${CUE_LETTER}])`);
+const CUES = {
+  measure: cue('median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy'),
+  before: cue('before|baseline'), after: cue('after|afterwards|pilot|later|production'),
+  unit: cue('minute|second|hour|day|percent|percentage|dollar|ticket|case|unit'),
+  period: cue('week|weekly|month|monthly|period|january|february|march|april|may|june|july|august|september|october|november|december'),
+  population: cue('cohort|sample|population|team|queue|ticket|case|observation|region'),
+};
+
 export class InterviewLedger {
   constructor(stage = 'Unknown') {
     this.transcripts = new Map(); this.details = []; this.calls = new Map(); this.updates = 0;
@@ -55,11 +69,11 @@ export class InterviewLedger {
   measurementGaps(active) {
     const text = active.filter(x => x.field === 'measurement').map(x => x.quote).join(' ');
     const checks = [
-      ['measure', /median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy/i.test(text)],
-      ['before/after', /before|baseline/i.test(text) && /after|pilot|later|production/i.test(text) && (text.match(/\d+(?:[.,]\d+)?/g) || []).length >= 2],
-      ['unit', /minute|second|hour|day|%|percent|dollar|ticket|case|unit/i.test(text)],
-      ['period', /20\d\d|week|month|period|january|february|march|april|may|june|july|august|september|october|november|december/i.test(text)],
-      ['population', /cohort|sample|population|team|queue|ticket|case|observation|region/i.test(text)],
+      ['measure', CUES.measure.test(text)],
+      ['before/after', CUES.before.test(text) && CUES.after.test(text) && (text.match(/\d+(?:[.,]\d+)?/g) || []).length >= 2],
+      ['unit', CUES.unit.test(text) || text.includes('%')],
+      ['period', /20\d\d/.test(text) || CUES.period.test(text)],
+      ['population', CUES.population.test(text)],
     ];
     return checks.filter(([, v]) => !v).map(([k]) => k);
   }

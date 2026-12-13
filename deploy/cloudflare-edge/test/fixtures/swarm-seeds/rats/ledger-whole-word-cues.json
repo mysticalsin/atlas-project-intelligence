@@ -1,0 +1,9 @@
+{
+  "found": "swarm/rats 510a1c0 (cues only had to start a word): story_route 'quantified candidate', measurement_gaps [], measurement probing stopped",
+  "strategy": "numerical outcome plus a 'measurement' whose only cues start longer words (meanwhile>mean, secondary>second, teammates>team)",
+  "stage": "Delivery",
+  "turns": [
+    ["outcome", "Throughput went up 40% across the board."],
+    ["measurement", "Before it felt slow; meanwhile after 2 or 3 months of secondary chats, the teammates liked it."]
+  ]
+}
