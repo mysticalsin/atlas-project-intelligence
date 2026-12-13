@@ -140,7 +140,14 @@ class WikiVault:
         return self._accessible(subject,audience,eligible_only)
     def summary(self,story):
         return {k:story[k] for k in SUMMARY_FIELDS}
+    def _verify_file(self,row):
+        # Hash the stored bytes in chunks: the list path checks integrity without loading the body into the response.
+        digest=hashlib.sha256()
+        with open(self._file(row),'rb') as f:
+            for chunk in iter(lambda:f.read(65536),b''):digest.update(chunk)
+        if digest.hexdigest()!=row['content_hash']:raise ValueError('Stored Markdown integrity mismatch')
     def _catalogue_row(self,row,audience,eligible_only):
+        self._verify_file(row)
         if row['withdrawn']:return None
         data=json.loads(row['record'])
         if audience and data.get('audience')!=audience:return None
@@ -154,7 +161,7 @@ class WikiVault:
     def page(self,subject,audience=None,eligible_only=False,after=None,limit=LIST_CAP):
         if isinstance(limit,bool) or not isinstance(limit,int) or not 1<=limit<=LIST_CAP:raise ValueError('Page size must be from 1 to 200')
         if after is not None and not isinstance(after,str):raise ValueError('Invalid page cursor')
-        rows=self.db.execute('SELECT id, revision, content_hash, record, withdrawn FROM stories WHERE owner=? OR id IN (SELECT story_id FROM access WHERE user_key=?) ORDER BY rowid DESC',(subject.subject_key,subject.subject_key))
+        rows=self.db.execute('SELECT id, owner, revision, content_hash, record, withdrawn FROM stories WHERE owner=? OR id IN (SELECT story_id FROM access WHERE user_key=?) ORDER BY rowid DESC',(subject.subject_key,subject.subject_key))
         started=after is None
         built=[]
         truncated=False

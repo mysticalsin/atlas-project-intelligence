@@ -152,3 +152,19 @@ def test_atlas09_catalogue_keeps_the_gap_count(tmp_path):
         assert 'markdown' not in item
     finally:
         vault.close()
+
+
+def test_cursor35_paged_list_verifies_the_stored_markdown_hash(tmp_path):
+    vault = WikiVault(tmp_path / 'wiki')
+    author = person('author')
+    try:
+        saved = vault.save(author, story('internal'))
+        assert vault.page(author, 'internal')['stories'][0]['id'] == saved['id']
+        target = next((tmp_path / 'wiki').rglob('r1-*.md'))
+        target.write_text(target.read_text(encoding='utf8') + '\ntampered', encoding='utf8')
+        with pytest.raises(ValueError, match='integrity mismatch'):
+            vault.page(author, 'internal')
+        with pytest.raises(ValueError, match='integrity mismatch'):
+            vault.list(author, 'internal')
+    finally:
+        vault.close()
