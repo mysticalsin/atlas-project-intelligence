@@ -1357,8 +1357,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/journey.js",
-      "bytes": 12858,
-      "sha256": "8a58b2727f00275741df804e745a99d850624b26746c0efbcea0fd7bba523d99"
+      "bytes": 12872,
+      "sha256": "1e1ed7710644441d2a42f5df36d7fc27bb9bc26d14b9e4fe7d8eb00bbc3dff60"
     },
     {
       "path": "deploy/cloudflare-edge/src/kernels.js",
