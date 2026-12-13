@@ -6,7 +6,7 @@
 //   last-known-good  the copy this Durable Object kept from its last successful resolve (own storage, tagged with the tenant it came from).
 //   v0          the compiled default, which is what production did before the Studio existed.
 // The caller pins the result for the whole session: a publish or rollback only reaches the next interview.
-import { DEFAULT_V0, validate, hashConfig } from './interaction.js';
+import { DEFAULT_V0, VOICE_ALLOWLIST, validate, hashConfig, sandboxTalker } from './interaction.js';
 import { libraryStub } from './library-stub.js';
 
 export const RESOLVE_TIMEOUT_MS = 1500;
@@ -83,6 +83,17 @@ export const interactionMetric = r => ({ version: r.version, hash8: String(r.has
 // config or v0 would record a test of something that was not the draft. -> { ok: true, version: 0, hash, data, source: 'draft', draft, ms } | { ok: false, message }.
 export const SANDBOX_REFUSED = 'This Studio test cannot start: the draft could not be loaded for you. Nothing was run and no published setting was used. Reload the Studio and try again.';
 const DRAFT_ID = /^[0-9a-f]{32}$/;
+// What a draft names that the Session cannot actually run. validate(forPublish:false) also accepts the ATL-74 provider voices, but until
+// ATL-74 is wired the Session runs only the Workers AI voices and the allowlisted talkers; swapping in the environment voice would record
+// a test of this draft hash that the admin never heard. Returns a message or ''.
+export function unrunnable(data) {
+  for (const lang of ['en', 'es']) {
+    const v = data.voice?.[lang];
+    if (v !== undefined && !VOICE_ALLOWLIST[lang].includes(v)) return `This draft names the voice "${String(v).slice(0, 60)}", which a Studio test cannot run yet (provider voices wait for ATL-74). Nothing was run. Pick a Workers AI voice to test it live.`;
+  }
+  if (data.talker !== undefined && !sandboxTalker(data.talker)) return 'This draft names a talker model the Studio test cannot run. Nothing was run.';
+  return '';
+}
 export async function resolveSandbox({ env, identity, draft, timeoutMs = RESOLVE_TIMEOUT_MS, now = () => Date.now() } = {}) {
   const t0 = now(), refused = { ok: false, message: SANDBOX_REFUSED };
   if (!env?.LIBRARY || identity?.role !== 'admin' || !DRAFT_ID.test(String(draft))) return refused;
@@ -98,6 +109,8 @@ export async function resolveSandbox({ env, identity, draft, timeoutMs = RESOLVE
     if (!body || typeof body !== 'object' || Array.isArray(body) || body.version !== 'draft' || typeof body.hash !== 'string' || !HASH.test(body.hash)) return refused;
     const { hash, data } = body;
     if (!data || typeof data !== 'object' || Array.isArray(data) || validate(data, { forPublish: false }).errors.length || await hashConfig(data) !== hash) return refused;
+    const why = unrunnable(data);
+    if (why) return { ok: false, message: why };
     return { ok: true, version: 0, hash, data, source: 'draft', draft, ms: Math.max(0, Math.round(now() - t0)) };
   } catch { return refused; } finally { clearTimeout(timer); }
 }

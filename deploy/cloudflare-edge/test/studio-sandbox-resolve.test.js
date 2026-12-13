@@ -2,8 +2,8 @@
 // publishing), checks its hash, and never writes last-known-good. Any failure is a refusal, never a fallback to published or v0.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_V0, hashConfig, validate, TALKER_ALLOWLIST } from '../src/interaction.js';
-import { resolveSandbox, LKG_KEY } from '../src/interaction-runtime.js';
+import { DEFAULT_V0, hashConfig, validate, TALKER_ALLOWLIST, PROVIDER_VOICES } from '../src/interaction.js';
+import { resolveSandbox, LKG_KEY, SANDBOX_REFUSED } from '../src/interaction-runtime.js';
 
 const clone = x => JSON.parse(JSON.stringify(x));
 const A = '11111111-1111-4111-8111-111111111111', ID = 'c'.repeat(32);
@@ -76,4 +76,19 @@ test('ATL-68: every failure is a refusal with a clear message: missing, other te
 test('ATL-68: a hung library answer is refused within the timeout', async () => {
   const t0 = Date.now(), r = await resolveSandbox({ env: env(() => new Promise(() => {})), identity: admin, draft: ID, timeoutMs: 50 });
   assert.equal(r.ok, false); assert.ok(Date.now() - t0 < 1000);
+});
+
+// ATL-68 review: validate(forPublish:false) accepts a provider voice, but the Session can only run the Workers AI voices until ATL-74 is wired.
+// Recording the run as a test of that draft while the admin heard the environment voice would be a false test.
+test('ATL-68 review: a draft naming a voice the Session cannot run is refused with a clear message, not run on a different voice', async () => {
+  for (const lang of ['en', 'es']) {
+    const body = await draftBody(c => { c.voice[lang] = PROVIDER_VOICES[0].id; });
+    assert.equal(validate(body.data, { forPublish: false }).errors.length, 0, 'precondition: valid for a sandbox');
+    const r = await resolveSandbox({ env: env(answer(body)), identity: admin, draft: ID });
+    assert.equal(r.ok, false, lang);
+    assert.match(r.message, /voice/i); assert.match(r.message, new RegExp(PROVIDER_VOICES[0].id));
+    assert.notEqual(r.message, SANDBOX_REFUSED, 'a specific reason, not the generic one');
+  }
+  const fine = await draftBody(c => { c.voice.en = 'thalia'; c.voice.es = 'celeste'; });
+  assert.equal((await resolveSandbox({ env: env(answer(fine)), identity: admin, draft: ID })).ok, true, 'a Workers AI voice still runs');
 });
