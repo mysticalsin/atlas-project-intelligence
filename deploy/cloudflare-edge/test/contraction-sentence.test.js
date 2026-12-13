@@ -23,3 +23,9 @@ test('initials and abbreviations still keep the sentence open', () => {
   assert.deepEqual(sentences('The U.S. team stayed. Next'), [['The U.S. team stayed.'], 'Next']);
   assert.deepEqual(sentences('1. We migrated. 2. We trained. 3'), [['1. We migrated.', '2. We trained.'], '3']);
 });
+
+test('a quoted initial is not a contraction', () => {
+  // The apostrophe opens a quote: no letter before it, so "J." is an initial and the sentence stays open.
+  assert.deepEqual(sentences("We worked with 'J. Smith' on it. Then"), [["We worked with 'J. Smith' on it."], 'Then']);
+  assert.deepEqual(sentences('We worked with ‘J. Smith’ on it. Then'), [['We worked with ‘J. Smith’ on it.'], 'Then']);
+});

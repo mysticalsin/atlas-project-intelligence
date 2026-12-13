@@ -24,3 +24,9 @@ def test_initials_and_abbreviations_still_keep_the_sentence_open():
     assert sentences('We used A.I. to triage. Then we') == (['We used A.I. to triage.'], 'Then we')
     assert sentences('The U.S. team stayed. Next') == (['The U.S. team stayed.'], 'Next')
     assert sentences('1. We migrated. 2. We trained. 3') == (['1. We migrated.', '2. We trained.'], '3')
+
+
+def test_a_quoted_initial_is_not_a_contraction():
+    # The apostrophe opens a quote: no letter before it, so "J." is an initial and the sentence stays open.
+    assert sentences("We worked with 'J. Smith' on it. Then") == (["We worked with 'J. Smith' on it."], 'Then')
+    assert sentences("We worked with ‘J. Smith’ on it. Then") == (["We worked with ‘J. Smith’ on it."], 'Then')

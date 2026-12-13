@@ -23,7 +23,9 @@ out['_sentences'] = [[s, sentences(s)] for s in ('Thanks. What was the baseline?
     # Not sentence ends: initialisms, abbreviations, an ellipsis or a full stop before a lowercase word, decimals, list numbers.
     'We used A.I. to triage. Then we', 'For example, e.g. Kafka, i.e. a queue. It', 'Mr. Smith and Dr. Patel led it. And',
     'The U.S. team grew 3.5 times. Next', 'We had data... and more data... So', 'Kafka, Spark, etc. were used vs. the old stack. Ok',
-    'It ended. ', 'Really? ', 'He said "done." Then', '1. We migrated. 2. We trained. 3', 'Mme. Durand a dit oui. Et')]
+    'It ended. ', 'Really? ', 'He said "done." Then', '1. We migrated. 2. We trained. 3', 'Mme. Durand a dit oui. Et',
+    # An apostrophe after a letter is a contraction; one that opens a quote is not.
+    "I don't. Next", "We worked with 'J. Smith' on it. Then", 'We worked with \u2018J. Smith\u2019 on it. Then')]
 from atlas_voice.speech import is_echo
 out['_echo'] = [[a, b, is_echo(a, b)] for a, b in (('quelle était la référence', 'Quelle était la référence avant le projet ?'), ('基準 は 何 でした か', '基準 は 何 でした か？'), ('Мы сократили время обработки', 'Как вы измерили время?'), ('what problem were you trying to solve', 'What problem were you trying to solve with it?'))]
 # Streaming pieces for the voice: what each delta releases, then what the end of the reply releases.

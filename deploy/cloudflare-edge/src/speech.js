@@ -98,8 +98,9 @@ function boundaries(text) {
         if (m[1] === '.') {
           const token = /[\p{L}.]*$/u.exec(before)[0];
           const initial = token.length > 0 && token.split('.').every(part => chars(part) === 1);
-          // "don't." ends on t. That letter follows an apostrophe, so it is not the initial in "J." or "A.I."
-          const contracted = initial && /['\u2019]$/u.test(before.slice(0, before.length - token.length));
+          // "don't." ends on t. That letter follows an apostrophe that follows a letter, so it is not the initial in "J." or "A.I.";
+          // an apostrophe that opens a quote ("'J. Smith'") has no letter before it.
+          const contracted = initial && /\p{L}['\u2019]$/u.test(before.slice(0, before.length - token.length));
           if ((initial || ABBREVIATIONS.has(token.toLowerCase())) && !contracted) continue; // "A.I.", "e.g.", "U.S.", "J.", "Dr.", "vs."
         }
       }
