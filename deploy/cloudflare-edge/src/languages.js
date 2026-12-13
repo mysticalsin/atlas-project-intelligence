@@ -70,6 +70,9 @@ const TRAIL = Object.fromEntries(Object.entries({
   de: ['und aber weil sondern dass äh ähm öh', ['und dann', 'und also', 'zum beispiel']],
   it: ['e ma quindi o il lo gli di con ehm cioè che', ['e poi', 'e quindi']],
   nl: ['en maar omdat want of de met eh ehm uhm', ['en dan', 'en toen']],
+  ru: ['и но или а то же ли бы не на в с к по от для у о об потому', ['и потом', 'а потом', 'потому что', 'так что']],
+  hi: ['और लेकिन या क्योंकि कि का की के में पर से को एक', ['और फिर', 'इसलिए']],
+  ja: ['と の は が を に で も へ や から まで けど ので のに そして えっと あの だから でも', ['そして', 'だから']],
 }).map(([lang, [words, phrases]]) => [lang, { words: new Set(words.split(' ')), phrases: phrases.map(x => x.split(' ')) }]));
 const TITLES = new Set('dr mr mrs ms prof st mme mlle hr fr sr sra dott sig dhr mevr'.split(' '));
 export function unfinished(text, lang = 'en') {

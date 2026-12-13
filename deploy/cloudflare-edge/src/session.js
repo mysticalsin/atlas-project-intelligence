@@ -772,7 +772,7 @@ export class Session {
   pickFiller(text) {
     const list = this.fillers.enabled ? this.fillers.words[this.spoken()] : null;
     if (!list?.length || this.admin || this.timeUp || this.turns - this.fillerTurn < 2 || String(text).split(/\s+/).length < this.timing.fillerWords || /\?\s*$/.test(text)) return '';
-    this.fillerTurn = this.turns; this.lastFiller = (this.lastFiller + 1 + (this.turns % 2)) % list.length;
+    this.fillerTurn = this.turns; this.lastFiller = (this.lastFiller + 1) % list.length; // one step through the whole list: a stride of 1 + (turns % 2) only ever spoke the odd entries
     return list[this.lastFiller];
   }
 
