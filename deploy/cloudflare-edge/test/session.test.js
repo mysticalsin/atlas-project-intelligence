@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
 import { Session, projectContext, talkerMessages, paceNotes, MAX_SECONDS, TIME_UP, RESUME as RESUME_TEXT, STILL_THINKING, THINKING_PAUSE, clearPcmCache } from '../src/session.js';
 import { GREETINGS, FILLERS } from '../src/languages.js';
 const spoken = calls => calls.tts.filter(t => !FILLERS.en.includes(t));
@@ -1595,4 +1596,48 @@ test('every session starts with the spoken introduction, admin included (full mo
     await until(() => h.events.some(e => e.type === 'agent_text'));
     assert.ok(h.events.find(e => e.type === 'agent_text').text.includes(GREETINGS.en), 'the first words on screen are the greeting');
   }
+});
+
+test('report timer abort is metric Timeout and returns null; another error is not Timeout', async () => {
+  const ledger = { transcripts: new Map([['t1', 'We rebuilt the claims intake for the region.']]), notes: () => [], stage: 'Pilot' };
+  const metrics = [];
+  let attempts = 0;
+  const h = harness([], {
+    session: { metric: (kind, fields) => metrics.push({ kind, ...fields }) },
+    report(_messages, opts) {
+      attempts += 1;
+      const signal = opts?.signal;
+      if (!signal) return Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    },
+  });
+  h.s.ledger = ledger;
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const pending = h.s.report();
+    mock.timers.tick(25000);
+    assert.equal(await pending, null);
+  } finally { mock.timers.reset(); }
+  assert.deepEqual(metrics.filter(m => m.kind === 'report_error').map(({ kind, name, attempt }) => ({ kind, name, attempt })), [{ kind: 'report_error', name: 'Timeout', attempt: 1 }]);
+  assert.equal(attempts, 1);
+
+  const plain = [];
+  let plainAttempts = 0;
+  const g = harness([], {
+    session: { metric: (kind, fields) => plain.push({ kind, ...fields }) },
+    async report() { plainAttempts += 1; throw new Error('model refused the draft'); },
+  });
+  g.s.ledger = ledger;
+  assert.equal(await g.s.report(), null);
+  assert.equal(plainAttempts, 2);
+  assert.deepEqual(plain.filter(m => m.kind === 'report_error').map(m => m.name), ['Error', 'Error']);
+
+  const word = [];
+  const w = harness([], {
+    session: { metric: (kind, fields) => word.push({ kind, ...fields }) },
+    async report() { throw new Error('timeout'); },
+  });
+  w.s.ledger = ledger;
+  assert.equal(await w.s.report(), null);
+  assert.ok(word.filter(m => m.kind === 'report_error').every(m => m.name !== 'Timeout'));
 });

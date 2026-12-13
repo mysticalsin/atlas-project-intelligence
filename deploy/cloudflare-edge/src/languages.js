@@ -70,7 +70,11 @@ const TRAIL = Object.fromEntries(Object.entries({
   de: ['und aber weil sondern dass äh ähm öh', ['und dann', 'und also', 'zum beispiel']],
   it: ['e ma quindi o il lo gli di con ehm cioè che', ['e poi', 'e quindi']],
   nl: ['en maar omdat want of de met eh ehm uhm', ['en dan', 'en toen']],
+  ru: ['и но или а то же ли бы не на в с к по от для у о об потому', ['и потом', 'а потом', 'потому что', 'так что']],
+  hi: ['और लेकिन या क्योंकि कि का की के में पर से को एक', ['और फिर', 'इसलिए']],
+  ja: ['と の は が を に で も へ や から まで けど ので のに そして えっと あの だから でも', ['そして', 'だから']],
 }).map(([lang, [words, phrases]]) => [lang, { words: new Set(words.split(' ')), phrases: phrases.map(x => x.split(' ')) }]));
+const NO_TRAIL = { words: new Set(), phrases: [] };
 const TITLES = new Set('dr mr mrs ms prof st mme mlle hr fr sr sra dott sig dhr mevr'.split(' '));
 export function unfinished(text, lang = 'en') {
   let t = String(text || '').trim();
@@ -83,7 +87,8 @@ export function unfinished(text, lang = 'en') {
   // "...the intake. And" starts a new sentence (not a name); a stop after an initial or a title ("Dr. A") does not.
   const stop = /([\p{L}']+)[.!?。]\s+[\p{L}']+$/u.exec(t);
   const newSentence = !!stop && stop[1].length > 1 && !TITLES.has(stop[1].toLowerCase());
-  const low = tokens.map(w => w.toLowerCase()), list = TRAIL[lang] || TRAIL.en;
+  // A language we serve but have no trailing-word list for (ru, hi, ja) has no list: the English one would misread it.
+  const low = tokens.map(w => w.toLowerCase()), list = TRAIL[lang] || (Object.hasOwn(LANGUAGES, lang) ? NO_TRAIL : TRAIL.en);
   const trailWord = list.words.has(low.at(-1));
   const trailPhrase = list.phrases.some(ph => ph.length <= low.length && ph.every((w, k) => low[low.length - ph.length + k] === w));
   // A capital that does not start a new sentence is a name or a label ("Jack Ma", "plan A", "Dr. A"), so the turn is

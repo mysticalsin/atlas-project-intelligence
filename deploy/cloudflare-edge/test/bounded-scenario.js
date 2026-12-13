@@ -34,8 +34,8 @@ export async function seedScenario({ lib, raw }, { extraStories = 0, extraAudit 
   raw.exec("UPDATE refs SET status = 'published' WHERE id = ?", held);
   raw.exec("INSERT OR REPLACE INTO revisions (id, revision, data, author, at) VALUES (?, 7, ?, ?, '2026-12-01T00:00:00Z')", listed, raw.exec('SELECT data FROM refs WHERE id = ?', listed).toArray()[0].data, SUBJECT);
   raw.exec("UPDATE refs SET updated_by = ? WHERE id = ?", SUBJECT, other);
-  lib.invite('atlas', { email: SUBJECT, reason: 'manual', projectId: 'P-9', title: 'Update please', tenant: T1, source: 'six-month scan' }, olga);
-  lib.invite('atlas', { email: 'olga@mantu.com', reason: 'manual', projectId: 'P-10', title: 'Other person', tenant: T1, source: 'sent by ' + SUBJECT }, olga);
+  lib.invite('atlas', { email: SUBJECT, reason: 'manual', projectId: 'P-9', title: 'Update please', tenant: T1, source: 'six-month scan' }); // the six-month scan is a system caller
+  lib.invite('atlas', { email: 'olga@mantu.com', reason: 'manual', projectId: 'P-10', title: 'Other person', tenant: T1, source: 'sent by ' + SUBJECT }); // a system caller: only it may name a source
   lib.recorded(() => {
     lib.log(listed, 'olga@mantu.com', 'note', 'shared with ' + SUBJECT);
     lib.log('library', 'olga@mantu.com', 'asked', 'ask ' + SUBJECT + ' about it');

@@ -376,3 +376,14 @@ test('an edit to a withdrawn story leaves it withdrawn, and only reinstate clear
   assert.equal(back.status, 'in_review');
   assert.equal(l.rows('SELECT status FROM refs WHERE id = ?', saved.id)[0].status, 'in_review');
 });
+
+test('Cursor #32 a change-request note keeps its own author and time when another lane approves without a note', () => {
+  const base = { quality: { status: 'ready' }, validation: { status: 'pending' } };
+  const asked = publicationTransition(base, { type: 'decided', id: 's', tenant: 't', lane: 'manager', decision: 'changes_requested', by: 'mgr@example.test', at: '2026-11-11T00:00:00.000Z', note: 'Fix metric' });
+  const after = publicationTransition(asked.state, { type: 'decided', id: 's', tenant: 't', lane: 'presales', decision: 'approved', by: 'ps@example.test', at: '2026-11-12T00:00:00.000Z', note: '' });
+  const v = after.state.validation;
+  assert.equal(v.note, 'Fix metric');
+  assert.equal(v.noteBy, 'mgr@example.test');
+  assert.equal(v.noteAt, '2026-11-11T00:00:00.000Z');
+  assert.equal(v.by, 'ps@example.test');
+});

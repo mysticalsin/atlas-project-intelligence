@@ -88,10 +88,41 @@ def path_has_non_ascii(rel: str) -> bool:
     return any(any(ord(ch) > 127 for ch in part) for part in _path_components(rel))
 
 
-def non_ascii_paths(root: Path) -> list[str]:
+class UnreadableDirectory(OSError):
+    """A directory could not be listed. The check must not pass."""
+
+    def __init__(self, rel: str):
+        self.rel = rel
+        super().__init__('unreadable: ' + rel)
+
+
+def _walk_error_rel(root: Path, err: OSError) -> str:
+    filename = getattr(err, 'filename', None)
+    if not filename:
+        return '.'
+    try:
+        rel = Path(os.fsdecode(filename)).relative_to(Path(root)).as_posix()
+    except ValueError:
+        return '.'
+    return rel or '.'
+
+
+def _walk(root: Path, errors: list[str]):
+    """Walk root without following links. Record a directory that cannot be listed."""
+
+    def onerror(err: OSError) -> None:
+        rel = _walk_error_rel(root, err)
+        if rel not in errors:
+            errors.append(rel)
+
+    return os.walk(root, followlinks=False, onerror=onerror)
+
+
+def non_ascii_paths(root: Path, errors: list[str] | None = None) -> list[str]:
     """Every file or directory under root with a non-ASCII component."""
     found = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unread: list[str] = [] if errors is None else errors
+    for dirpath, dirnames, filenames in _walk(root, unread):
         base = Path(dirpath)
         rel_base = base.relative_to(root).as_posix()
         if rel_base == '.':
@@ -107,6 +138,8 @@ def non_ascii_paths(root: Path) -> list[str]:
             rel = name if not rel_base else rel_base + '/' + name
             if path_has_non_ascii(rel):
                 found.append(rel)
+    if errors is None and unread:
+        raise UnreadableDirectory(unread[0])
     return found
 
 
@@ -163,10 +196,16 @@ def _is_checkout_metadata(rel: str) -> bool:
 
 
 def is_dev_tree(root: Path) -> bool:
-    """True only when the exact top-level ``.git/HEAD`` is a regular file."""
-    head = root / '.git' / 'HEAD'
+    """True only when top-level ``.git`` is a real directory and ``HEAD`` a regular file.
+
+    A symlink ``.git`` is not a checkout. Neither path is followed.
+    """
+    git = root / '.git'
     try:
-        return head.is_file() and not head.is_symlink()
+        git_mode = os.lstat(git).st_mode
+        if stat.S_ISLNK(git_mode) or not stat.S_ISDIR(git_mode):
+            return False
+        return stat.S_ISREG(os.lstat(git / 'HEAD').st_mode)
     except OSError:
         return False
 
@@ -261,10 +300,11 @@ def read_package_bytes(root: Path, rel: str) -> bytes:
     return target.read_bytes()
 
 
-def package_files(root: Path) -> list[str]:
+def package_files(root: Path, errors: list[str] | None = None) -> list[str]:
     """Files, symlink directories, and git-metadata directories. Do not follow links."""
     found = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unread: list[str] = [] if errors is None else errors
+    for dirpath, dirnames, filenames in _walk(root, unread):
         base = Path(dirpath)
         rel_base = base.relative_to(root).as_posix()
         if rel_base == '.':
@@ -277,13 +317,16 @@ def package_files(root: Path) -> list[str]:
         for name in filenames:
             rel = name if not rel_base else rel_base + '/' + name
             found.append(rel)
+    if errors is None and unread:
+        raise UnreadableDirectory(unread[0])
     return found
 
 
-def nested_git_metadata_paths(root: Path) -> list[str]:
+def nested_git_metadata_paths(root: Path, errors: list[str] | None = None) -> list[str]:
     """Git metadata under the checkout, not the checkout's own top-level git dir."""
     found = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    unread: list[str] = [] if errors is None else errors
+    for dirpath, dirnames, filenames in _walk(root, unread):
         base = Path(dirpath)
         rel_base = base.relative_to(root).as_posix()
         if rel_base == '.':
@@ -305,6 +348,8 @@ def nested_git_metadata_paths(root: Path) -> list[str]:
             rel = name if not rel_base else rel_base + '/' + name
             if is_git_metadata_path(rel) and not _is_checkout_metadata(rel):
                 found.append(rel)
+    if errors is None and unread:
+        raise UnreadableDirectory(unread[0])
     return found
 
 
@@ -318,7 +363,7 @@ def manifest_allows_path(rel: str, excludes: list, *, package_mode: bool) -> boo
             if package_mode:
                 continue
             bare = item.rstrip('/')
-            if rel == bare or rel.startswith(item) or ('/' + bare + '/') in ('/' + rel):
+            if rel == bare or rel.startswith(bare + '/'):
                 return True
         elif rel == item:
             return True
@@ -421,6 +466,7 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
         for item in excludes:
             if isinstance(item, str) and safe_relative(item) and not item.endswith('/'):
                 allowed.add(item)
+    walk_errors: list[str] = []
     if dev_git_index:
         if not is_dev_tree(root):
             bad.append('dev-git-index requires a git checkout')
@@ -436,13 +482,15 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
                 for rel in untracked_dev:
                     if rel not in allowed and not manifest_allows_path(rel, excludes, package_mode=False):
                         bad.append('untracked: ' + rel)
-                for rel in nested_git_metadata_paths(root):
+                for rel in nested_git_metadata_paths(root, walk_errors):
                     bad.append('refused: ' + rel)
     else:
-        present = package_files(root)
+        present = package_files(root, walk_errors)
     non_ascii_seen: set[str] = set()
-    for rel in non_ascii_paths(root):
+    for rel in non_ascii_paths(root, walk_errors):
         _refuse_non_ascii(bad, rel, non_ascii_seen)
+    for rel in walk_errors:
+        bad.append('unreadable: ' + rel)
     for rel in sorted(present):
         try:
             resolve_in_package(root, rel)
@@ -476,6 +524,8 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
         if p.suffix.lower() in ('.ttf', '.otf', '.woff', '.woff2', '.pem', '.key', '.p12', '.pfx', '.sqlite', '.sqlite3', '.db'):
             disallowed.append(rel)
         if p.name == '.env' or (p.name.startswith('.env.') and p.name != '.env.example'):
+            disallowed.append(rel)
+        if p.name == '.dev.vars' or p.name.startswith('.dev.vars.'):  # Wrangler also reads .dev.vars.<env>
             disallowed.append(rel)
         if any(is_git_metadata_component(x) or x in ('data', 'vault', 'knowledge-vault', 'secrets', 'credentials', 'backups', '.venv', '__pycache__') for x in p.parts):
             disallowed.append(rel)
@@ -642,7 +692,12 @@ def main(argv=None):
             p.error('MANIFEST.json is missing in ' + str(root))
         if not is_dev_tree(root):
             _exit_checkout_required()
-        blocked = non_ascii_paths(root)
+        unread: list[str] = []
+        blocked = non_ascii_paths(root, unread)
+        if unread:
+            for rel in unread:
+                print('FAIL manifest-content: unreadable: ' + rel)
+            return 1
         if blocked:
             for rel in blocked:
                 print('FAIL manifest-content: refused: non-ASCII path component: ' + rel)

@@ -7,6 +7,7 @@
 import { Library } from './library.js';
 import { str, email as validEmail, obj, fail, inList, rateLimit } from './util.js';
 import { TENANT_ID } from './authz.js';
+import { parseDate } from './primordials.js';
 import { entraMode } from './identity-mode.js';
 import { graphSelected, graphConfig, graphTenantOf, graphRefreshMs, graphClient } from './graph.js'; // ATL-125b
 import { placeholders, readChunks, writeChunks } from './sql-bound.js';
@@ -52,7 +53,7 @@ function tableExists(lib, name) {
   return !!lib.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", name)[0];
 }
 function profilePk(lib, table) {
-  return lib.rows(`SELECT name FROM pragma_table_info('${table}') WHERE pk > 0 ORDER BY pk`).map(r => r.name);
+  return lib.rows('SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk', table).map(r => r.name);
 }
 function isProfileV2(lib, table = 'profiles') {
   const pk = profilePk(lib, table);
@@ -193,7 +194,7 @@ export function quarantineReport(lib) {
   return { blankProfiles: blank, action: 'none', note: 'Blank ownership stays blank until a reviewed operator migration. A privacy export names a matching subject as legacy_unscoped and does not include the row. Erasure does not delete it. This report does not write a tenant.' };
 }
 function pkOf(lib, table) {
-  return lib.rows(`SELECT name FROM pragma_table_info('${table}') WHERE pk > 0 ORDER BY pk`).map(r => r.name);
+  return lib.rows('SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk', table).map(r => r.name);
 }
 function migrateDirectory(lib) {
   const directoryCurrent = () => pkOf(lib, 'directory').join(',') === 'key,source,tenant';
@@ -426,12 +427,15 @@ async function boundedText(res, max) {
   return new TextDecoder().decode(out);
 }
 const oidOf = subject => { const m = /^[0-9a-f-]{36}:([0-9a-f-]{36})$/.exec(String(subject || '')); return m ? m[1] : ''; };
+// The timer owns this error. An awaited fetch often rejects first with the abort, so the message is not a reliable check.
+const timerTimeout = () => Object.assign(new Error('timeout'), { code: 'TIMEOUT' });
+const isTimerTimeout = (e, signal) => e?.code === 'TIMEOUT' || !!(signal?.aborted && signal.reason?.code === 'TIMEOUT' && (e?.name === 'AbortError' || e?.message === 'aborted'));
 async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }) {
-  const t0 = Date.now(), ac = new AbortController(), last = pullState.get(lib) || {};
+  const t0 = Date.now(), ac = new AbortController(), last = pullState.get(lib) || {}, timeoutErr = timerTimeout();
   let status = 0, timer;
   const scope = String(tenant || '').toLowerCase();
   const store = (row, outcome) => {
-    if (ac.signal.aborted) throw new Error('timeout');
+    if (ac.signal.aborted) throw timeoutErr;
     lib.housekeeping('dna-cache', () => lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant)
       VALUES (?, 'dna', ?, ?, ?, ?, ?, 'pull', ?, ?)`, key, row.name, row.given_name, row.title, row.manager_name, row.manager_email, now, scope));
     return outcome;
@@ -455,11 +459,11 @@ async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }
         manager_email: managerEmail !== value ? managerEmail : '' }, 'ok');
     })();
     work.catch(() => {}); // a late failure after the timeout is already reported below
-    const out = await Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => { ac.abort(); no(new Error('timeout')); }, timeoutMs); })]);
+    const out = await Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => { ac.abort(timeoutErr); no(timeoutErr); }, timeoutMs); })]);
     pullState.set(lib, { ...last, lastOkAt: now });
     return out;
   } catch (e) {
-    pullState.set(lib, { ...last, lastError: /^(HTTP \d+|DNA refused the key \(HTTP \d+\))/.exec(e.message)?.[0] || (e.message === 'timeout' ? 'timeout' : 'failed'), lastErrorAt: now });
+    pullState.set(lib, { ...last, lastError: /^(HTTP \d+|DNA refused the key \(HTTP \d+\))/.exec(e.message)?.[0] || (isTimerTimeout(e, ac.signal) ? 'timeout' : 'failed'), lastErrorAt: now });
     return 'error';
   } finally {
     clearTimeout(timer);
@@ -588,13 +592,22 @@ function build(g) {
 }
 export async function resolveProfile(lib, env, user, idp = {}, opts = {}) { return build(await gather(lib, env, user, idp, opts)); }
 
+// A save carries only what the caller changed: { set, clear, consent }. The edits and consents it merges onto are read inside
+// the same synchronous write, not taken from the copy `gather` read before its awaits (a directory fetch), so two overlapping
+// saves keep each other's unrelated fields and a consent grant or revoke keeps the other consent.
 function save(lib, g, patch, actor, action, detail) {
   const ident = storedIdentity(lib, g.row, g.row.subject, g.row.tenant);
-  return lib.recorded(() => {
-    lib.exec('UPDATE profiles SET subject = ?, tenant = ?, edits = ?, consents = ?, updated_at = ? WHERE rowid = ?', ident.subject, ident.tenant, JSON.stringify(patch.edits ?? g.edits), JSON.stringify(patch.consents ?? g.consents), g.now, g.row.id);
+  const merged = lib.recorded(() => {
+    const fresh = lib.rows('SELECT edits, consents FROM profiles WHERE rowid = ?', g.row.id)[0];
+    const edits = fresh ? json(fresh.edits) : { ...g.edits }, consents = fresh ? json(fresh.consents) : { ...g.consents };
+    for (const f of patch.clear || []) delete edits[f];
+    for (const [f, v] of Object.entries(patch.set || {})) { if (v) edits[f] = v; else delete edits[f]; }
+    if (patch.consent) { if (patch.consent.granted) consents[patch.consent.kind] = { version: 1, at: patch.consent.at }; else delete consents[patch.consent.kind]; }
+    lib.exec('UPDATE profiles SET subject = ?, tenant = ?, edits = ?, consents = ?, updated_at = ? WHERE rowid = ?', ident.subject, ident.tenant, JSON.stringify(edits), JSON.stringify(consents), g.now, g.row.id);
     lib.log('profile', actor, action, detail); // field names and counts only, never values
-    return { ...g, edits: patch.edits ?? g.edits, consents: patch.consents ?? g.consents, row: { ...g.row, subject: ident.subject, tenant: ident.tenant, updated_at: g.now } };
+    return { edits, consents };
   });
+  return { ...g, edits: merged.edits, consents: merged.consents, row: { ...g.row, subject: ident.subject, tenant: ident.tenant, updated_at: g.now } };
 }
 function cleanEdit(env, g, f, raw) {
   if (typeof raw !== 'string') throw fail(400, `The ${LABEL[f]} must be text.`);
@@ -615,19 +628,22 @@ async function editProfile(lib, env, user, body, opts) {
   const b = obj(body), set = obj(b.set), clear = b.clear === undefined ? [] : b.clear;
   if (!Array.isArray(clear) || [...Object.keys(set), ...clear].some(f => typeof f !== 'string' || !Object.hasOwn(FIELDS, f))) throw fail(400, 'Unknown profile field.');
   let g = await gather(lib, env, user, user.idp, opts);
-  const edits = { ...g.edits }, changed = new Set();
-  for (const f of clear) { delete edits[f]; changed.add(f); }
+  const next = {}, drop = [], changed = new Set();
+  for (const f of clear) { drop.push(f); changed.add(f); }
   for (const [f, raw] of Object.entries(set)) {
     const value = cleanEdit(env, g, f, raw);
-    if (value) edits[f] = { value, at: g.now, basis: topOf(g, f)?.value || '' }; else delete edits[f];
+    if (value) next[f] = { value, at: g.now, basis: topOf(g, f)?.value || '' }; else drop.push(f);
     changed.add(f);
   }
   // "Yes, that's me": the guessed name (and its first name) become the person's own values.
-  if (b.confirmGuess === true && !edits.name?.value && topOf(g, 'name')?.from === 'guess') {
-    edits.name = { value: g.guess.name, at: g.now, basis: g.guess.name }; changed.add('name');
-    if (g.guess.givenName && !edits.preferredName?.value) { edits.preferredName = { value: g.guess.givenName, at: g.now, basis: topOf(g, 'preferredName')?.value || '' }; changed.add('preferredName'); }
+  const view = { ...g.edits };
+  for (const f of drop) delete view[f];
+  Object.assign(view, next);
+  if (b.confirmGuess === true && !view.name?.value && topOf(g, 'name')?.from === 'guess') {
+    next.name = { value: g.guess.name, at: g.now, basis: g.guess.name }; changed.add('name');
+    if (g.guess.givenName && !view.preferredName?.value) { next.preferredName = { value: g.guess.givenName, at: g.now, basis: topOf(g, 'preferredName')?.value || '' }; changed.add('preferredName'); }
   }
-  if (changed.size) g = save(lib, g, { edits }, user.email, 'profile edited', 'fields: ' + [...changed].join(', '));
+  if (changed.size) g = save(lib, g, { set: next, clear: drop }, user.email, 'profile edited', 'fields: ' + [...changed].join(', '));
   return build(g);
 }
 
@@ -780,8 +796,15 @@ export function daily(lib, now = lib.now(), user = {}) {
   let profiles = 0;
   if (enforced) {
     const cutoff = isoBefore(now, 395);
+    // seen_at is compared as an instant: '+00:00', '-00:00' and '+0000' write the same time as 'Z' and sort differently as text.
+    // A value that is not a time is kept, never deleted on a guess.
+    const cutoffMs = parseDate(cutoff);
     const stale = lib.rows('SELECT rowid AS id, tenant, seen_at FROM profiles')
-      .filter(row => profileFold(row.tenant) === tenant && String(row.seen_at || '') !== '' && String(row.seen_at) < cutoff);
+      .filter(row => {
+        if (profileFold(row.tenant) !== tenant) return false;
+        const seen = parseDate(row.seen_at ?? '');
+        return seen != null && cutoffMs != null && seen < cutoffMs;
+      });
     profiles = stale.length;
     // The folded tenant filter already chose these rowids. A SQL tenant compare would miss a
     // padded stored tenant. The chunks bind only rowids and commit together. The directory
@@ -842,9 +865,8 @@ export async function routes(ctx) {
     if (method === 'POST' && action === 'consent') {
       const b = obj(ctx.body);
       if (!CONSENT_KINDS.includes(b.kind) || b.version !== 1 || typeof b.granted !== 'boolean') throw fail(400, 'Unknown consent.');
-      const g = await gather(lib, env, user, user.idp, opts), consents = { ...g.consents };
-      if (b.granted) consents[b.kind] = { version: 1, at: g.now }; else delete consents[b.kind];
-      return { body: build(save(lib, g, { consents }, user.email, 'consent', b.kind + ' ' + (b.granted ? 'granted' : 'revoked'))) };
+      const g = await gather(lib, env, user, user.idp, opts);
+      return { body: build(save(lib, g, { consent: { kind: b.kind, granted: b.granted, at: g.now } }, user.email, 'consent', b.kind + ' ' + (b.granted ? 'granted' : 'revoked'))) };
     }
   }
   if (word === 'people' && method === 'GET' && !action) {

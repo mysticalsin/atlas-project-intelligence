@@ -1327,3 +1327,130 @@ def test_repeated_trailing_dot_and_space_is_refused(tmp_path, name):
     detail = _manifest_detail(result)
     assert 'refused: ' + rel in detail, detail
     assert result['passed'] is False
+
+
+def test_release_hygiene_refuses_dev_vars(tmp_path):
+    """A hashed .dev.vars is still a local secret file. .env.example stays allowed."""
+    package = synthetic_package(tmp_path)
+    rows = {
+        'deploy/cloudflare-edge/.dev.vars': b'ATLAS_LOCAL_ONLY=synthetic\n',
+        '.env.example': b'ATLAS_LOCAL_ONLY=\n',
+    }
+    manifest = json.loads((package / 'MANIFEST.json').read_text(encoding='utf-8'))
+    for rel, data in rows.items():
+        _write(package, rel, data)
+        manifest['files'].append({
+            'path': rel,
+            'bytes': len(data),
+            'sha256': hashlib.sha256(data).hexdigest(),
+        })
+    (package / 'MANIFEST.json').write_text(json.dumps(manifest), encoding='utf-8')
+    result = inspect(package, rebuild=False)
+    by_name = {c['name']: c for c in result['checks']}
+    assert by_name['manifest-content']['pass'] is True, by_name['manifest-content']['detail']
+    assert by_name['release-hygiene']['pass'] is False
+    assert 'deploy/cloudflare-edge/.dev.vars' in by_name['release-hygiene']['detail']
+    assert '.env.example' not in by_name['release-hygiene']['detail']
+
+
+def test_release_hygiene_refuses_per_environment_dev_vars(tmp_path):
+    """Wrangler also reads .dev.vars.<env> files: each is a local secret file too."""
+    package = synthetic_package(tmp_path)
+    rel, data = 'deploy/cloudflare-edge/.dev.vars.staging', b'ATLAS_LOCAL_ONLY=synthetic\n'
+    manifest = json.loads((package / 'MANIFEST.json').read_text(encoding='utf-8'))
+    _write(package, rel, data)
+    manifest['files'].append({'path': rel, 'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()})
+    (package / 'MANIFEST.json').write_text(json.dumps(manifest), encoding='utf-8')
+    result = inspect(package, rebuild=False)
+    by_name = {c['name']: c for c in result['checks']}
+    assert by_name['release-hygiene']['pass'] is False
+    assert rel in by_name['release-hygiene']['detail']
+
+
+
+
+
+
+def test_dev_trailing_slash_exclude_is_exact_or_prefix():
+    """A dev exclude ending in / is that directory or a child, not a substring.
+
+    `b/` allows `b` and `b/c`. It does not allow `ab/c` or a later segment `a/b/c`.
+    Package mode ignores a trailing-slash exclude.
+    """
+    from scripts.check_handoff import manifest_allows_path
+    excludes = ['b/']
+    assert manifest_allows_path('a/b/c', excludes, package_mode=False) is False
+    assert manifest_allows_path('ab/c', excludes, package_mode=False) is False
+    assert manifest_allows_path('foo/b/bar', excludes, package_mode=False) is False
+    assert manifest_allows_path('bc', excludes, package_mode=False) is False
+    assert manifest_allows_path('b', excludes, package_mode=False) is True
+    assert manifest_allows_path('b/c', excludes, package_mode=False) is True
+    assert manifest_allows_path('b/c', excludes, package_mode=True) is False
+
+
+def test_is_dev_tree_rejects_symlinked_git_directory(tmp_path):
+    from scripts.check_handoff import is_dev_tree
+    root = _mini_checkout(tmp_path)
+    assert is_dev_tree(root) is True
+    real = tmp_path / 'real-git'
+    (root / '.git').rename(real)
+    (root / '.git').symlink_to(real, target_is_directory=True)
+    assert (root / '.git').is_symlink()
+    assert is_dev_tree(root) is False
+    result = inspect(root, rebuild=False, dev_git_index=True)
+    detail = _manifest_detail(result)
+    assert 'dev-git-index requires a git checkout' in detail, detail
+    assert 'release files match' not in detail
+
+
+def _seal(path):
+    path.mkdir()
+    (path / 'payload.txt').write_bytes(b'hidden\n')
+    os.chmod(path, 0)
+    return path
+
+
+def test_unreadable_directory_is_reported(tmp_path):
+    package = synthetic_package(tmp_path)
+    sealed = _seal(package / 'sealed')
+    try:
+        result = inspect(package, rebuild=False)
+        detail = _manifest_detail(result)
+        assert 'unreadable: sealed' in detail, detail
+        assert 'release files match' not in detail
+        assert result['passed'] is False
+    finally:
+        os.chmod(sealed, 0o755)
+
+
+def test_dev_unreadable_directory_is_reported(tmp_path):
+    root = _mini_checkout(tmp_path)
+    sealed = _seal(root / 'sealed')
+    try:
+        result = inspect(root, rebuild=False, dev_git_index=True)
+        detail = _manifest_detail(result)
+        assert 'unreadable: sealed' in detail, detail
+        assert 'release files match' not in detail
+    finally:
+        os.chmod(sealed, 0o755)
+
+
+def test_write_manifest_reports_unreadable_directory(tmp_path, capsys):
+    root = _mini_checkout(tmp_path)
+    sealed = root / 'sealed'
+    sealed.mkdir()
+    os.chmod(sealed, 0)
+    before = (root / 'MANIFEST.json').read_bytes()
+    try:
+        code = run_verify([str(root), '--dev-git-index', '--write-manifest'])
+        captured = capsys.readouterr()
+        text = captured.out + captured.err
+        assert code == 1
+        assert 'unreadable: sealed' in text, text
+        assert 'Traceback' not in captured.out
+        assert 'Traceback' not in captured.err
+        assert (root / 'MANIFEST.json').read_bytes() == before
+    finally:
+        os.chmod(sealed, 0o755)
+
+

@@ -4,6 +4,7 @@
 // the platform, a per-person prune or a Durable Object alarm, and the privacy notice and the docs report them.
 import { RETENTION } from './policy.generated.js';
 import { eraseRefContent } from './subject-rights.js';
+import { isoFrom, parseDate } from './primordials.js';
 import * as privacy from './privacy.js';
 import { placeholders, readChunks } from './sql-bound.js';
 
@@ -12,10 +13,17 @@ const token = () => 'erased:' + [...crypto.getRandomValues(new Uint8Array(6))].m
 const SYSTEM_ACTORS = new Set(['atlas', 'atlas-cron', 'library', 'pm-system', 'dna-push', 'system', 'privacy']);
 const tableExists = (lib, name) => lib.rows("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = ?", name).length > 0;
 const cat = (retention, id) => retention.categories.find(c => c.id === id);
-const before = (now, c) => new Date(Date.parse(now) - (c.hours ? c.hours * 36e5 : c.days * 864e5)).toISOString();
+// The cutoff uses the Date functions captured at load (primordials), so a later patch of Date.parse or toISOString cannot move it.
+// Before this a patched clock could push the cutoff into the future and delete rows still inside their retention period.
+function before(now, c) {
+  const parsed = parseDate(now);
+  const cut = parsed == null ? null : isoFrom(parsed - (c.hours ? c.hours * 36e5 : c.days * 864e5));
+  if (cut == null) throw Object.assign(new Error('The retention clock is not a finite time.'), { status: 500 });
+  return cut;
+}
 
 const TENANT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const hasTenantColumn = (lib, table) => tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info('" + table + "') WHERE name = 'tenant'").length > 0;
+const hasTenantColumn = (lib, table) => tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info(?) WHERE name = 'tenant'", table).length > 0;
 
 // ATL-106: the sweep runs in phases, each phase in slices of at most `budget` units (a row read costs 1, an erasure 10). `cursor` is
 // { p: phase index, after: where that phase stopped }. Without `budget` every phase runs to its end and the answer is the old counts object.
@@ -111,7 +119,7 @@ const PHASE = {
   },
   gaps(ctx) {
     const c = ctx.c('expired_requests'); if (!c) return { done: true };
-    const gapCut = new Date(Date.parse(before(ctx.now, c)) - 30 * 864e5).toISOString();
+    const gapCut = before(before(ctx.now, c), { days: 30 });
     return boundedDelete(ctx, 'gap_requests', "DELETE FROM gap_requests WHERE rowid IN (SELECT rowid FROM gap_requests WHERE status != 'open' AND created_at < ? AND lower(COALESCE(tenant, '')) = ? LIMIT ?)", gapCut, ctx.tid);
   },
   // Outreach messages and finished interview invitations.

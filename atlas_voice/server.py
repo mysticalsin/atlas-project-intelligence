@@ -97,6 +97,12 @@ def create_app(config=None, *, memory_factory=PrivateMemory, notes_fn=make_notes
             response.headers['X-Content-Type-Options'] = 'nosniff'
             response.headers['Referrer-Policy'] = 'no-referrer'
             response.headers['Permissions-Policy'] = 'microphone=(self), camera=(), geolocation=()'
+            if urlsplit(config.origin).scheme == 'https':
+                # Values copied from deploy/cloudflare-edge/src/security-headers.js.
+                for key, value in (('Strict-Transport-Security', 'max-age=63072000; includeSubDomains'),
+                                   ('Cross-Origin-Opener-Policy', 'same-origin'),
+                                   ('Cross-Origin-Resource-Policy', 'same-origin')):
+                    response.headers.setdefault(key, value)
             if 'Content-Security-Policy' not in response.headers:
                 content_type = response.content_type or ''
                 if 'html' not in content_type:

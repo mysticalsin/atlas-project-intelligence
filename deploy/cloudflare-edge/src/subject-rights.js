@@ -30,13 +30,13 @@ function requireTenant(user) {
   return tenant;
 }
 function hasTenantColumn(lib, table) {
-  return tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info('" + table + "') WHERE name = 'tenant'").length > 0;
+  return tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info(?) WHERE name = 'tenant'", table).length > 0;
 }
 const TENANT_SQL = "lower(COALESCE(tenant, '')) = ?";
 const IDENT = /^[a-z_]+$/;
 function columnsOf(lib, table) {
   if (!IDENT.test(table) || !tableExists(lib, table)) return [];
-  return lib.rows(`SELECT name FROM pragma_table_info('${table}')`).map(r => r.name);
+  return lib.rows('SELECT name FROM pragma_table_info(?)', table).map(r => r.name);
 }
 function ready(lib, table, columns) {
   const have = new Set(columnsOf(lib, table));
@@ -91,10 +91,13 @@ export function mentions(text, email) {
 }
 // Replaces one whole address. A longer address that merely contains it is left as it is.
 function replaceAddress(text, email, token) {
-  const src = String(text ?? ''), needle = String(email || '').toLowerCase();
+  // Fold ASCII letters only: a full toLowerCase() changes the length of some characters (U+0130 becomes two), which would
+  // shift every index after it off the address it found.
+  const fold = v => v.replace(/[A-Z]+/g, x => x.toLowerCase());
+  const src = String(text ?? ''), needle = fold(String(email || ''));
   if (!needle) return src;
   let out = '', from = 0;
-  const lower = src.toLowerCase();
+  const lower = fold(src);
   for (let at = lower.indexOf(needle); at >= 0; at = lower.indexOf(needle, at + needle.length)) {
     if (!mentions(src.slice(Math.max(0, at - 1), at + needle.length + 2), email)) continue;
     out += src.slice(from, at) + token;
@@ -104,6 +107,45 @@ function replaceAddress(text, email, token) {
 }
 function subjectAddresses(user) {
   return [...new Set([user?.email, user?.mail].map(v => String(v || '').trim().toLowerCase()).filter(Boolean))];
+}
+function commaToken(list, addresses) {
+  return String(list || '').split(',').some(part => addresses.includes(part.trim().toLowerCase()));
+}
+const sameAddress = (value, addresses) => addresses.includes(String(value || '').trim().toLowerCase());
+function replaceAddresses(text, addresses, token) {
+  let next = String(text ?? '');
+  for (const address of addresses) next = replaceAddress(next, address, token);
+  return next;
+}
+// Walks a stored story value (live data, state or a revision, of any JSON shape). Structured places that name the person are
+// rewritten as before; every other string loses a whole-address mention of either sign-in address, in any case.
+function scrubNode(value, addresses, token) {
+  if (typeof value === 'string') return replaceAddresses(value, addresses, token);
+  if (Array.isArray(value)) return value.map(item => scrubNode(item, addresses, token));
+  if (!value || typeof value !== 'object') return value;
+  const copy = { ...value };
+  if (Array.isArray(copy.sharedWith)) copy.sharedWith = copy.sharedWith.filter(item => !sameAddress(item, addresses));
+  if (Array.isArray(copy.details?.consultants)) {
+    copy.details = { ...copy.details, consultants: copy.details.consultants.map(c => (sameAddress(c?.email, addresses) ? { name: '[erased]', email: '', role: '' } : c)) };
+  }
+  if (copy.validation && typeof copy.validation === 'object') {
+    const validation = { ...copy.validation };
+    if (sameAddress(validation.manager?.email, addresses)) validation.manager = { name: '[erased]', email: '' };
+    if (sameAddress(validation.by, addresses)) validation.by = token;
+    copy.validation = validation;
+  }
+  const walked = {};
+  for (const [key, item] of Object.entries(copy)) walked[key] = scrubNode(item, addresses, token);
+  return walked;
+}
+function scrubStored(raw, addresses, token) {
+  const src = raw == null ? '' : String(raw);
+  if (!src) return src;
+  let parsed;
+  try { parsed = JSON.parse(src); } catch { return replaceAddresses(src, addresses, token); }
+  if (parsed && typeof parsed === 'object') return JSON.stringify(scrubNode(parsed, addresses, token));
+  if (typeof parsed === 'string') return JSON.stringify(replaceAddresses(parsed, addresses, token));
+  return replaceAddresses(src, addresses, token);
 }
 function scrubManagerEmails(lib, tenant, addresses, token) {
   if (!hasTenantColumn(lib, 'profiles') || !addresses.length) return 0;
@@ -275,6 +317,14 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
     }
     if (!end) more.audit = after;
   }
+  // Received rows keep this person in email, sent rows keep this person in source. Erasure removes the first and scrubs the
+  // second (eraseSubjectInvitations), so the export lists both. Sign-in aliases are compared in lower case. The recipient of a sent
+  // row is another person and is not selected.
+  const inviteAliases = subjectAddresses(user), inviteMarks = placeholders(inviteAliases.length);
+  const inviteWho = inviteAliases.length ? `(email = ? OR lower(email) IN (${inviteMarks}) OR lower(source) IN (${inviteMarks}))` : 'email = ?';
+  const inviteArgs = inviteAliases.length ? [email, ...inviteAliases, ...inviteAliases] : [email];
+  const invitations = hasTenantColumn(lib, 'invitations')
+    ? q('invitations', `SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE ${inviteWho} AND ` + TENANT_SQL + ' ORDER BY created_at, id', ...inviteArgs, tenant) : [];
   const out = {
     schema: 'atlas.subject-export.v1', exportedAt: at, subject: email,
     note: 'Machine-readable copy of what this verified tenant holds about you in the shared library. Other tenants are not included. This is not a certification of GDPR compliance; wording and lawful bases still need the DPO. Audit rows list ids and actions only.',
@@ -283,7 +333,7 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
     aiProviderKeys: aiKeysSetBy(lib, tenant, subj), // ATL-130: the AI provider keys this admin set (provider and time; never the key or last4)
     references: refs, revisions, listedOn, namedAsN1On: n1Of, validatedByMeOn: validatedByMe, evidence, approvalsMade: approvalsByMe,
     consentReceipts: privacy.receiptsOf(lib, subj), privacyFlags: privacy.flagsOf(lib, email),
-    invitations: hasTenantColumn(lib, 'invitations') ? q('invitations', 'SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE email = ? AND ' + TENANT_SQL + ' ORDER BY created_at, id', email, tenant) : [],
+    invitations,
     outreach: hasTenantColumn(lib, 'outreach') ? q('outreach', 'SELECT id, kind, channel, status, reason, payload, created_at AS createdAt, sent_at AS sentAt FROM outreach WHERE ' + TENANT_SQL + ' AND to_email = ? ORDER BY created_at, id', tenant, email).map(r => ({ ...r, payload: parse(r.payload, r.payload) })) : [],
     staffing: scoped('staffing', 'staffing', 'tenant', ['consultant_email'], 'lower(consultant_email) = ?', 'project_id AS projectId, project_title AS projectTitle, end_date AS endDate, source, updated_at AS updatedAt', 'rowid', email),
     gapRequests: hasTenantColumn(lib, 'gap_requests') ? q('gapRequests', 'SELECT id, status, created_at AS createdAt, answered_at AS answeredAt, results FROM gap_requests WHERE ' + whereSubject('tenant', 'lower(email) = ?') + ' ORDER BY created_at, id', tenant, email).map(r => ({ ...r, results: parse(r.results, null) })) : [],
@@ -354,28 +404,32 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
   }
   // 2. what is about the person on OTHER people's references: listed as a consultant, named as the N+1, recorded as the validator, last editor, or an author of a revision. Names and
   // emails become "[erased]" / the erasure token in the live data and in every revision. content_hash is left alone: it still names the revision that was rated and approved (X1, red L5).
-  const mentionTest = 'owner != ? AND ' + TENANT_SQL + ' AND (instr(members, ?) > 0 OR manager_email = ? OR updated_by = ? OR instr(data, ?) > 0 OR instr(state, ?) > 0)';
-  const mentionArgs = [email, tenant, ',' + email + ',', email, email, '"' + email + '"', '"' + email + '"'];
+  // Both sign-in addresses count and the test is case-blind: the stored text keeps whatever case the author typed. The exact decision
+  // (a whole address, never a longer one) is made by replaceAddress. This test only picks candidates.
+  const mentionTest = 'owner != ? AND ' + TENANT_SQL + ' AND (instr(lower(members), ?) > 0 OR lower(manager_email) = ? OR lower(updated_by) = ? OR instr(lower(data), ?) > 0 OR instr(lower(state), ?) > 0)';
   // ATL-106: the candidates come from ref_people (an index on the addresses a story carries), not from every story of the tenant. A database
-  // whose index is not complete yet reads the stories the old way. The exact test above still decides each candidate.
-  const others = lib.peopleReady()
-    ? lib.rows('SELECT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM ref_people p JOIN refs r ON r.id = p.id WHERE p.email = ? AND ' + mentionTest.replace(/\b(owner|members|manager_email|updated_by|data|state|tenant)\b/g, 'r.$1'), String(email).toLowerCase(), ...mentionArgs)
-    : lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE ' + mentionTest, ...mentionArgs);
-  for (const r of others) {
-    const listed = String(r.members).includes(',' + email + ',');
-    const scrub = d => {
-      const x = parse(d, null); if (!x) return d;
-      if (x.details?.consultants) x.details.consultants = x.details.consultants.map(c => (String(c.email || '').toLowerCase() === email ? { name: '[erased]', email: '', role: '' } : c));
-      if (String(x.validation?.manager?.email || '').toLowerCase() === email) x.validation.manager = { name: '[erased]', email: '' };
-      return JSON.stringify(x);
-    };
-    const st = parse(r.state, {}); if (st.validation?.by === email) st.validation.by = token;
-    // A merge shares the keeper with the merged story's owner (state.sharedWith): that grant names the person too.
-    if (Array.isArray(st.sharedWith)) st.sharedWith = st.sharedWith.filter(e => !addresses.includes(String(e || '').trim().toLowerCase()));
-    const rest = String(r.members).split(',').filter(m => m && m !== email).join(',');
-    lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrub(r.data), JSON.stringify(st), rest ? ',' + rest + ',' : ',',
-      r.manager_email === email ? '' : r.manager_email, r.updated_by === email ? token : r.updated_by, r.id);
-    for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', scrub(v.data), r.id, v.revision);
+  // whose index is not complete yet reads the stories the old way.
+  const others = new Map();
+  for (const alias of addresses) {
+    const args = [email, tenant, ',' + alias + ',', alias, alias, alias, alias];
+    const found = lib.peopleReady()
+      ? lib.rows('SELECT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM ref_people p JOIN refs r ON r.id = p.id WHERE p.email = ? AND ' + mentionTest.replace(/\b(owner|members|manager_email|updated_by|data|state|tenant)\b/g, 'r.$1'), alias, ...args)
+      : lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE ' + mentionTest, ...args);
+    for (const r of found) others.set(r.id, r);
+    // ref_people does not index revisions: a story whose earlier revision names the person is found here, in the person's tenant only.
+    for (const r of lib.rows('SELECT DISTINCT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM revisions v JOIN refs r ON r.id = v.id WHERE r.owner != ? AND lower(COALESCE(r.tenant, \'\')) = ? AND instr(lower(v.data), ?) > 0', email, tenant, alias)) others.set(r.id, r);
+  }
+  for (const r of others.values()) {
+    const listed = commaToken(r.members, addresses);
+    const managerHit = sameAddress(r.manager_email, addresses), editorHit = sameAddress(r.updated_by, addresses);
+    // A merge shares the keeper with the merged story's owner (state.sharedWith): scrubNode drops that grant too.
+    const rest = String(r.members).split(',').map(m => m.trim()).filter(m => m && !addresses.includes(m.toLowerCase())).join(',');
+    lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrubStored(r.data, addresses, token), scrubStored(r.state, addresses, token), rest ? ',' + rest + ',' : ',',
+      managerHit ? '' : r.manager_email, editorHit ? token : r.updated_by, r.id);
+    for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) {
+      const next = scrubStored(v.data, addresses, token);
+      if (next !== String(v.data ?? '')) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', next, r.id, v.revision);
+    }
     lib.reindex(r.id);
     lib.touchVector(r.id); // ATL-104
     touched.push(r.id);

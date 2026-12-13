@@ -4,8 +4,8 @@ shift: 5
 agent: claude-code
 updated: 2026-12-13 12:00 America/Toronto
 status: ready-for-review
-branch: cursor/batch-a (PR #183, base cursor/group-5)
-head: 2459bd04
+branch: cursor/batch-b (PR #184, base cursor/batch-a)
+head: 04a1fbf7
 ---
 
 # Handoff: ATLAS project intelligence
@@ -25,11 +25,10 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 
 ## Done this shift (2026-12-13)
 - Bucket A applied and reviewed by four independent reviewers; every finding fixed test-first (PR #183).
-- Swarm: 16 agents in round 1 (79 findings, 51 fixed), one fixer plus a fresh verifier per area in round 2. Each counterexample is a seeded replay under `deploy/cloudflare-edge/test/fixtures/swarm-seeds/`.
-- Integration fixes: `ECHO_WINDOW` import restored in `src/session.js` (ca83113), consent receipt export in recording order (89671c2), dead-export replay allows the real import (63ff8f6).
+- Bucket B and C (47 PRs) on PR #184: 19 reworked in full, 7 in part, 20 for Tony's decision, 1 obsolete (#66); 3 high review findings fixed. Gates on 04a1fbf7 green (edge 2579/0 fail, root 556, pytest 624, 35 browser suites).
 
 ## Tests actually run
-- Per PR, in each PR body (#179 on 63ff8f6, #180 on e858055, #181 on 9ccafe2, #182 on 6e4c3fc). GitHub CI green on #179, #180, #181 before merge.
+- Per PR, in each PR body.
 
 ## Gates (run all before any PR)
 1. `python3 build.py` twice: output must be byte-identical. Then update line 1 of `deploy/cloudflare-edge/generated/PAGE_SHA256.txt` and run `bash scripts/verify_page_build.sh`.
@@ -39,19 +38,17 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 
 ## Executed side effects: do NOT repeat
 - Pushed `cursor/batch-a`, opened PR #183. Merged #174 to #181 on GitHub (2026-12-10 to 13; #179 to #181 on Tony's 2026-12-13 approval, retargeting #180 and #181 to main first). Pushed `cursor/group-5`, opened PR #182. No cursor PR was merged, closed or commented on.
-- Removed the 8 swarm worktrees (`.claude/worktrees/wf_9946ef2c-def-*`) after confirming they were clean; branches kept.
 - No deploys, no provider calls, no secrets set, no messages sent. Load and fuzz runs hit the local target only.
 
 ## Blockers
 - Live provider tests: need Tony (keys, `AI_KEYS_SECRET`) and IT (Entra, Graph, Dynamics). See `_relay/PLAN.md` A and B. Mark such work `BLOCKED_EXTERNAL`, do not simulate it.
 
 ## Next steps (in order)
-1. PR #182: if CI fails, fix on `cursor/group-5` and regenerate `MANIFEST.json`. Tony merges.
-2. Tony's decisions from #179 (bounds erasure scope, DC-1 privacy flags, Studio config per tenant, voice gate lease, F9/F10 idempotency, rats product calls, PERF-5, D2/ATL-44) and group 6. After a bounds decision, rebase `swarm/bounds` (8f9a912) and fix the legacy privacy-log pseudonymisation regression and the PLATFORM_CLOCK oracle false positive first.
-3. Open product gap from the #181 review: telemetry is purged only when an admin runs the purge, while the privacy disclosure states a retention period (no scheduled job). Needs a decision: schedule the purge, or change the disclosure.
-4. PR #183 (bucket A): if CI fails, fix on `cursor/batch-a`. After #182 merges, retarget #183 to main. Tony answers the three questions in its body (#115 casing, #118 retry slot, #109 cap).
-5. Bucket B (44 conflicts) and C (3) of `_relay/CURSOR_PR_TRIAGE.md`: rework on main in batches, same loop. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
-6. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
+1. PRs #182 then #183 (stacked): if CI fails, fix on that branch and regenerate `MANIFEST.json`. Tony merges #182, retarget #183 to main, Tony answers its three questions (#115, #118, #109) and merges.
+2. Tony's decisions: bounds erasure scope, DC-1, Studio config per tenant, voice gate lease, F9/F10, rats, PERF-5, D2/ATL-44, group 6. After bounds: rebase `swarm/bounds` (8f9a912), fix the privacy-log pseudonymisation regression and the PLATFORM_CLOCK false positive.
+3. Product gap: telemetry is purged only when an admin runs it, but the disclosure states a retention period. Decide: schedule it or change the disclosure.
+4. PR #184 (bucket B/C), stacked on #183: retarget down the stack as each merges. Its body lists the 20 PRs needing Tony's decision. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
+5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
 
 ## Decisions made (don't relitigate)
 - Voice: Cloudflare Workers AI, ElevenLabs for languages Workers AI cannot speak. Python gateway frozen. Decision note: `handoff/decisions/ATL-60-interaction-studio.md`.
@@ -69,6 +66,6 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - On macOS, two pytest `.GIT` casefold tests can fail locally and pass on Linux CI.
 - No secrets in `_relay/`, logs or commits. Test keys in tests are synthetic (`sk-test-…`).
 - Writing style for docs: no em dashes.
-- Several swarm branches touch the same files; merging one into another can drop an import another uses (it happened with `ECHO_WINDOW`). Run the full edge suite after every merge, not per branch.
+- Merging parallel branches can drop an import another uses: run the full edge suite after every merge.
+- Worktrees under `.claude/worktrees` make `check_handoff.py` FAIL (manifest-content): remove them before the MANIFEST step.
 - `tests/orb_touch_browser.py` flake fixed on #182 (real-time wait after the click; proven by delaying the tab open). `tests/swarm-perf-orb_browser.js` failed once with an uncaught Node error in a full serial run and passed 9 of 9 reruns since: not reproduced, keep the log if it fails again.
-- Write test output to a file named after the head (`$TMPDIR/edge-<sha>.txt`); a shared name gave a stale count once.
