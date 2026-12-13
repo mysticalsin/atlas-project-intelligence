@@ -923,3 +923,39 @@ test('R2b fused and re-separated spellings of multi-word names never reach TypeS
   // Short fused forms stay word-sized: "Jo Li" fused is "JoLi" (4 characters), too short to match inside other words.
   assert.equal(R.guard(JSON.stringify({ s: 'a joli dashboard' }), ['Jo Li']), true);
 });
+
+// interactive() resolves with one outcome. onEnd is an observer of that outcome and must never change it.
+function armInteractiveOnEnd(onEnd, extra = {}) {
+  const budgets = { interactive: { deadlineMs: 200, hedgeAtMs: 70, minAttemptMs: 30 } };
+  const delay = (ms, signal) => new Promise(resolve => { if (signal?.aborted) resolve(false); });
+  const rater = R.storyRater({ TYPESAFE_API_KEY: KEY }, fakeTS(() => ({})), { budgets, now: () => 1e6, delay, onEnd, ...extra });
+  const asked = ['clarity'];
+  const body = JSON.stringify(R.requestBody({ reference: { story: {} }, notice: R.NOTICE }, asked));
+  return () => rater.rate(body, '{}', { asked, terms: [], budget: 'interactive' });
+}
+
+test('a throwing onEnd still resolves the interactive rating, reports only the error name, and does not escape', async () => {
+  const saved = process.listeners('unhandledRejection').slice();
+  for (const l of saved) process.removeListener('unhandledRejection', l);
+  const leaks = [];
+  const onLeak = err => leaks.push(err);
+  process.on('unhandledRejection', onLeak);
+  try {
+    const logs = [], seen = [];
+    const rate = armInteractiveOnEnd(r => { seen.push(r); throw new Error('observer failed ' + KEY); }, { log: line => logs.push(line) });
+    const value = await Promise.race([rate(), new Promise(r => setTimeout(() => r('TIMEOUT'), 1000))]);
+    assert.notEqual(value, 'TIMEOUT', 'a throwing onEnd must not leave the rating unresolved');
+    assert.equal(value.attempts, 1);
+    assert.equal(value.model, 'jev-1.13.0');
+    assert.equal(seen.length, 1);
+    assert.deepEqual(logs, [{ atlas_metric: 'rating', event: 'onend_throw', name: 'Error' }]);
+    assert.equal(JSON.stringify(logs).includes(KEY), false);
+    assert.equal(JSON.stringify(logs).includes('observer failed'), false);
+    await new Promise(r => setImmediate(r));
+    assert.equal(leaks.length, 0, 'a throwing onEnd must not escape as an unhandled rejection');
+  } finally {
+    await new Promise(r => setImmediate(r));
+    process.removeListener('unhandledRejection', onLeak);
+    for (const l of saved) process.on('unhandledRejection', l);
+  }
+});
