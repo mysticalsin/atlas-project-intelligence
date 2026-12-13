@@ -151,7 +151,8 @@ def _phrase_span(text, phrase):
             return False
         if phrase == 'coming out':
             rest = text[at + len(needle):]
-            if rest.startswith('of ') and 'closet' not in rest.split(' ')[:6]:
+            # Punctuation is gone after normalising, so the whole remainder stands in for the sentence.
+            if rest.startswith('of ') and 'closet' not in rest.split(' '):
                 start = at + len(needle)
                 continue
         return True
