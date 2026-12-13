@@ -45,7 +45,7 @@ test('manager approval counts as awaiting pre-sales only while validation is sti
   assert.equal(lib.row(saved.id).status, 'needs_work');
   assert.equal(lib.row(saved.id).state.validation.managerDecision, 'approved');
   assert.equal(queue(lib).awaiting_presales, 0);
-  assert.equal(queue(lib).awaiting_manager, 1);
+  assert.equal(queue(lib).awaiting_manager, 0); // back with the consultant: neither lane (cursor #130)
 
   lib.setState(lib.row(saved.id), { ...lib.row(saved.id).state, quality: { status: 'ready', score: 90 } }, 'test', 'reviewed', '');
   assert.equal(lib.row(saved.id).status, 'awaiting_validation');
@@ -56,6 +56,6 @@ test('manager approval counts as awaiting pre-sales only while validation is sti
   assert.equal(lib.row(saved.id).status, 'changes_requested');
   assert.equal(lib.row(saved.id).state.validation.presalesDecision, 'changes_requested');
   assert.equal(queue(lib).awaiting_presales, 0);
-  assert.equal(queue(lib).awaiting_manager, 1);
+  assert.equal(queue(lib).awaiting_manager, 0); // back with the consultant: neither lane (cursor #130)
   assert.equal(queue(lib).published, 0);
 });
