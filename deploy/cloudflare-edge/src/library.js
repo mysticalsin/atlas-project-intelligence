@@ -530,7 +530,7 @@ function clientRef(raw) {
 // A browser may send jev.impact. That number is not stored. The record's impact is classify.impact(scores), the function the
 // rater uses, over scores clamped to each dimension's own scale. Missing or unusable scores store null, including when the
 // client sent a finite impact and no scores.
-function impactFromScores(scores) {
+function clampedScores(scores) {
   if (!scores || typeof scores !== 'object' || Array.isArray(scores)) return null;
   const shaped = {};
   for (const key of Object.keys(DIMENSIONS)) {
@@ -538,9 +538,13 @@ function impactFromScores(scores) {
     if (typeof score !== 'number' || !Number.isFinite(score)) return null;
     shaped[key] = { score: Math.min(DIMENSIONS[key].levels.length - 1, Math.max(0, score)) };
   }
+  return shaped;
+}
+function impactFromScores(scores) {
+  const shaped = clampedScores(scores);
+  if (!shaped) return null;
   try { const value = scoreImpact(shaped); return Number.isFinite(value) ? value : null; } catch { return null; }
 }
-
 // Server-side bounds for everything a browser may send. Unknown fields are dropped.
 export function cleanReference(raw) {
   raw = obj(raw);
@@ -563,7 +567,7 @@ export function cleanReference(raw) {
       topics: Object.fromEntries(['context', 'contribution', 'approach', 'outcome', 'evidence', 'customer_relevance'].map(k => [k, str(obj(r.topics)[k], 900)])),
       highlights: list(r.highlights, 4, 200), gaps: list(r.gaps, 6, 200), follow_ups: list(r.follow_ups, 5, 200) } : null,
     jev: j && obj(j.primary).key ? { primary: { key: str(j.primary.key, 40), label: str(j.primary.label, 60) }, also: (Array.isArray(j.also) ? j.also : []).slice(0, 8).map(a => ({ key: str(obj(a).key, 40), label: str(obj(a).label, 60) })),
-      impact: impactFromScores(j.scores) } : null,
+      impact: impactFromScores(j.scores), ...(clampedScores(j.scores) ? { scores: clampedScores(j.scores) } : {}) } : null,
     validation: { manager: { name: str(obj(v.manager).name, 100), email: email(obj(v.manager).email) }, managerStaff: v.managerStaff === true },
     sheet: raw.sheet && typeof raw.sheet === 'object' ? { oppId: str(obj(raw.sheet).oppId, 40), oppIdPending: obj(raw.sheet).oppIdPending === true, title: str(obj(raw.sheet).title, 140),
       exec: Object.fromEntries(['summary', 'teamSize', 'duration', 'price', 'contacts'].map(k => [k, para(obj(obj(raw.sheet).exec)[k], 1500)])),
@@ -1330,13 +1334,18 @@ export class Library {
     if (!user.email) throw fail(401, 'Sign in first.');
     if (user.tenantEnforced === true && !TENANT_ID.test(String(user.tenant || ''))) throw fail(403, 'A verified tenant is required.');
     body = obj(body);
-    const data = cleanReference(body.reference), localId = str(body.localId, 100), hash = await hashOf(data), at = this.now();
+    const data = cleanReference(body.reference), localId = str(body.localId, 100), at = this.now();
     const storyTenant = String(user.tenant || '').trim().toLowerCase();
     const found = body.id ? { id: String(body.id) } : localId ? this.rows("SELECT id FROM refs WHERE owner = ? AND local_id = ? AND lower(COALESCE(tenant, '')) = ?", user.email, localId, storyTenant)[0] : null;
     const row = found ? this.row(found.id) : null;
     if (body.id && !row) throw fail(404, 'Reference not found.');
     if (row && !this.canEdit(row, user)) throw fail(403, 'You cannot edit this reference.');
     if (row && row.merged_into) throw fail(409, 'This reference was merged into another one.');
+    // A re-sync that carries no scores (a library-seeded project in the browser) keeps the stored scores and the impact
+    // computed from them. A browser-sent impact is never read: impact only ever comes from scores.
+    const kept = row?.data?.jev;
+    if (data.jev && !data.jev.scores && kept?.scores) data.jev = { ...data.jev, scores: kept.scores, impact: kept.impact ?? null };
+    const hash = await hashOf(data);
     if (row && row.content_hash === hash) return { unchanged: true, summary: { ...this.summary(row, 'full', user), unchanged: true } };
     return { user, data, localId, hash, at, storyTenant, id: row ? row.id : this.newId(), existing: !!row };
   }

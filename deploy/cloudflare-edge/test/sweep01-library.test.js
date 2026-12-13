@@ -174,3 +174,18 @@ test('HAM-02 scores outside 0 to 4 are clamped, and a non-finite score stores no
   assert.equal(store.row(infinite.id).data.jev.impact, null);
 });
 
+
+test('Cursor #34 a re-sync whose jev has no scores keeps the stored scores and impact; a client impact alone is ignored', async () => {
+  const store = fresh();
+  const keys = ['business_impact', 'evidence', 'reusability', 'differentiation', 'showcase'];
+  const scores = Object.fromEntries(keys.map(key => [key, { score: 3 }]));
+  const jev = { primary: { key: 'data_ai', label: 'Data & AI' }, also: [] };
+  const saved = await store.upsert(user, { localId: 'resync', reference: { title: 'Resync', jev: { ...jev, scores } } });
+  assert.equal(store.row(saved.id).data.jev.impact, 75);
+  await store.upsert(user, { localId: 'resync', reference: { title: 'Resync', jev: { ...jev, impact: 99 } } });
+  const after = store.row(saved.id).data.jev;
+  assert.equal(after.impact, 75);
+  assert.deepEqual(after.scores, scores);
+  const bare = await store.upsert(user, { localId: 'bare', reference: { title: 'Bare', jev: { ...jev, impact: 99 } } });
+  assert.equal(store.row(bare.id).data.jev.impact, null);
+});
