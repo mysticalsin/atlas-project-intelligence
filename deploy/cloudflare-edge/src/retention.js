@@ -23,7 +23,7 @@ function before(now, c) {
 }
 
 const TENANT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const hasTenantColumn = (lib, table) => tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info('" + table + "') WHERE name = 'tenant'").length > 0;
+const hasTenantColumn = (lib, table) => tableExists(lib, table) && lib.rows("SELECT 1 AS x FROM pragma_table_info(?) WHERE name = 'tenant'", table).length > 0;
 
 // ATL-106: the sweep runs in phases, each phase in slices of at most `budget` units (a row read costs 1, an erasure 10). `cursor` is
 // { p: phase index, after: where that phase stopped }. Without `budget` every phase runs to its end and the answer is the old counts object.
