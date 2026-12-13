@@ -571,6 +571,7 @@ export class Session {
   emitRun(reason) {
     if (this.runDone) return; this.runDone = true;
     if (typeof this.onRun !== 'function') return;
+    if (this.sandbox && !this.startedAt) return; // ATL-68: a sandbox socket that never sent a start message ran nothing, so it records nothing
     try {
       const pct = (list, q) => { if (!list.length) return null; const a = [...list].sort((x, y) => x - y); return Math.round(a[Math.max(0, Math.ceil(q * a.length) - 1)]); };
       const summary = { sid: this.affinity, config_version: this.configVersion, config_source: this.configSource, config_hash: this.configHash, sandbox: this.sandbox ? 1 : 0, mode: this.mode,

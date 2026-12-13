@@ -574,7 +574,7 @@ test('ATL-61: an audio-path change publishes after three clean sandbox runs of t
   const lib = fresh(), v = await draft(lib, who(), c => { c.voice.en = 'thalia'; });
   passEval(lib, v);
   const run = extra => voiceRuns.insertRun(lib, { email: 'tid:oid', role: 'system', tenant: TENANT, tenantEnforced: true },
-    { config_version: 0, config_source: 'draft', config_hash: v.hash, sandbox: 1, mode: 'full', duration_s: 60, end_reason: 'client_end', counters: {}, ...extra });
+    { config_version: 0, config_source: 'draft', config_hash: v.hash, sandbox: 1, mode: 'full', duration_s: 60, end_reason: 'client_end', counters: { turns: 3, replies: 4 }, ...extra });
   run(); run({ end_reason: 'mic_silence' }); run({ config_hash: 'e'.repeat(64) }); run({ sandbox: 0 });
   const refused = await publish(lib, v);
   assert.equal(refused.status, 409); assert.match(refused.body.error, /found 1\)/);
