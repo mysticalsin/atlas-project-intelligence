@@ -2,10 +2,10 @@
 project: atlas-project-intelligence
 shift: 5
 agent: claude-code
-updated: 2026-12-13 12:00 America/Toronto
-status: ready-for-review
-branch: cursor/batch-b (PR #184, base cursor/batch-a)
-head: 04a1fbf7
+updated: 2026-12-13 15:00 America/Toronto
+status: done
+branch: main
+head: 976d70b0
 ---
 
 # Handoff: ATLAS project intelligence
@@ -16,9 +16,8 @@ Read first: this file, then `_relay/PLAN.md` (ordered plan), then `CLAUDE.md` (p
 Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloudflare-edge`) plus a single built HTML page. Done for the pilot when the exit criteria E1 to E12 in `_relay/PLAN.md` section E have evidence, and Tony signs go-live.
 
 ## Current state
-- `main` at `f53f696`: Tony approved and #179 (invariant swarm, 829d017), #180 (cursor groups 1 and 2, 4adc580) and #181 (cursor groups 3 and 4, f53f696) were merged in order on 2026-12-13, each at its reviewed head with CI green. Nothing deployed.
-- PR #182 open (`cursor/group-5`, base main): dev fake fixes #156 to #159, each test seen failing first. Gates on 6e4c3fc: edge 2430 pass / 0 fail, root 533, pytest 433, handoff 0 FAIL; browser suites green except two intermittent orb suites (below).
-- PR #183 open (`cursor/batch-a`, stacked on #182): bucket A of #1 to #131. 42 applied, #104 and #130 reworked, #88/#93/#98 reverted (unsafe features), 28 review fixes. Gates on 2459bd04: edge 2507 pass / 0 fail, root 535, pytest 547, 33 browser suites green, handoff 0 FAIL.
+- `main` at `976d70b0`: Tony approved and #182 (dev fakes, 82b342dd), #183 (cursor bucket A, 8660756b) and #184 (cursor buckets B and C, 976d70b0) were merged in order on 2026-12-13, each at its reviewed head with CI green. Nothing deployed.
+- Cursor PRs #1 to #169 are all triaged and every viable fix is on main. Still open for Tony: the 20 decision PRs listed in #184's body, #183's three questions (#115, #118, #109), and closing the applied, merged-equivalent and obsolete cursor PRs.
 - Group 6 (frozen Python gateway: #152, #143, #141, #136, #135) not applied: the gateway is frozen; needs Tony's word.
 - Swarm `swarm/bounds` (8f9a912) and session commit eb21cda still excluded; `swarm/*` branches kept locally.
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
@@ -37,17 +36,17 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 4. Browser suites. JS suites need `NODE_PATH` pointing at a `node_modules` with `playwright-core` and `CHROMIUM_PATH` set to a Chromium headless shell; Python suites need Playwright for Python.
 
 ## Executed side effects: do NOT repeat
-- Pushed `cursor/batch-a`, opened PR #183. Merged #174 to #181 on GitHub (2026-12-10 to 13; #179 to #181 on Tony's 2026-12-13 approval, retargeting #180 and #181 to main first). Pushed `cursor/group-5`, opened PR #182. No cursor PR was merged, closed or commented on.
+- Pushed `cursor/batch-a` and `cursor/batch-b`, opened #183 and #184; merged #182 to #184 on Tony's 2026-12-13 word (retargeting each to main first). Merged #174 to #181 on GitHub (2026-12-10 to 13; #179 to #181 on Tony's 2026-12-13 approval, retargeting #180 and #181 to main first). Pushed `cursor/group-5`, opened PR #182. No cursor PR was merged, closed or commented on.
 - No deploys, no provider calls, no secrets set, no messages sent. Load and fuzz runs hit the local target only.
 
 ## Blockers
 - Live provider tests: need Tony (keys, `AI_KEYS_SECRET`) and IT (Entra, Graph, Dynamics). See `_relay/PLAN.md` A and B. Mark such work `BLOCKED_EXTERNAL`, do not simulate it.
 
 ## Next steps (in order)
-1. PRs #182 then #183 (stacked): if CI fails, fix on that branch and regenerate `MANIFEST.json`. Tony merges #182, retarget #183 to main, Tony answers its three questions (#115, #118, #109) and merges.
+1. Tony: decide the 20 cursor PRs in #184's body and #183's three questions; close the cursor PRs whose fix is on main.
 2. Tony's decisions: bounds erasure scope, DC-1, Studio config per tenant, voice gate lease, F9/F10, rats, PERF-5, D2/ATL-44, group 6. After bounds: rebase `swarm/bounds` (8f9a912), fix the privacy-log pseudonymisation regression and the PLATFORM_CLOCK false positive.
 3. Product gap: telemetry is purged only when an admin runs it, but the disclosure states a retention period. Decide: schedule it or change the disclosure.
-4. PR #184 (bucket B/C), stacked on #183: retarget down the stack as each merges. Its body lists the 20 PRs needing Tony's decision. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
+4. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
 5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
 
 ## Decisions made (don't relitigate)
