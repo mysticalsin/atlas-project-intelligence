@@ -2164,7 +2164,9 @@ export class Library {
     const d = row.data.details;
     this.log(id, user.email, 'slides generated', `context ${context.length} characters`);
     return { ...forAuthor(this, c.map, { authorText: c.text })(out), reference: { id, title: row.data.title, status: row.status, revision: row.revision }, facts: { industry: row.data.sector, country: d.country, timeline: d.start || d.end ? `${d.start || '?'} – ${d.end || 'ongoing'}` : d.duration, team: d.teamSize ? `${d.teamSize} people` : '', technologies: d.technologies.slice(0, 6) },
-      client: obj(body).includeClient && level === 'full' ? row.data.client.name : '', warning: row.status === 'published' ? '' : 'Draft reference: not validated for client use.' };
+      client: obj(body).includeClient && level === 'full' ? row.data.client.name : '', warning: row.status !== 'published' ? 'Draft reference: not validated for client use.'
+        // An admin publish is published without both reviewer approvals: the slide must not call it validated.
+        : row.state?.validation?.status === 'validated' ? '' : 'Admin-published reference: not validated by both reviewers.' };
   }
 
   analyticsScan(user) {
