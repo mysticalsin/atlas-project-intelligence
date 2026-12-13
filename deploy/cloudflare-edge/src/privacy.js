@@ -176,7 +176,7 @@ export function recordReceipts(lib, subject, items, { channel = 'api', now = lib
     return { recorded: out, state: latest };
   });
 }
-export const receiptsOf = (lib, subject) => { ensure(lib); return lib.rows('SELECT id, purpose, granted, notice_version AS noticeVersion, text_sha256 AS textSha256, at, channel FROM consent_receipts WHERE subject = ? ORDER BY at, rowid', subject).map(r => ({ ...r, granted: r.granted === 1 })); };
+export const receiptsOf = (lib, subject) => { ensure(lib); return lib.rows('SELECT id, purpose, granted, notice_version AS noticeVersion, text_sha256 AS textSha256, at, channel FROM consent_receipts WHERE subject = ? ORDER BY rowid', subject).map(r => ({ ...r, granted: r.granted === 1 })); };
 
 // ---- restriction and objection flags (keyed by the library identity, like the references they govern) ----
 const flagsRow = (lib, email) => { ensure(lib); return lib.rows('SELECT * FROM privacy_flags WHERE subject = ?', String(email || ''))[0] || null; };

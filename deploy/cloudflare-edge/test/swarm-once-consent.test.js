@@ -12,7 +12,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { Library, sqlOf } from './hold.js';
 import { memorySql } from './sqlite.js';
 import { libraryRoutes } from '../src/library-routes.js';
-import { recordConsent, stateFromReceipts, loadState, PURPOSES, ensure as ensurePrivacy } from '../src/privacy.js';
+import { recordConsent, stateFromReceipts, receiptsOf, loadState, PURPOSES, ensure as ensurePrivacy } from '../src/privacy.js';
 import { forAll } from './prop.js';
 
 const SUBJ = 'a1b2c3d4e5f60718293a4b5c6d7e8f90', T0 = Date.UTC(2026, 11, 12, 15, 0, 0);
@@ -71,6 +71,14 @@ test('C1/C3: a duplicate submit, a lost answer and a crash between the receipt a
   const p = PURPOSES[0];
   const w = await consentRun([{ wanted: { [p]: true }, dup: true }, { wanted: { [p]: false }, lose: true }, { wanted: { [p]: true }, crash: true }, { wanted: { [p]: true }, dup: true }]);
   assert.deepEqual(w.receipts().map(r => r.granted), [1, 0, 1]);
+});
+
+test('the receipt export lists receipts in recording order, so its last receipt per purpose is the one in force after a clock step back', async () => {
+  const p = PURPOSES[0];
+  const w = await consentRun([{ wanted: { [p]: true } }, { wanted: { [p]: false }, back: 2000 }]);
+  const exported = receiptsOf(w.lib, SUBJ).filter(r => r.purpose === p);
+  assert.deepEqual(exported.map(r => r.granted), [true, false]);
+  assert.equal(exported.at(-1).granted, stateFromReceipts(w.lib, SUBJ)[p].granted);
 });
 
 const STEP = r => ({ wanted: Object.fromEntries(r.shuffle(PURPOSES).slice(0, r.int(1, PURPOSES.length)).map(p => [p, r.bool()])), dup: r.bool(0.3), lose: r.bool(0.2), crash: r.bool(0.2),
