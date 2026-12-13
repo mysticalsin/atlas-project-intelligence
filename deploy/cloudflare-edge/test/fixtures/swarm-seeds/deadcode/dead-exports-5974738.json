@@ -1,6 +1,6 @@
 {
   "found_on": "main 5974738",
-  "rule": "An export of deploy/cloudflare-edge/src (or of a test helper or dev tool) that no other code, test or dev file names, and that its own module never uses, is dead.",
+  "rule": "An export of deploy/cloudflare-edge/src (or of a test helper or dev tool) is dead when its own code never references it and no other file uses it: comments and strings are not uses, and another file counts only if it also names the module file (an import or a path).",
   "seeds": [
     { "file": "src/bounded.js", "name": "boundedJson" },
     { "file": "src/journey.js", "name": "recipientEmail" },
@@ -13,8 +13,17 @@
     { "file": "src/session.js", "name": "pcmCacheStats" },
     { "file": "src/talker-capacity.js", "name": "ANALYST" },
     { "file": "test/write-lint.js", "name": "isMutatingSql" },
+    { "file": "src/retention.js", "name": "notSwept", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module)" },
+    { "file": "src/talker-capacity.js", "name": "STT", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module)" },
+    { "file": "src/profile.js", "name": "profileIndex", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module)" },
+    { "file": "src/session.js", "name": "ECHO_TAIL", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module); a pass-through re-export, the constant lives on in playback-machine.js" },
+    { "file": "src/session.js", "name": "ECHO_WINDOW", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module); a pass-through re-export, the constant lives on in playback-machine.js" },
+    { "file": "src/tenant-registry.js", "name": "REGISTRY_NAME", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module); a pass-through re-export, the constant lives on in library-stub.js" },
+    { "file": "test/fake-pitr-storage.js", "name": "Library", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module); a pass-through re-export of src/library.js" },
+    { "file": "test/security-harness.js", "name": "resetJwksCache", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module)" },
     { "file": "src/privacy.js", "name": "setBlocked", "kept": "DC-1: part of the unenforced restriction and objection design; needs a decision, not a deletion" },
     { "file": "src/privacy.js", "name": "processable", "kept": "DC-1: the restriction and objection check the privacy notice promises; it has no caller" },
-    { "file": "src/privacy.js", "name": "blockedOwners", "kept": "DC-1: the many-rows form of the same check; it has no caller" }
+    { "file": "src/privacy.js", "name": "blockedOwners", "kept": "DC-1: the many-rows form of the same check; it has no caller" },
+    { "file": "src/privacy.js", "name": "parseConsent", "found_by": "swarm/deadcode round 2: the acorn guard (every declarator, comments and strings are not uses, another file must import the module)", "kept": "Consent: the per-purpose start-message parser the privacy.js header describes; Session.start accepts only the legacy `consent: true` and never calls it. Wire it or delete it is a decision, not a silent deletion" }
   ]
 }

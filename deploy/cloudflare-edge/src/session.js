@@ -7,7 +7,7 @@ import { gapSystemBlock, gapNotes, gapStatus, gapGuidance, timePlan } from './ga
 import { Analyst, InterviewLedger } from './ledger.js';
 import { EnergyTurns, isEcho, Phrases, speakable } from './speech.js';
 import { EndMarker, parseReport, reportMessages } from './report.js';
-import { ECHO_TAIL, ECHO_WINDOW, initialPlayback, playbackTransition, echoable, isPlaying } from './playback-machine.js';
+import { initialPlayback, playbackTransition, echoable, isPlaying } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
 import { LANGUAGES, normalize, spokenFor, languageNote, GREETINGS, WELCOME_BACK, FILLERS, unfinished } from './languages.js';
 import { DEFAULT_V0, VOICE_ALLOWLIST, validate, assemble, productionTalker, hashConfig } from './interaction.js';
@@ -29,8 +29,8 @@ export const MIN_VOICED = 0.15; // seconds of actual voice below which a sound m
 export const BLIP_QUIET = 0.45; // such a sound is closed after this much quiet (longer than a comma pause), so ATLAS is not held by it
 // Echo of ATLAS can only begin while her audio is still playing in the browser (plus a short room/echo-canceller tail).
 // Measured on the microphone stream itself: playback reports arrive on the same ordered socket as the microphone
-// audio, so network delays cannot move one relative to the other. Browsers without reports: wall-clock fallback.
-export { ECHO_TAIL, ECHO_WINDOW }; // defined with the echo-gate machine (playback-machine.js)
+// audio, so network delays cannot move one relative to the other. Browsers without reports: wall-clock fallback. The limits (ECHO_TAIL,
+// ECHO_WINDOW) live with the echo-gate machine in playback-machine.js.
 export const BLIP_JOIN = 1.0; // ...but kept this long: speech starting again joins it (nothing lost); if none, it is transcribed when idle
 export const TTS_TIMEOUT_MS = 4000; // one phrase of synthesis; a hung provider call is a failed one (retried once, then the phrase is skipped)
 export const LLM_FIRST_TIMEOUT_MS = 10000; // no first token from the talker

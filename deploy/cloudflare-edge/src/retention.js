@@ -1,7 +1,7 @@
 // Retention sweep (v2.2 G2): the LibraryStore's part of the retention schedule, run by the daily scan-stale cron. The periods come from
 // atlas_voice/config/retention.json (generated into policy.generated.js as RETENTION); every period there is "PROPOSAL — DPO to confirm", so a change of the JSON changes the
 // sweep. It returns COUNTS only (never an id or a word of content). Categories with `sweep: false` (security logs, private memory, the 24-hour checkpoint) are enforced by
-// the platform, a per-person prune or a Durable Object alarm (see notSwept).
+// the platform, a per-person prune or a Durable Object alarm, and the privacy notice and the docs report them.
 import { RETENTION } from './policy.generated.js';
 import { eraseRefContent } from './subject-rights.js';
 import * as privacy from './privacy.js';
@@ -235,5 +235,3 @@ export function sweepConsent(lib, { now = lib.now(), retention = RETENTION, tena
   const done = subjects.length < n;
   return { counts: gone ? { consentReceipts: gone } : {}, done, cursor: done ? {} : { after: subjects[subjects.length - 1] }, rows: subjects.length };
 }
-// The periods the sweep does NOT enforce (platform, per-person prune, alarm): reported by the privacy notice and the docs, so nobody reads silence as "done".
-export const notSwept = (retention = RETENTION) => retention.categories.filter(x => !x.sweep).map(x => x.id);

@@ -6,7 +6,7 @@
 //    alarm) to each tenant object, and stores a cursor. Nothing fans out on a request path.
 // Cross-tenant platform aggregates: none exist at this commit (the scale panel and the admin metrics are per object), so none are built here.
 import { TENANT_ID } from './authz.js';
-import { libraryRouting, tenantObjectStub, REGISTRY_NAME, registryStub } from './library-stub.js';
+import { libraryRouting, tenantObjectStub, registryStub } from './library-stub.js';
 import { readOnly } from './kill-switches.js';
 
 export const DDL = Object.freeze([
@@ -114,4 +114,3 @@ export function maybeRegister(env, request, memo, waitUntil, now = new Date().to
     waitUntil(work);
   } catch { memo.day = ''; }
 }
-export { REGISTRY_NAME };

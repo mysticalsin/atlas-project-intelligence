@@ -68,19 +68,8 @@ function profileRows(lib) {
 }
 // The one subject and tenant match. Export, erasure, read and write all use it. A blank tenant is not a match
 // for a verified tenant. Rows are newest parsed updated_at, then greatest rowid.
-// A scan that selects for many subjects reads both tables once with profileIndex and passes it as `index`.
-// The rows, the folds and the order are the ones the unindexed call uses, so the answer is the same.
-export function profileIndex(lib) {
-  const bySubject = new Map(), collapsedBySubject = new Map();
-  const put = (map, row) => {
-    const key = profileFold(row.subject);
-    const list = map.get(key);
-    if (list) list.push(row); else map.set(key, [row]);
-  };
-  for (const row of profileRows(lib)) put(bySubject, row);
-  if (tableExists(lib, 'profile_collapsed')) for (const row of lib.rows('SELECT id, subject, tenant, reason FROM profile_collapsed')) put(collapsedBySubject, row);
-  return { bySubject, collapsedBySubject, hasCollapsed: tableExists(lib, 'profile_collapsed') };
-}
+// A caller that already holds the rows can pass them as `index` ({ bySubject, collapsedBySubject, hasCollapsed }, keyed by profileFold(subject));
+// the folds and the order are the ones the unindexed call uses, so the answer is the same.
 export function profileSelection(lib, subject, tenant, index = null) {
   const wantSubject = profileFold(subject);
   const wantTenant = profileFold(tenant);
