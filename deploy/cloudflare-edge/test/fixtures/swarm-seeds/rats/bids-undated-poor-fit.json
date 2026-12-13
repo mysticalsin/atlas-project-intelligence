@@ -1,0 +1,10 @@
+{
+  "found": "main 5974738: verdict 'partial' with the undated rat story shown as 'review-first' although JEV scored problem fit 0.5 and transferability 0.5",
+  "strategy": "story with no dated source version escapes the poor-contextual-fit filter",
+  "jev": {
+    "Undated rat story": { "scores": [0.5, 0.5, 3.5, 3.5], "confidence": 0.9 },
+    "Dated payout story": { "scores": [1, 1, 2, 2], "confidence": 0.9 }
+  },
+  "expectVerdict": "none",
+  "expectShown": 0
+}

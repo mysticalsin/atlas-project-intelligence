@@ -1,0 +1,1 @@
+{"bug":"orb frame cap reset frameAt to now on every drawn frame, so a 75 Hz display drew every other refresh","observedOnMain":"37.5 fps","input":{"hz":75,"jitter":0,"seconds":4,"seed":1},"expect":{"min":58,"max":61}}

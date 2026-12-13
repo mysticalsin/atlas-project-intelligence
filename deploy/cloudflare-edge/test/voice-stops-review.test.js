@@ -72,6 +72,9 @@ test('B1: acks only clear the stalled mode once the deficit is back within LEAD_
   assert.equal(s.ackStalled, false, 'back within the lead');
   s.ackStalled = true; s.sentMs.b = 100;
   await s.onText(JSON.stringify({ type: 'playback', item_id: 'b', played_ms: 20 }));
+  assert.equal(s.ackStalled, true, 'a report about an item she is not sending says nothing about the one she is sending');
+  s.currentItem = 'b'; // pace makes b current with its first chunk, before the browser can report it
+  await s.onText(JSON.stringify({ type: 'playback', item_id: 'b', played_ms: 20 }));
   assert.equal(s.ackStalled, false, 'a new item returns to ack pacing on its first ack');
 });
 

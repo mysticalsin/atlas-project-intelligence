@@ -2,7 +2,6 @@
 // with a captured security log, and a signed-in "session" (token + the CSRF token /api/bootstrap issues for it).
 import * as app from '../src/app.js';
 const { handle } = app;
-export const resetJwksCache = app.resetJwksCache || (() => {}); // (absent in pre-B1 code, so the regression tests can also run against it)
 
 export const TEAM = 'team.cloudflareaccess.com', AUD = 'aud-123', ORIGIN = 'https://atlas.example.workers.dev';
 export const b64u = b => Buffer.from(b).toString('base64url');

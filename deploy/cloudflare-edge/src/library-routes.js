@@ -103,6 +103,8 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
     if (!String(raw || '').trim()) body = {};
     else { try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
   } else if (method === 'POST') { try { body = await request.json(); } catch { return json({ error: 'Invalid JSON.' }, 400); } }
+  // The JSON text null parses to null; handlers default only an absent body to {} and would read null.<field> (a TypeError, answered 500).
+  if (body === null) body = {};
   const ctx = { request, url, method, parts, body, user, lib, env, waitUntil, chat };
   try {
     // External confirmers reach feature words only (the registry limits them to `confirmations`); nothing else.

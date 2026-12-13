@@ -1,0 +1,7 @@
+{
+  "area": "ticket",
+  "found": "main 5974738, test \"T1 under clock skew between store instances\"",
+  "invariant": "A live ticket opens at most one session across the fleet.",
+  "counterexample": "The operator store clock runs 2 s ahead: a second ticket's use sweeps the first (spent) ticket's nonce 2 s before it expires on the Worker clock. The object then runs on a machine 2 s behind and the spent ticket is replayed before it expires: the store has no row and accepts it, so it opens a second session.",
+  "input": { "nodes": 1, "steps": [{ "op": "mint", "node": 0 }, { "op": "batch", "tries": [{ "node": 0, "ticket": 0 }] }, { "op": "skew", "ms": 2000 }, { "op": "tick", "ms": 58500 }, { "op": "mint", "node": 0 }, { "op": "batch", "tries": [{ "node": 0, "ticket": 1 }] }, { "op": "skew", "ms": -2000 }, { "op": "batch", "tries": [{ "node": 0, "ticket": 0 }] }] }
+}

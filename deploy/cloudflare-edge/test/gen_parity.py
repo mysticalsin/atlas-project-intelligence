@@ -40,6 +40,32 @@ SCENARIOS = {
    R('c2', D('contribution', 'u1', 'The client wanted to know')), ['plan'],
    ['t', 'u2', 'We probably saved 10 hours a week.'], R('c3', D('outcome', 'u2', 'We probably saved 10 hours a week.')),
    ['plan'], ['t', 'u3', 'Not sure.'], ['plan'], ['t', 'u4', 'Still not sure.'], ['plan'], ['t', 'u5', 'No idea.'], ['plan'], ['inspect']]),
+ 'cue_substrings_are_not_a_basis': ('Delivery', [
+   ['t', 'u1', 'Throughput went up 40% across the board.'], R('c1', D('outcome', 'u1', 'Throughput went up 40% across the board.')),
+   ['t', 'u2', 'Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.'],
+   R('c2', D('measurement', 'u2', 'Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.')), ['plan'], ['inspect'],
+   ['t', 'u3', 'Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.'],
+   R('c3', D('measurement', 'u3', 'Median cycle time before was 9 days and after the pilot 5 days, 2026, for the claims team.')), ['inspect']]),
+ # Cues are whole words (plural s allowed) bounded by Latin letters, accented or not, in both languages: "meanwhile" is not a mean,
+ # "secondary" not a second, "teammates" not a team, "réunit" not a unit; "9days" still has a unit; only ASCII digits count.
+ 'cues_are_whole_latin_words': ('Delivery', [
+   ['t', 'u1', 'Throughput went up 40% across the board.'], R('c1', D('outcome', 'u1', 'Throughput went up 40% across the board.')),
+   ['t', 'u2', 'Before it felt slow; meanwhile after 2 or 3 months of secondary chats, the teammates liked it.'],
+   R('c2', D('measurement', 'u2', 'Before it felt slow; meanwhile after 2 or 3 months of secondary chats, the teammates liked it.')), ['inspect'],
+   ['t', 'u3', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; the team réunit weekly'],
+   R('c3', D('measurement', 'u3', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; the team réunit weekly', supersedes='D-002')), ['inspect'],
+   ['t', 'u4', 'Median time before was ٩ days and afterwards ٥ days in 2026 for the claims team.'],
+   R('c4', D('measurement', 'u4', 'Median time before was ٩ days and afterwards ٥ days in 2026 for the claims team.', supersedes='D-003')), ['inspect'],
+   ['t', 'u5', 'Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.'],
+   R('c5', D('measurement', 'u5', 'Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.', supersedes='D-004')), ['inspect']]),
+ # The cue letter class is the same code points in both languages: no case folding (JavaScript's i flag folded "\u0259" and "\u0253"
+ # into it, Python's re.A did not), and IPA letters, Vietnamese letters and combining accents join a word. Upper case still counts.
+ 'cues_latin_letters_without_case_folding': ('Delivery', [
+   ['t', 'u1', 'Throughput went up 40% across the board.'], R('c1', D('outcome', 'u1', 'Throughput went up 40% across the board.')),
+   ['t', 'u2', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.'],
+   R('c2', D('measurement', 'u2', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.')), ['inspect'],
+   ['t', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.'],
+   R('c3', D('measurement', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.', supersedes='D-002')), ['inspect']]),
 }
 
 def run(stage, ops):

@@ -1,0 +1,7 @@
+{
+ "finding": "The published form of approval-undoes-admin-test: a ready story published by an admin bypass went back to awaiting_validation when the trusted manager APPROVED the manager lane.",
+ "invariant": "a lane approval never takes a story out of published (no silent unpublish)",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"A","localId":"p0","v":0,"dt":1},{"op":"rate","uk":"A","s":0,"good":true,"dt":1},{"op":"adminPublish","uk":"D","s":0,"test":false,"dt":1},{"op":"decide","uk":"M","s":0,"lane":"manager","approve":true,"note":0,"dt":1},{"op":"page","uk":"X","limit":3,"f":1,"dt":1}]
+}

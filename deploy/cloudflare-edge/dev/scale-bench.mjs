@@ -100,8 +100,10 @@ for (let c = 0; c < N_A; c += CH) raw.transactionSync(() => {
 try { raw.exec('DELETE FROM audit_checkpoint'); await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') }); } catch { /* a store from before ATL-101 has no checkpoint */ } // raw audit rows: re-anchor the checkpoint with one write
 const seedAuditMs = performance.now() - t1;
 // Raw seeding appended audit rows behind the write path (ATL-101): drop the checkpoint and let one warm-up write re-anchor it, as test/scale-budget.test.js does.
+// A NEW story on purpose: repeating the earlier 'warm-up' write changes nothing, writes no audit row and would leave no checkpoint.
 raw.exec('DELETE FROM audit_checkpoint');
-await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up', reference: REF('Warm up') });
+await lib.upsert(user('owner0@mantu.com'), { localId: 'warm-up-anchor', reference: REF('Warm up anchor') });
+if (!raw.exec('SELECT seq FROM audit_checkpoint').toArray().length) throw new Error('scale-bench: the warm-up write left no audit checkpoint');
 const out = { stories: N_S, audit: N_A, profiles: N_P, dim: DIM, revs: REVS, single: SINGLE, seedRefsMs: Math.round(seedRefsMs), indexMs: Math.round(indexMs), vec: VEC, vectorBackfillMs: Math.round(vectorBackfillMs), vectorSlices, seedAuditMs: Math.round(seedAuditMs), results: {} };
 const log = () => console.log(JSON.stringify(out));
 async function m(name, fn) {

@@ -219,6 +219,10 @@ const DDL = 'CREATE TABLE IF NOT EXISTS ai_keys (tenant TEXT NOT NULL, provider 
 // Used live ticket nonces (random, no person, no content) until their expiry; purged on the next use. A housekeeping table, not audited.
 const TICKETS_DDL = 'CREATE TABLE IF NOT EXISTS ai_live_tickets (id TEXT PRIMARY KEY, exp INTEGER NOT NULL)';
 export const TICKET_USE_MAX_MS = 10 * 60 * 1000; // a ticket lives 60 s; an expiry further out than this is refused
+// swarm/once: a used nonce is kept this long after its expiry before the sweep may drop it. The sweep runs on this object's clock, which can
+// differ from the Worker's (and from the next machine's, when the object moves): swept the moment this clock passed the expiry, a spent ticket
+// that the Worker still sees as unexpired could be accepted again by an object whose clock runs behind. Any skew under this margin is covered.
+export const TICKET_SWEEP_GRACE_MS = 10 * 60 * 1000;
 const CODES = ['', 'auth', 'rate_limited', 'upstream'], SOURCES = ['admin', 'env'];
 const ensured = new WeakSet();
 export function ensure(lib) {
@@ -241,7 +245,7 @@ export async function store({ lib, user, method, parts, body, env }) {
     if (!id || !exp || exp > now + TICKET_USE_MAX_MS) throw fail(400, 'A ticket use needs the ticket nonce and its near expiry.');
     if (exp <= now || lib.rows('SELECT 1 AS x FROM ai_live_tickets WHERE id = ?', id).length) throw fail(409, 'This ticket was already used or has expired.');
     lib.housekeeping('ai-live-tickets', () => {
-      lib.exec('DELETE FROM ai_live_tickets WHERE exp <= ?', now);
+      lib.exec('DELETE FROM ai_live_tickets WHERE exp <= ?', now - TICKET_SWEEP_GRACE_MS);
       lib.exec('INSERT INTO ai_live_tickets (id, exp) VALUES (?, ?)', id, exp);
     });
     return { body: { used: true } };

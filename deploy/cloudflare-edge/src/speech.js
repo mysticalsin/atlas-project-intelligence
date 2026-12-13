@@ -26,6 +26,7 @@ export class EnergyTurns {
     const seconds = pcm.length / (2 * SAMPLE_RATE), level = rms(pcm);
     const threshold = Math.max(0.012, this.floor * 3.2) * (agentSpeaking ? 4.0 : 1.0);
     let started = false, done = null;
+    this.over = level > threshold; // this frame clears the onset bar (session.js: a held onset takes the floor on the same sound)
     if (!this.active) {
       if (level < threshold) this.floor = this.floor * 0.97 + Math.min(level, 0.05) * 0.03;
       const pre = concat(this.pre, pcm), keep = Math.floor(0.3 * SAMPLE_RATE * 2);

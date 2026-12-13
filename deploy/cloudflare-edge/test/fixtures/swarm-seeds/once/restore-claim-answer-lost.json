@@ -1,0 +1,7 @@
+{
+  "area": "restore",
+  "found": "main 5974738, property \"restore recorded once\" seed 741 case 2",
+  "invariant": "An armed point-in-time restore is recorded in the chain exactly once: never twice, and a retry after a fault always can record it.",
+  "counterexample": "The registry object applied the claim of the restore but its answer was lost (502, nothing recorded). Every retry was then refused ALREADY_RECORDED by the ledger while the chain had no rewind row, so the restore could never be recorded and the witnesses ahead of it stay unexplained.",
+  "input": { "waves": [1, 1, 1], "ledger": ["after", "after", "before"] }
+}

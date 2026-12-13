@@ -1,0 +1,21 @@
+{
+ "seed": 2571253584,
+ "reasons": [
+  "500: {\"error\":\"local-server: TypeError\"}"
+ ],
+ "steps": [
+  {
+   "method": "GET",
+   "path": "/api/library/status/discard/claim?since=-1&format=%25&since=%F0%AB%A6%89%F0%AB%8E%BA%D7%83%D8%84%F2%A6%AD%802&offset=%25&q=%F4%8B%BC%8B%3F%F3%B9%98%A9%E2%80%8E%F3%BB%A7%90",
+   "user": "eve@evil.example",
+   "role": "user",
+   "csrf": "other",
+   "origin": "none",
+   "headers": {
+    "Content-Type": "multipart/form-data; boundary=x"
+   },
+   "body": "{\"a\":1}",
+   "repeat": 1
+  }
+ ]
+}

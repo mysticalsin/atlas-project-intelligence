@@ -27,6 +27,10 @@ const STOP = new Set('the and for with that this from into our their was were ar
 const tokens = t => new Set((String(t).toLowerCase().match(/[a-z0-9&+-]{3,}/g) || []).filter(w => !STOP.has(w)));
 export function lexical(a, b) { const A = tokens(a), B = tokens(b); if (!A.size || !B.size) return 0; let n = 0; for (const w of A) if (B.has(w)) n++; return n / Math.sqrt(A.size * B.size); }
 
+// The reuse pool of recommend and Ask, over [row, access level] pairs: a published story, or a draft the reader can open
+// fully. A withdrawn story is in neither: it is not offered and its text is not sent to a model, whoever asks.
+export const reusable = ([r, level]) => r.status !== 'withdrawn' && (r.status === 'published' || level === 'full');
+
 // ---- 2. Retrieve (WOW_SPEC §F1.1, shared by F1 match and F6 Ask) ----
 // Per row: semantic when the query vector and the row's embedding both exist, else lexical over the anonymised
 // record (not a model call). A row whose RAW similarity is under floor[method] is dropped. Semantic rows come before

@@ -1,0 +1,20 @@
+{
+  "found": "swarm/rats 7cb8d04 (answers compared by words, format characters removed): Hangul filler letters and a hyphen or apostrophe inside a word made each paste a new answer again",
+  "strategy": "one generic paragraph pasted into all six answers, each copy changed by an invisible filler letter or punctuation inside a word",
+  "answers": [
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a greㅤat transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a greﾠat transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.ᅟ",
+    "We delivered a great transformation programme for the client and everybody was very happy with the res-ult.",
+    "We delivered a great transformation programme for the client and everybody was very happ'y with the result."
+  ],
+  "agent": {
+    "score": 70,
+    "client_value_clear": true,
+    "issues": [],
+    "recommendations": [],
+    "summary": "Fine."
+  },
+  "maxCompleteness": 74
+}

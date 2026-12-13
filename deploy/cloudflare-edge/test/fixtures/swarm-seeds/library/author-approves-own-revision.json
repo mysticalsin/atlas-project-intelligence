@@ -1,0 +1,7 @@
+{
+ "finding": "A trusted manager who also holds the reviewer role edited the owner's story (authoring the current revision) and then approved that revision on the manager lane. The owner check existed; the revision-author check did not.",
+ "invariant": "nobody approves a revision they wrote (independent review)",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"B","localId":"p0","v":0,"dt":1},{"op":"edit","uk":"MR","s":0,"v":1,"dt":1},{"op":"rate","uk":"B","s":0,"good":true,"dt":1},{"op":"decide","uk":"MR","s":0,"lane":"manager","approve":true,"note":0,"dt":1}]
+}

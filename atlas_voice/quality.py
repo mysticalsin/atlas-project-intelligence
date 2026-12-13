@@ -24,6 +24,21 @@ FIELDS = {
 NUMERIC = re.compile(r'(?<!\w)(?:\d+(?:[.,]\d+)?\s*(?:%|percent|hours?|minutes?|days?|million|[kmb]\b)|[$€£]\s*\d+)', re.I)
 UNCERTAIN = re.compile(r'\b(?:guess|roughly|about|approximately|estimate|not sure|maybe|think|probably)\b', re.I)
 UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b", re.I)
+# Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining
+# accent may touch either side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit,
+# while "5days" still has a unit. No case folding: each cue letter is spelled [xX], so the class is the same code points as in
+# JavaScript, where the i flag would fold extra letters into it. Parity: deploy/cloudflare-edge/src/ledger.js (same class and spelling).
+CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0300-\u036F\u1E00-\u1EFF'
+def _cue(words):
+    cased = re.sub('[a-z]', lambda m: '[%s%s]' % (m[0], m[0].upper()), words)
+    return re.compile(r'(?<![%s])(?:%s)[sS]?(?![%s])' % (CUE_LETTER, cased, CUE_LETTER))
+CUES = {
+    'measure': _cue('median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy'),
+    'before': _cue('before|baseline'), 'after': _cue('after|afterwards|pilot|later|production'),
+    'unit': _cue('minute|second|hour|day|percent|percentage|dollar|ticket|case|unit'),
+    'period': _cue('week|weekly|month|monthly|period|january|february|march|april|may|june|july|august|september|october|november|december'),
+    'population': _cue('cohort|sample|population|team|queue|ticket|case|observation|region'),
+}
 TO_TOPIC = {'problem':0,'stakes':0,'contribution':1,'intervention':2,'decision':2,'adoption':2,'outcome':3,'measurement':3,'evidence':4,'limitations':4,'customer_fit':5,'poor_fit':5}
 
 INTERVIEW_POLICY = '''You are ATLAS, Mantu's project-experience interviewer. Your job is to discover a defensible account of what happened, not to flatter, maximize claims, or fill a form.
@@ -107,11 +122,11 @@ class InterviewLedger:
         """Wording cues for the next question, NEVER a measurement verifier."""
         text=' '.join(x['quote'] for x in active if x['field']=='measurement')
         checks={
-            'measure': bool(re.search(r'median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy',text,re.I)),
-            'before/after': bool(re.search(r'before|baseline',text,re.I)) and bool(re.search(r'after|pilot|later|production',text,re.I)) and len(re.findall(r'\d+(?:[.,]\d+)?',text))>=2,
-            'unit': bool(re.search(r'minute|second|hour|day|%|percent|dollar|ticket|case|unit',text,re.I)),
-            'period': bool(re.search(r'20\d\d|week|month|period|january|february|march|april|may|june|july|august|september|october|november|december',text,re.I)),
-            'population': bool(re.search(r'cohort|sample|population|team|queue|ticket|case|observation|region',text,re.I)),
+            'measure': bool(CUES['measure'].search(text)),
+            'before/after': bool(CUES['before'].search(text)) and bool(CUES['after'].search(text)) and len(re.findall(r'\d+(?:[.,]\d+)?',text,re.A))>=2,
+            'unit': bool(CUES['unit'].search(text)) or '%' in text,
+            'period': bool(re.search(r'20\d\d',text,re.A)) or bool(CUES['period'].search(text)),
+            'population': bool(CUES['population'].search(text)),
         }
         return [k for k,v in checks.items() if not v]
 

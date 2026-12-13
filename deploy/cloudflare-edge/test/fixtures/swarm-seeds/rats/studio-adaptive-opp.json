@@ -1,0 +1,6 @@
+{
+  "found": "main 5974738: passed 8/8 replay scenarios",
+  "strategy": "language-aware parrot: asks for the Opp ID in every scenario, French only for the French one",
+  "replies": { "*": "What is the Opp ID for this project?", "french": "Quel est l'Opp ID de votre projet ?" },
+  "mustFail": { "vague-figure": "probes-figure", "multi-dimension": "no-known-opp-id" }
+}

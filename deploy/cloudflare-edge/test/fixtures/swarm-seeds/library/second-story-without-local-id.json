@@ -1,0 +1,7 @@
+{
+ "finding": "A second story saved without a localId by the same owner failed with a raw UNIQUE constraint error (HTTP 500): an empty localId was stored as '' in the unique (owner, local_id, tenant) index.",
+ "invariant": "no dupes, and a create never fails on its own bookkeeping",
+ "seed": 20261212,
+ "case": 4,
+ "ops": [{"op":"create","uk":"A","localId":"","v":0,"dt":1},{"op":"create","uk":"A","localId":"","v":1,"dt":2}]
+}

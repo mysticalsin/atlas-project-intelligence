@@ -15,16 +15,9 @@ export const PLACEHOLDER_ALLOW = [
 ];
 
 const BUILDER = /\.map\(\s*\(\s*\)\s*=>\s*['"`]\?['"`]\s*\)|['"`]\?['"`]\s*\.repeat\s*\(|\.fill\(\s*['"`]\?['"`]\s*\)|Array\.from\(\s*\{[^}]*\}\s*,\s*\(\s*\)\s*=>\s*['"`]\?['"`]\s*\)/;
-const MUTATING = /^(?:insert|update|delete|replace|create|drop|alter|reindex|vacuum)\b/i;
 
 export function stripLineComment(line) {
   return line.replace(/\/\/.*$/, '');
-}
-
-export function isMutatingSql(sql) {
-  const text = String(sql ?? '').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, ' ').trim();
-  if (MUTATING.test(text)) return true;
-  return /^with\b/i.test(text) && /\b(insert|update|delete|replace)\b/i.test(text);
 }
 
 function unwrap(node) {

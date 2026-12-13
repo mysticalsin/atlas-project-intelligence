@@ -1,0 +1,7 @@
+{
+ "finding": "Erasure scrubbed the merged consultant entry but left the erased person's address in the keeper story's state.sharedWith (and so in ref_people and the shared tag). The erased identity kept full access to another person's story.",
+ "invariant": "after an erasure the person's address is gone from every story they do not own under a hold",
+ "seed": 20261212,
+ "case": 13,
+ "ops": [{"op":"create","uk":"MR","localId":"p1","v":2,"dt":1},{"op":"create","uk":"A","localId":"p2","v":2,"dt":0},{"op":"merge","uk":"D","s":30,"t":3,"dt":0},{"op":"erase","uk":"A","dt":2}]
+}

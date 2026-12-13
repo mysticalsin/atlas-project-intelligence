@@ -185,12 +185,19 @@ export async function subjectDeprovisioned({ env, sub, check, now = Date.now, sl
       try {
         const r = await Promise.race([check(m[2]), new Promise((_, no) => { timer = setTimeout(() => no(new Error('timeout')), timeoutMs); })]);
         if (!r || typeof r.deprovisioned !== 'boolean') throw new Error('bad answer');
+        // swarm/once: a SCIM write this isolate handled while the check was in flight (noteVerdict) is newer than what the store said when
+        // the check read it. Keep it: overwriting it with this answer would let a leaver in again for the TTL on the very isolate that
+        // acknowledged the deprovision (and block a reactivated person the same way).
+        const now = cache.get(key);
+        if (now && now !== hit) return now.blocked;
         remember(key, r.deprovisioned, at);
         return r.deprovisioned;
       } catch {
-        // The check could not run: block nobody on that account, say so, and keep a known leaver blocked.
+        // The check could not run: block nobody on that account, say so, and keep a known leaver blocked (the verdict known now, which a SCIM
+        // write during the check may have refreshed).
         try { slog?.log('internal_error', 'SCIM:CHECK_UNAVAILABLE', 503); } catch { /* logging never changes the decision */ }
-        return hit ? hit.blocked : false;
+        const now = cache.get(key);
+        return now ? now.blocked : false;
       } finally { clearTimeout(timer); }
     })().finally(() => inflight.delete(key));
     inflight.set(key, pending);

@@ -1,0 +1,115 @@
+{
+ "name": "a text-only queue entry after her last chunk must not keep wall-clock playback going forever",
+ "finding": "echo_gate_overreach",
+ "story": "A browser that sends no playback reports is paced by the wall clock. Her last audio chunk was followed by a text-only queue entry, so pace() reached the wallclock_done check with that entry still queued and skipped it; after the entry it continued before the check. The gate stayed playing_unacked although nothing of hers was playing any more, a later cut put the tail at the cut point, and an onset 0.17 s after that cut, seconds after her audio ended, was judged possible echo.",
+ "origin": "independent verifier, targeted generator seed 22, case 5",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 8.88,
+   "detail": "gate {\"phase\":\"tail\",\"everAcked\":false,\"doneAt\":418560,\"tailS\":0.2,\"resumedAt\":3840}, began at mic byte 426240 (8.88 s), last played at 153600 (3.14 s), ackStalled true, dropped 0 ms, stranded in the browser 0 ms, agent-1 played 0 of 2040 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 150,
+  "speakingLimit": 60,
+  "capture": true,
+  "admin": true,
+  "french": false,
+  "memory": "none",
+  "gap": false,
+  "turnModel": "none",
+  "acks": {
+   "mode": "none"
+  },
+  "echo": 0,
+  "msPerChar": 17,
+  "frameBytes": 3840,
+  "healAt": 22,
+  "script": [
+   {
+    "kind": "speak",
+    "at": 0.419,
+    "dur": 2.52,
+    "amp": 0.154
+   },
+   {
+    "kind": "speak",
+    "at": 3.767,
+    "dur": 0.457,
+    "amp": 0.227
+   },
+   {
+    "kind": "speak",
+    "at": 7.113,
+    "dur": 0.298,
+    "amp": 0.286
+   },
+   {
+    "kind": "speak",
+    "at": 8.806,
+    "dur": 0.354,
+    "amp": 0.273
+   },
+   {
+    "kind": "speak",
+    "at": 9.837,
+    "dur": 6.553,
+    "amp": 0.379
+   },
+   {
+    "kind": "speak",
+    "at": 18.811,
+    "dur": 0.256,
+    "amp": 0.372
+   }
+  ],
+  "stt": {
+   "list": [
+    "ok",
+    "parrot",
+    "slow",
+    "slow",
+    "parrot"
+   ]
+  },
+  "talker": {
+   "list": [
+    "failAfter",
+    "slow",
+    "ok",
+    "ok",
+    "ok",
+    "endq"
+   ]
+  },
+  "tts": {
+   "list": [
+    "ok",
+    "flaky",
+    "flaky",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "analyst": {
+   "list": [
+    "ok",
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "report": {
+   "list": [
+    "ok",
+    "ok"
+   ]
+  }
+ }
+}

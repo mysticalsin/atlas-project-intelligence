@@ -5,8 +5,6 @@
 // Calls per session per minute are ASSUMED (plan 6.1) until voice_runs counters measure them; override with the env vars below.
 export const LLAMA = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 export const DEEPSEEK = '@cf/deepseek-ai/deepseek-v4.1-flash-1017';
-export const ANALYST = '@cf/openai/gpt-oss-120b';
-export const STT = '@cf/deepgram/nova-3';
 export const CALLS_PER_SESSION = 2.2; // talker requests per session per minute
 export const SAFETY = 0.8; // never plan above 80% of a documented limit
 

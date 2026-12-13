@@ -31,6 +31,7 @@ type Runner struct {
 	client   *http.Client
 	start    time.Time
 	inflight int64
+	peak     int64 // the most journeys live at once (the virtual users actually reached), reported as peak_live_journeys
 	voiceNow int64
 	owned    [256]ownedShard
 }
@@ -405,7 +406,7 @@ func (r *Runner) Run(ctx context.Context) {
 			r.m.Count("dropped_by_generator_at_max_inflight", 1)
 			continue
 		}
-		atomic.AddInt64(&r.inflight, 1)
+		raisePeak(&r.peak, atomic.AddInt64(&r.inflight, 1))
 		if kind == "voice" {
 			atomic.AddInt64(&r.voiceNow, 1)
 		}
@@ -416,6 +417,7 @@ func (r *Runner) Run(ctx context.Context) {
 		}(kind, i-1, user, seed)
 	}
 	r.m.Count("arrivals_scheduled", i)
+	r.m.Count("peak_live_journeys", uint64(atomic.LoadInt64(&r.peak)))
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	select {
@@ -468,4 +470,14 @@ func tokenFromEnv(name string) (string, error) {
 		return "", fmt.Errorf("environment variable %s is empty or not set", name)
 	}
 	return v, nil
+}
+
+// raisePeak stores v in *peak when it is larger (safe under concurrent callers).
+func raisePeak(peak *int64, v int64) {
+	for {
+		old := atomic.LoadInt64(peak)
+		if v <= old || atomic.CompareAndSwapInt64(peak, old, v) {
+			return
+		}
+	}
 }

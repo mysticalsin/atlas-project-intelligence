@@ -1,0 +1,3 @@
+{"name": "harness-get-with-body", "found": "grief fuzz seed 3049954368 (and 50 more): 500 local-server: TypeError", "rootCause": "dev/local-server.mjs passed a GET/HEAD request body to new Request(), which throws 'Request with GET/HEAD method cannot have body', so the target answered 500 before handle() ran.",
+ "steps": [{"method": "GET", "path": "/api/library/vector-slice?limit=1", "user": "alice@mantu.com", "role": "user", "csrf": "auto", "origin": "auto", "headers": {}, "body": "{\"a\":1}", "repeat": 1},
+           {"method": "HEAD", "path": "/api/bootstrap", "user": "bob@mantu.com", "role": "admin", "csrf": "auto", "origin": "auto", "headers": {}, "body": "x", "repeat": 3}]}

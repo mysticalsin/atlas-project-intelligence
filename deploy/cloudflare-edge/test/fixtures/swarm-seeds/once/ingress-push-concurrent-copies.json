@@ -1,0 +1,8 @@
+{
+  "area": "ingress",
+  "kind": "push",
+  "found": "main 5974738, property \"push part redelivery\" seed 3354 case 0",
+  "invariant": "A DNA push part delivered twice at the same moment is staged and counted once.",
+  "counterexample": "Two copies of part 1 (12 rows) at once, then part 2: the import record counted part 1 twice.",
+  "input": { "parts": [12, 2], "copies": [2, 1], "together": [true, true], "finalAgain": false, "jitter": [0, 0] }
+}

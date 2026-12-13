@@ -7,7 +7,7 @@ import { gapSystemBlock, gapNotes, gapStatus, gapGuidance, timePlan } from './ga
 import { Analyst, InterviewLedger } from './ledger.js';
 import { EnergyTurns, isEcho, Phrases, speakable } from './speech.js';
 import { EndMarker, parseReport, reportMessages } from './report.js';
-import { ECHO_TAIL, ECHO_WINDOW, initialPlayback, playbackTransition, echoable, isPlaying } from './playback-machine.js';
+import { initialPlayback, playbackTransition, echoable, isPlaying, ECHO_WINDOW } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
 import { LANGUAGES, normalize, spokenFor, languageNote, GREETINGS, WELCOME_BACK, FILLERS, unfinished } from './languages.js';
 import { DEFAULT_V0, VOICE_ALLOWLIST, validate, assemble, productionTalker, hashConfig } from './interaction.js';
@@ -29,8 +29,9 @@ export const MIN_VOICED = 0.15; // seconds of actual voice below which a sound m
 export const BLIP_QUIET = 0.45; // such a sound is closed after this much quiet (longer than a comma pause), so ATLAS is not held by it
 // Echo of ATLAS can only begin while her audio is still playing in the browser (plus a short room/echo-canceller tail).
 // Measured on the microphone stream itself: playback reports arrive on the same ordered socket as the microphone
-// audio, so network delays cannot move one relative to the other. Browsers without reports: wall-clock fallback.
-export { ECHO_TAIL, ECHO_WINDOW }; // defined with the echo-gate machine (playback-machine.js)
+// audio, so network delays cannot move one relative to the other. Browsers without reports: wall-clock fallback. The limits (ECHO_TAIL,
+// ECHO_WINDOW) live with the echo-gate machine in playback-machine.js.
+const HELD_BARGE_IN_S = 0.45; // sustained speech that takes the floor while she is audible (the EnergyTurns onset rule, speech.js)
 export const BLIP_JOIN = 1.0; // ...but kept this long: speech starting again joins it (nothing lost); if none, it is transcribed when idle
 export const TTS_TIMEOUT_MS = 4000; // one phrase of synthesis; a hung provider call is a failed one (retried once, then the phrase is skipped)
 export const LLM_FIRST_TIMEOUT_MS = 10000; // no first token from the talker
@@ -52,7 +53,6 @@ function cacheSet(key, pcm) {
   PCM_CACHE.set(key, pcm); pcmCacheSize += pcm.length;
   for (const [k, v] of PCM_CACHE) { if (pcmCacheSize <= PCM_CACHE_BYTES) break; PCM_CACHE.delete(k); pcmCacheSize -= v.length; }
 }
-export const pcmCacheStats = () => ({ entries: PCM_CACHE.size, bytes: pcmCacheSize });
 export function clearPcmCache() { PCM_CACHE.clear(); pcmCacheSize = 0; }
 export { SPEAKING_LIMIT_S, TIME_UP };
 export const MAX_SECONDS = INTERVIEW_LIMIT_S; // the whole interview (15 minutes); ATLAS's own speaking time is a second cap inside it
@@ -163,7 +163,7 @@ export class Session {
     this.mode = 'full'; this.wrapS = WRAP_S; this.winNote = ''; this.phase = 'new'; // lifecycle: session-phase.js is the only writer (go())
     this.gapAsks = []; this.gapRequest = null; this.askByItem = new Map(); this.gapAttempts = {}; this.gapAnswers = {}; this.openAsk = null; this.lastAnswer = null; this.askHeard = null;
     this.memoryNote = ''; this.language = 'en'; this.languageCandidate = null; this.dry = false; this.affinity = 'atlas-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-    this.pause = ''; this.checkId = 0; this.continuing = false; this.replyTurn = -1; this.replyItem = null; this.shown = { item: null, chars: 0 }; this.discarded = new Set(); this.fillerMs = {}; this.committed = null; this.live = null; this.recorded = new Set(); this.voiced = 0; this.blip = null; this.echoable = false; this.playback = initialPlayback(); // echo gate: playback-machine.js is the only writer (play())
+    this.pause = ''; this.checkId = 0; this.continuing = false; this.replyTurn = -1; this.replyItem = null; this.shown = { item: null, chars: 0 }; this.discarded = new Set(); this.fillerMs = {}; this.committed = null; this.live = null; this.recorded = new Set(); this.voiced = 0; this.blip = null; this.echoable = false; this.heldOnset = false; this.heldLoud = 0; this.playback = initialPlayback(); // echo gate: playback-machine.js is the only writer (play())
     this.lastFiller = -1; this.fillerTurn = -2; this.protectedItem = null; this.protectedMs = 0; this.protectedDeadline = 0;
     this.spokenMs = 0; this.timeUp = false; this.ending = null; this.sttBusy = 0;
     this.capture = false; this.history = []; this.queue = []; this.waiter = null;
@@ -171,7 +171,7 @@ export class Session {
     // The detector ends a turn only at THINKING_PAUSE; the session applies END_SILENCE itself unless the turn model heard an unfinished thought.
     this.sttChain = Promise.resolve(); this.turnDetector = new EnergyTurns(THINKING_PAUSE); this.bytesIn = 0; this.startedAt = 0; this.lastInput = 0;
     this.nextTime = 0; this.currentItem = null; this.timer = null; this.lastAudio = -1e9; this.cutOff = false; this.sentMs = {}; this.playedMs = {};
-    this.ackStalled = false; this.mute = 0; this.ttsFails = 0; this.ctls = new Map(); this.wrapped = false;
+    this.ackStalled = false; this.lastAck = null; this.sentAtBytes = 0; this.mute = 0; this.ttsFails = 0; this.ctls = new Map(); this.wrapped = false;
     this.applyConfig(cfg, configVersion);
     if (refused) this.hashing = hashConfig(DEFAULT_V0).then(h => { this.configHash = h; }, () => {}); // the hash of the compiled v0 that runs instead (awaited in start())
     // One line per interview: which config it was handed and where it came from (numbers and an enum label; no tenant, no person, no text).
@@ -238,16 +238,25 @@ export class Session {
     if (value?.type === 'end' && Object.keys(value).length === 1) return this.end(true, this.wrapped ? 'wrap_up' : 'client_end');
     if (value?.type === 'discard' && Object.keys(value).length === 1) return this.end(false, 'client_discard');
     if (value?.type === 'playback') {
-      // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it.
+      // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it. The browser reports only audio
+      // it received, so an id she never sent is ignored: it must not make the gate trust reports (everAcked) or grow playedMs
+      // (swarm seed echo-gate-unsent-report).
       const { item_id: item, played_ms: ms } = value;
-      if (Object.keys(value).length === 3 && typeof item === 'string' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= (this.sentMs[item] || 0) + 1) {
+      if (Object.keys(value).length === 3 && typeof item === 'string' && Object.hasOwn(this.sentMs, item) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= this.sentMs[item] + 1) {
+        const current = item === this.currentItem, sent = this.sentMs[item] || 0;
         this.playedMs[item] = Math.max(this.playedMs[item] || 0, ms);
-        // Acknowledgements are flowing (again) only once this item is back within the lead. After an AudioContext halt the browser
-        // dropped what it could not play, so that item stays behind for good: it keeps the wall-clock pacing; a new item starts level.
-        if ((this.sentMs[item] || 0) - this.playedMs[item] <= LEAD_MS) this.ackStalled = false;
+        // Acknowledgements are flowing (again) only once the item she is sending is back within the lead: a report about another item, or
+        // an id she never sent, says nothing about it (swarm seed echo-gate-stale-report). After an AudioContext halt the browser dropped
+        // what it could not play, so that item stays behind for good: it keeps the wall-clock pacing; a new item starts level.
+        if (current && sent - this.playedMs[item] <= LEAD_MS) this.ackStalled = false;
         this.play('ack', { stalled: this.ackStalled });
-        // Everything sent has been played: from this point of the microphone stream on, only the short tail can be her echo.
-        if (isPlaying(this.playback) && item === this.currentItem && !this.queue.some(c => c.bytes.length) && this.playedMs[item] >= (this.sentMs[item] || 0) - 40) this.play('ack_all_played', { at: this.bytesIn });
+        // Her playback of this item is over, and from this point of the microphone stream on only the short tail can be her echo, when
+        // everything sent has been played, or when nothing more is queued and the report has not moved since the last one while half a
+        // second of microphone audio arrived after her last chunk (audio the browser dropped never plays: swarm seed echo-gate-dropped-audio).
+        const idle = current && !this.queue.some(c => c.bytes.length);
+        const still = this.lastAck?.item === item && this.lastAck.ms === this.playedMs[item] && this.bytesIn - this.sentAtBytes >= ECHO_WINDOW * 48000;
+        if (isPlaying(this.playback) && idle && (this.playedMs[item] >= sent - 40 || still)) this.play('ack_all_played', { at: this.bytesIn });
+        this.lastAck = { item, ms: this.playedMs[item] };
       }
       return;
     }
@@ -289,14 +298,24 @@ export class Session {
       // the acknowledgement word and without the time it took to notice them speaking.
       const heard = replying ? (this.playedMs[item] ?? Math.max(0, (this.sentMs[item] || 0) - LEAD_MS)) - (this.fillerMs[item] || 0) - d.loud * 1000 : 0;
       this.continuing = carried || this.sttBusy > 0 || (replying && heard <= CONTINUE_MS);
+      // The short greeting is not interruptible (room noise must not cut the introduction); everything after it is. An onset
+      // over the greeting is held, and taken below if they are still speaking once the greeting has played.
+      this.heldOnset = audible && this.greetingPlaying(); this.heldLoud = 0;
       if (this.continuing) {
-        if (audible && !this.greetingPlaying()) this.withdraw();
+        if (audible && !this.heldOnset) this.giveFloor();
         this.metric('turn_resumed', { heard_ms: replying ? Math.round(heard) : -1, filler_ms: replying ? Math.round(this.fillerMs[item] || 0) : -1, transcribing: this.sttBusy > 0 ? 1 : 0 });
         this.event('user_speaking');
-      } else if (audible && !this.greetingPlaying()) {
+      } else if (audible && !this.heldOnset) {
         // Barge-in only stops audio the consultant can actually hear; noise cannot cancel a reply still being composed.
-        // The short greeting is not interruptible (room noise must not cut the introduction); everything after it is.
-        this.interrupt(); this.cutOff = true; this.metric('barge_in', {}); this.event('user_speaking');
+        this.giveFloor(); this.event('user_speaking');
+      }
+    } else if (this.heldOnset && d.active && !this.greetingPlaying()) {
+      // The greeting has played and they are still speaking over the rest of her reply (queued behind the greeting before they
+      // began): the same sustained sound a barge-in needs while she is audible (every frame over the onset bar, not merely not quiet:
+      // her own echo sits between the two) takes the floor now. Swarm seed talk-over-after-greeting.
+      if (!audible) this.heldOnset = false; // nothing of hers is audible: deliver() already holds the rest while they speak
+      else if ((this.heldLoud = d.over ? this.heldLoud + bytes.length / 48000 : 0) >= HELD_BARGE_IN_S) {
+        this.heldOnset = false; this.giveFloor(); if (!this.continuing) this.event('user_speaking');
       }
     }
     if (utterance) {
@@ -360,10 +379,18 @@ export class Session {
   // What is known about the utterance that just ended, taken once (the next utterance starts fresh).
   takeUtterance() { const u = { continuing: this.continuing, echoable: this.echoable }; this.continuing = false; this.echoable = false; return u; }
 
+  // They are speaking over her audible reply: the reply to the turn they are continuing is taken back (withdraw); anything else
+  // they can hear (a reply to an earlier turn, the opening or a re-ask while their last words are still being transcribed) is
+  // interrupted as a barge-in. Swarm seed barge-in-while-transcribing: withdraw() alone left the opening playing over them.
+  giveFloor() {
+    if (this.continuing && this.withdraw()) return;
+    this.interrupt(); this.cutOff = true; this.metric('barge_in', {});
+  }
+
   // Take back the reply to the consultant's last turn: they had not finished. Not an interruption, not in the history,
   // and its text is removed from the on-screen transcript.
-  withdraw() {
-    if (this.replyTurn !== this.turns || !this.replyItem || this.discarded.has(this.replyItem) || !this.busy()) return;
+  withdraw() { // true when a reply was taken back
+    if (this.replyTurn !== this.turns || !this.replyItem || this.discarded.has(this.replyItem) || !this.busy()) return false;
     const item = this.replyItem;
     this.discarded.add(item); this.gen += 1; this.queue = []; this.abortStale(); this.setStage('listening');
     this.stopped();
@@ -376,6 +403,7 @@ export class Session {
     if (this.shown.item === item && this.shown.chars) this.event('agent_retract', { item_id: item, chars: this.shown.chars });
     this.shown = { item: null, chars: 0 };
     this.metric('reply_withdrawn', { played_ms: Math.round(this.sentMs[item] || 0) });
+    return true;
   }
 
   async checkTurn() {
@@ -554,7 +582,11 @@ export class Session {
   // Her audio was cut (clear_audio): the browser drops what it had not played, so its playback ends within the unplayed
   // lead. Mark that point in the microphone stream (the browser keeps reporting the cut item, which never completes).
   stopped() {
-    const item = this.currentItem, lead = Math.max(0, (this.sentMs[item] || 0) - (this.playedMs[item] || 0));
+    const item = this.currentItem;
+    let lead = Math.max(0, (this.sentMs[item] || 0) - (this.playedMs[item] || 0));
+    // Paced by the wall clock, the reports are stale or absent (playedMs 0): what can still play is the rest of the wall-clock schedule,
+    // which the browser may lag by at most the lead it holds, not everything sent (swarm seed echo-gate-unacked-cut).
+    if (this.playback.phase === 'playing_unacked') lead = Math.min(lead, Math.max(0, (this.nextTime - this.now()) * 1000 + LEAD_MS));
     if (isPlaying(this.playback)) this.play('cut', { at: this.bytesIn + lead * 48 });
   }
 
@@ -1007,11 +1039,12 @@ export class Session {
         this.askHeard = { item, id, before: this.openAsk }; if (id) this.gapAttempts[id] = (this.gapAttempts[id] || 0) + 1; this.openAsk = id;
       }
       this.play('send_audio', { at: this.bytesIn, stalled: this.ackStalled }); // where in the microphone stream her audio starts (again)
-      this.io.sendBytes(bytes); this.spokenMs += bytes.length / 48; this.lastAudio = this.now(); this.sentMs[item] = (this.sentMs[item] || 0) + bytes.length / 48;
+      this.io.sendBytes(bytes); this.spokenMs += bytes.length / 48; this.lastAudio = this.now(); this.sentAtBytes = this.bytesIn; this.sentMs[item] = (this.sentMs[item] || 0) + bytes.length / 48;
       this.nextTime = Math.max(this.nextTime, this.now()) + bytes.length / 48000;
       await this.sleep(Math.max(0, this.nextTime - this.now()) * 1000);
-      // Paced by the wall clock (no usable acknowledgements) and nothing more queued: her audio has ended, whatever the browser reports.
-      if (!this.queue.length && this.playback.phase === 'playing_unacked') this.play('wallclock_done', { at: this.bytesIn });
+      // Paced by the wall clock (no usable acknowledgements) and no more audio queued: her audio has ended, whatever the browser reports.
+      // Text-only entries still queued play nothing (swarm seed echo-gate-trailing-text).
+      if (!this.queue.some(c => c.bytes.length) && this.playback.phase === 'playing_unacked') this.play('wallclock_done', { at: this.bytesIn });
     }
   }
 

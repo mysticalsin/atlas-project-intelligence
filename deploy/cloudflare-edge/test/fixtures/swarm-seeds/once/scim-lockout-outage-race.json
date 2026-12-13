@@ -1,0 +1,8 @@
+{
+  "area": "scim",
+  "kind": "lockout",
+  "found": "main 5974738, test \"L2\"",
+  "invariant": "A person last known on this isolate to be deprovisioned stays blocked when the store cannot answer.",
+  "counterexample": "A check starts after the TTL, the deprovision is acknowledged on this isolate while it runs, then the store call fails: the fallback used the verdict read before the call (none) and answered 'not deprovisioned'.",
+  "input": [["tick", 60001], ["req"], ["write", true], ["note"], ["fail"], ["req"]]
+}

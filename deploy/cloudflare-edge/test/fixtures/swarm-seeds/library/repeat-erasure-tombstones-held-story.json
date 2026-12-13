@@ -1,0 +1,7 @@
+{
+ "finding": "A second erasure request added a duplicate pending DPO hold for a story already held; for a story published by an admin bypass (withdrawn by the first hold, validation status admin_bypass) the second request tombstoned it on the spot while the first DPO hold still pointed at it.",
+ "invariant": "one pending hold per story, and an erasure hold is the DPO's to decide",
+ "seed": null,
+ "case": null,
+ "ops": [{"op":"create","uk":"A","localId":"p0","v":0,"dt":1},{"op":"rate","uk":"A","s":0,"good":true,"dt":1},{"op":"adminPublish","uk":"D","s":0,"test":false,"dt":1},{"op":"erase","uk":"A","dt":1},{"op":"erase","uk":"A","dt":1}]
+}

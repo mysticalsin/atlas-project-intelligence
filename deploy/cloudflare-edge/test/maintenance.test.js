@@ -25,16 +25,22 @@ test('ensureAlarm is idempotent: one pending alarm, set once, moved earlier only
   assert.equal(await maintenance.ensureAlarm({}, { now: 1000 }), false, 'no alarm API: nothing to set');
 });
 
+// DC-6: runDue stops starting jobs once a wall-clock slice budget is spent, so on a busy machine one alarm may leave jobs for the next.
+// The idempotency below must not depend on how fast the machine is: it runs with a frozen clock and with one that moves 500 ms a reading
+// (the contention that left a job at runs=0), and alarms repeat until every job has run once.
 test('ensureAll is idempotent: the cron calling it daily never duplicates or re-queues a job', async () => {
-  const { lib } = await build({ stories: 20, audit: 20 });
-  maintenance.ensureAll(lib, SYSTEM, { now: '2026-12-09T00:00:00.000Z' });
-  const first = maintenance.status(lib);
-  assert.deepEqual(first.map(j => j.name).sort(), [...maintenance.ORDER].sort());
-  await maintenance.runDue(lib, { budget: BUDGET, now: Date.parse('2026-12-09T00:00:00.000Z'), env: {} });
-  const mid = maintenance.status(lib);
-  maintenance.ensureAll(lib, SYSTEM, { now: '2026-12-09T05:00:00.000Z' });
-  assert.deepEqual(maintenance.status(lib), mid, 'an ensure after a run changes nothing');
-  assert.ok(mid.every(j => j.runs >= 1 && Date.parse(j.nextAt) > Date.parse('2026-12-09T00:00:00.000Z')));
+  const T0 = Date.parse('2026-12-09T00:00:00.000Z');
+  for (const [label, clock] of [['frozen clock', () => 0], ['slow clock', (c => () => (c += 500))(0)]]) {
+    const { lib } = await build({ stories: 20, audit: 20 });
+    maintenance.ensureAll(lib, SYSTEM, { now: '2026-12-09T00:00:00.000Z' });
+    const first = maintenance.status(lib);
+    assert.deepEqual(first.map(j => j.name).sort(), [...maintenance.ORDER].sort());
+    for (let i = 0; i <= maintenance.ORDER.length && maintenance.status(lib).some(j => j.runs < 1); i++) await maintenance.runDue(lib, { budget: BUDGET, now: T0, env: {}, clock });
+    const mid = maintenance.status(lib);
+    maintenance.ensureAll(lib, SYSTEM, { now: '2026-12-09T05:00:00.000Z' });
+    assert.deepEqual(maintenance.status(lib), mid, label + ': an ensure after a run changes nothing');
+    assert.ok(mid.every(j => j.runs >= 1 && Date.parse(j.nextAt) > T0), label + ': ' + JSON.stringify(mid.map(j => [j.name, j.runs])));
+  }
 });
 
 test('route in alarm mode only enqueues: no work inline, one alarm, a second call changes nothing', async () => {

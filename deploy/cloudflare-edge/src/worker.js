@@ -76,6 +76,10 @@ export class Interview extends DurableObject {
     const gateCall = op => this.env.VOICE_GATE.get(this.env.VOICE_GATE.idFromName('gate')).fetch(new Request('https://atlas.internal/' + op, { method: 'POST', body: JSON.stringify({ id: leaseId, token: lease }), headers: { 'content-type': 'application/json' } }));
     let beat = null, given = false;
     const giveBack = () => { clearInterval(beat); if (given || !lease || !this.env.VOICE_GATE) return; given = true; this.ctx.waitUntil(gateCall('release').catch(() => {})); };
+    // A connect whose token the gate no longer accepts was superseded by a newer window of this person that reached this object first:
+    // it is refused, never installed over the window that holds the lease (that window's close would give the lease back while this one
+    // ran uncounted). A gate that cannot be reached does not refuse it: the Worker admitted it a moment ago.
+    const current = lease && this.env.VOICE_GATE ? () => gateCall('heartbeat').then(r => r.json()).then(b => b?.ok !== false, () => true) : null;
     const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
@@ -85,7 +89,7 @@ export class Interview extends DurableObject {
       winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
       // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
       sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
-    }), REPLACED);
+    }), REPLACED, current);
     if (!session) { // a newer window connected while this one waited: this one is refused, never a second live interview
       giveBack();
       try { server.send(JSON.stringify({ type: 'error', message: REPLACED, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }

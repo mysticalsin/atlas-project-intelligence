@@ -39,6 +39,10 @@ const CONSENT_KINDS = ['spokenAsk', 'jevRating'];
 const ensured = new WeakSet();
 const COLLAPSED = `CREATE TABLE IF NOT EXISTS profile_collapsed (
   id INTEGER PRIMARY KEY, subject TEXT NOT NULL, tenant TEXT NOT NULL, reason TEXT NOT NULL)`;
+// swarm/once: the answer of each part of a staged import, so a part delivered twice (a pusher retry after a timeout, two copies at once) is
+// staged and counted once. Counts, row numbers and fixed reasons only (never a row value); kept only while the batch is staged.
+const PARTS = `CREATE TABLE IF NOT EXISTS directory_import_parts (
+  batch TEXT NOT NULL, tenant TEXT NOT NULL, part INTEGER NOT NULL, accepted INTEGER NOT NULL, rejected TEXT NOT NULL, PRIMARY KEY (batch, tenant, part))`;
 // JavaScript trim removes every Unicode whitespace character, including tab. toLowerCase is the Unicode
 // default case conversion. Writers store this fold. SQLite lower() folds ASCII only, and SQLite trim()
 // removes the space character only, so the profile match does not use either.
@@ -68,19 +72,8 @@ function profileRows(lib) {
 }
 // The one subject and tenant match. Export, erasure, read and write all use it. A blank tenant is not a match
 // for a verified tenant. Rows are newest parsed updated_at, then greatest rowid.
-// A scan that selects for many subjects reads both tables once with profileIndex and passes it as `index`.
-// The rows, the folds and the order are the ones the unindexed call uses, so the answer is the same.
-export function profileIndex(lib) {
-  const bySubject = new Map(), collapsedBySubject = new Map();
-  const put = (map, row) => {
-    const key = profileFold(row.subject);
-    const list = map.get(key);
-    if (list) list.push(row); else map.set(key, [row]);
-  };
-  for (const row of profileRows(lib)) put(bySubject, row);
-  if (tableExists(lib, 'profile_collapsed')) for (const row of lib.rows('SELECT id, subject, tenant, reason FROM profile_collapsed')) put(collapsedBySubject, row);
-  return { bySubject, collapsedBySubject, hasCollapsed: tableExists(lib, 'profile_collapsed') };
-}
+// A caller that already holds the rows can pass them as `index` ({ bySubject, collapsedBySubject, hasCollapsed }, keyed by profileFold(subject));
+// the folds and the order are the ones the unindexed call uses, so the answer is the same.
 export function profileSelection(lib, subject, tenant, index = null) {
   const wantSubject = profileFold(subject);
   const wantTenant = profileFold(tenant);
@@ -250,6 +243,7 @@ export function ensure(lib) {
       if (!tableExists(lib, 'directory')) lib.exec(DIRECTORY_V2.replace('directory_v2', 'directory'));
       if (!tableExists(lib, 'directory_imports')) lib.exec(IMPORTS_V2.replace('directory_imports_v2', 'directory_imports'));
       lib.exec(COLLAPSED);
+      lib.exec(PARTS);
       addEntraOid(lib);
     });
     ensured.add(lib);
@@ -260,7 +254,7 @@ export function ensure(lib) {
     migrateDirectory(lib);
     lib.log('profile', 'atlas', 'profile rebuild', 'profiles');
   });
-  lib.schema(() => { for (const q of SCHEMA) lib.exec(q); addEntraOid(lib); });
+  lib.schema(() => { for (const q of SCHEMA) lib.exec(q); lib.exec(PARTS); addEntraOid(lib); });
   ensured.add(lib);
 }
 
@@ -647,26 +641,58 @@ function importPart(lib, env, user, body, source) {
   if (!verdict.ok) { const err = fail(409, 'The audit chain is tampered.'); err.code = verdict.reason; throw err; }
   let imp = lib.rows('SELECT * FROM directory_imports WHERE batch = ? AND lower(COALESCE(tenant, \'\')) = ?', batch, tenant)[0];
   if (imp && (imp.state !== 'staged' || imp.source !== source)) throw fail(409, 'This import batch is already finished.');
+  // swarm/once: a final part numbered n applies only once parts 1..n-1 of its batch have arrived. A lost part, or one still in flight from a
+  // pusher that sends in parallel, would otherwise remove its people silently (up to the 20% the shrink guard lets through). Nothing is
+  // staged or applied; the sender delivers the missing parts, then the final part again.
+  // swarm/once round 2: a staged batch whose counts exceed what its receipts account for lost receipts while staging (a tenant move does not
+  // copy directory_import_parts; a batch staged before the deploy that added them has none). Its staged rows cannot be told apart by part, so
+  // resending a named part would count it twice: the batch is staged again from nothing and every earlier part is named.
+  if (final && part > 1) {
+    const receipts = lib.rows('SELECT part, accepted, rejected FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, tenant);
+    const have = new Set(receipts.filter(r => Number(r.part) < part).map(r => Number(r.part)));
+    let missing = Array.from({ length: part - 1 }, (_, i) => i + 1).filter(n => !have.has(n));
+    if (missing.length) {
+      const counted = imp ? Number(imp.rows) + Number(imp.rejected) : 0;
+      const receipted = receipts.reduce((sum, r) => sum + Number(r.accepted) + JSON.parse(r.rejected).length, 0);
+      if (counted > receipted) {
+        lib.recorded(() => {
+          lib.exec("DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", 'staged:' + batch, tenant);
+          lib.exec('DELETE FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, tenant);
+          lib.exec("UPDATE directory_imports SET rows = 0, rejected = 0 WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", batch, tenant);
+          lib.log('directory', user.email, 'directory_import', `${source}: staged parts restaged, their receipts were missing`);
+        });
+        missing = Array.from({ length: part - 1 }, (_, i) => i + 1);
+      }
+      const err = fail(409, `This batch is missing part ${missing.join(', ')}. Send the missing parts, then the final part again.`); err.code = 'PARTS_MISSING'; throw err;
+    }
+  }
   const stage = 'staged:' + batch, production = env.DATA_MODE === 'production';
   const done = lib.recorded(() => {
     if (!imp) {
       lib.exec("INSERT INTO directory_imports (batch, tenant, source, by, started_at, finished_at, rows, rejected, state) VALUES (?, ?, ?, ?, ?, '', 0, 0, 'staged')", batch, tenant, source, user.email, now);
       imp = { rows: 0, rejected: 0 };
     }
-    const offset = imp.rows + imp.rejected, rejected = [];
-    let accepted = 0;
-    rows.forEach((raw, i) => {
-      const r = cleanRow(raw, production);
-      if (r.reason) { rejected.push({ row: offset + i + 1, reason: r.reason }); return; }
-      const x = r.row; accepted++;
-      lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        x.key, stage, x.name, x.given_name, x.title, x.manager_name, x.manager_email, batch, now, tenant);
-    });
-    lib.exec('UPDATE directory_imports SET rows = rows + ?, rejected = rejected + ? WHERE batch = ? AND lower(COALESCE(tenant, \'\')) = ?', accepted, rejected.length, batch, tenant);
+    // swarm/once: a part already staged in this batch is not staged or counted again; its first answer is the answer (row numbers included).
+    const seen = lib.rows('SELECT accepted, rejected FROM directory_import_parts WHERE batch = ? AND tenant = ? AND part = ?', batch, tenant, part)[0];
+    let accepted = 0, rejected = [];
+    if (seen) { accepted = Number(seen.accepted); rejected = JSON.parse(seen.rejected); }
+    else {
+      const offset = imp.rows + imp.rejected;
+      rows.forEach((raw, i) => {
+        const r = cleanRow(raw, production);
+        if (r.reason) { rejected.push({ row: offset + i + 1, reason: r.reason }); return; }
+        const x = r.row; accepted++;
+        lib.exec(`INSERT OR REPLACE INTO directory (key, source, name, given_name, title, manager_name, manager_email, batch, fetched_at, tenant) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          x.key, stage, x.name, x.given_name, x.title, x.manager_name, x.manager_email, batch, now, tenant);
+      });
+      lib.exec('UPDATE directory_imports SET rows = rows + ?, rejected = rejected + ? WHERE batch = ? AND lower(COALESCE(tenant, \'\')) = ?', accepted, rejected.length, batch, tenant);
+      lib.exec('INSERT INTO directory_import_parts (batch, tenant, part, accepted, rejected) VALUES (?, ?, ?, ?, ?)', batch, tenant, part, accepted, JSON.stringify(rejected));
+    }
     if (!final) {
-      lib.log('directory', user.email, 'directory_import', `${source}: staged part ${part}, ${accepted} rows, ${rejected.length} rejected`);
+      if (!seen) lib.log('directory', user.email, 'directory_import', `${source}: staged part ${part}, ${accepted} rows, ${rejected.length} rejected`);
       return { accepted, rejected };
     }
+    const settled = () => lib.exec('DELETE FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, tenant); // the batch is finished
     const count = s => lib.rows("SELECT COUNT(*) AS n FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ? AND batch != 'pull'", s, tenant)[0].n;
     const from = count(source), to = count(stage);
     const total = lib.rows('SELECT rows, rejected FROM directory_imports WHERE batch = ? AND lower(COALESCE(tenant, \'\')) = ?', batch, tenant)[0];
@@ -674,12 +700,14 @@ function importPart(lib, env, user, body, source) {
     if (to < 0.8 * from && !(b.confirmShrink === true && user.role !== 'system')) {
       lib.exec("DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", stage, tenant);
       lib.exec("UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", now, batch, tenant);
+      settled();
       lib.log('directory', user.email, 'directory_import refused', `${source}: ${to} rows would replace ${from}`);
       return { shrink: true, from, to };
     }
     lib.exec("DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", source, tenant);
     lib.exec("UPDATE directory SET source = ? WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", source, stage, tenant);
     lib.exec("UPDATE directory_imports SET state = 'applied', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", now, batch, tenant);
+    settled();
     lib.log('directory', user.email, 'directory_import', `${source}: ${to} rows, ${total.rejected} rejected, replaced ${from}`);
     return { accepted, rejected, replaced: { from, to } };
   });
@@ -761,6 +789,7 @@ export function daily(lib, now = lib.now(), user = {}) {
     for (const batch of staged) {
       lib.exec("DELETE FROM directory WHERE source = ? AND lower(COALESCE(tenant, '')) = ?", 'staged:' + batch, scope);
       lib.exec("UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE batch = ? AND lower(COALESCE(tenant, '')) = ?", now, batch, scope);
+      lib.exec('DELETE FROM directory_import_parts WHERE batch = ? AND tenant = ?', batch, scope);
     }
   });
   return Object.fromEntries(Object.entries({ profilesPurged: profiles, dnaCachePurged: cache, graphCachePurged: graphCache, stagedImportsPurged: staged.length }).filter(([, v]) => v));
@@ -824,6 +853,7 @@ export async function routes(ctx) {
       return lib.recorded(() => {
         lib.exec("DELETE FROM directory WHERE lower(COALESCE(tenant, '')) = ?", tenant);
         lib.exec("UPDATE directory_imports SET state = 'refused', finished_at = ? WHERE state = 'staged' AND lower(COALESCE(tenant, '')) = ?", lib.now(), tenant);
+        lib.exec('DELETE FROM directory_import_parts WHERE tenant = ?', tenant);
         lib.log('directory', user.email, 'directory cleared', `${cleared} rows`);
         return { body: { cleared } };
       });

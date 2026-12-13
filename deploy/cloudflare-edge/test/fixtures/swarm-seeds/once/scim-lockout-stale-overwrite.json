@@ -1,0 +1,8 @@
+{
+  "area": "scim",
+  "kind": "lockout",
+  "found": "main 5974738, test \"L1 counterexample\"",
+  "invariant": "A SCIM write handled by an isolate refreshes that isolate's lockout verdict at once (src/scim.js contract).",
+  "counterexample": "A page request's lockout check reads 'active' from the store; the deprovision PATCH lands on the same isolate (noteVerdict blocked); the check then answers 'not deprovisioned' and overwrites the fresher verdict, so the next request within 60 s lets the leaver in.",
+  "input": [["req"], ["read"], ["write", true], ["note"], ["answer"], ["tick", 1000], ["req"]]
+}

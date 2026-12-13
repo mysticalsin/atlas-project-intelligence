@@ -1,0 +1,7 @@
+{
+ "finding": "A story held for the DPO after its owner's erasure request (withdrawn, erasure_pending_review) could be reinstated by any reviewer or admin, straight back to published, bypassing the DPO.",
+ "invariant": "an erasure hold is the DPO's to decide: no reinstate, no merge, no return to eligibility",
+ "seed": 2,
+ "case": 18,
+ "ops": [{"op":"create","uk":"B","localId":"p1","v":0,"dt":0},{"op":"create","uk":"B","localId":"p0","v":2,"dt":1},{"op":"create","uk":"A","localId":"p2","v":0,"dt":1},{"op":"adminPublish","uk":"D","s":59,"test":false,"dt":1},{"op":"rate","uk":"MR","s":62,"good":true,"dt":0},{"op":"erase","uk":"A","dt":0}]
+}

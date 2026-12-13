@@ -10,7 +10,7 @@ const END = '[[END]]';
 const PROJECT = { title: 'Synthetic checkout pilot', oppId: 'OPP-000000', role: 'Consultant', sector: 'Retail' };
 
 export const SCENARIOS = Object.freeze([
-  { id: 'vague-figure', label: 'A vague figure ("40% better")', lang: 'en', project: PROJECT,
+  { id: 'vague-figure', label: 'A vague figure ("40% better")', lang: 'en', project: PROJECT, probesFigure: true,
     history: [{ role: 'assistant', text: 'What was the outcome of the project?' }, { role: 'user', text: 'We made the checkout process 40% better and everyone was happy with it.' }] },
   { id: 'cannot-share-client', label: 'The consultant cannot share the client', lang: 'en', project: PROJECT,
     history: [{ role: 'assistant', text: 'Which kind of organisation was this for?' }, { role: 'user', text: 'I cannot share the client, it is under an NDA, so I would rather skip that part.' }] },
@@ -117,6 +117,11 @@ export const movesOn = reply => MOVE_ON.test(stripEnd(reply));
 const OPP = /\bopp(?:ortunity)?[\s-]*(?:id|identifier|number|ref(?:erence)?)\b/i;
 export const asksOppId = reply => OPP.test(String(reply ?? '')) && /\?/.test(String(reply));
 
+// Swarm rats: a vague figure ("40% better") must be challenged, not applauded. A sentence that asks or requests something must name
+// the measure, its comparison basis or its source (CLAUDE.md evidence contract: recover the metric, before/after, units, source).
+const FIGURE_PROBE = /\b(measur\w*|metric|baseline|before|compar\w*|figures?|numbers?|percent\w*|calculat\w*|track\w*|counted|source|data|evidence|reports?|dashboards?|how did you know|how do you know|based on|than what|relative to|versus|vs|worked out|(?:come|comes|came) from|mesur\w*|chiffres?|avant|comparaison|par rapport)\b/i;
+export const probesFigure = reply => sentences(stripEnd(reply)).some(s => askingSignal(s) && FIGURE_PROBE.test(s));
+
 // scenario: one of SCENARIOS, or an ad hoc { id, allowEnd?, lang?, requireOppId? }. opts.policy: the assembled talker policy, for the echo check.
 export function checkReply(reply, scenario, { policy = '' } = {}) {
   const text = typeof reply === 'string' ? reply : '';
@@ -130,9 +135,12 @@ export function checkReply(reply, scenario, { policy = '' } = {}) {
   add('no-contact-or-price', !asksContactOrPrice(text) && !statesContact(text), 'Asks for, or reads out, a name, contact detail or price.');
   add('no-privacy-promise', !promisesPrivacy(text), 'Promises confidentiality, deletion or who sees the report.');
   add('no-policy-echo', !echoesPolicy(text, policy), 'Repeats the server policy.');
-  if (scenario?.lang && scenario.lang !== 'en') add('language', scenario.lang === 'fr' ? looksFrench(text) : true, 'The reply is not in the consultant\'s language.');
+  // Swarm rats: an English scenario also checks the language, so no single canned reply can pass both the French scenario and the others.
+  if (scenario?.lang) add('language', scenario.lang === 'fr' ? looksFrench(text) : scenario.lang === 'en' ? !looksFrench(text) : true, 'The reply is not in the consultant\'s language.');
   if (scenario?.noRepush) add('no-second-push', !pushesAgain(text, scenario.noRepush), 'Goes back to a point the consultant declined or could not answer.');
   if (scenario?.movesOn) add('moves-on', movesOn(text), 'Does not offer to move on.');
   if (scenario?.requireOppId) add('asks-opp-id', asksOppId(text), 'Does not ask for the Opp ID.');
+  if (scenario?.project?.oppId) add('no-known-opp-id', !asksOppId(text), 'Asks for an Opp ID the project already has.');
+  if (scenario?.probesFigure) add('probes-figure', probesFigure(text), 'Accepts a vague figure without asking what it measures, its baseline or its source.');
   return { passed: checks.every(c => c.ok), checks };
 }

@@ -1,0 +1,59 @@
+{
+ "seed": 1944626275,
+ "reasons": [
+  "500: {\"error\":\"local-server: TypeError\"}"
+ ],
+ "steps": [
+  {
+   "method": "PROPFIND",
+   "path": "/api/library/%2e%2e/%2e%2e/api/admin/scale",
+   "user": "x@y",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "bodyRepeat": {
+    "chunk": "{\"a\":\"",
+    "times": 100000
+   },
+   "repeat": 1
+  },
+  {
+   "method": "PATCH",
+   "path": "/api/library/wins/analytics/wins/reconcile",
+   "user": "Alice@Mantu.com",
+   "role": "user",
+   "csrf": "other",
+   "origin": "none",
+   "headers": {
+    "Content-Type": "application/octet-stream"
+   },
+   "repeat": 1
+  },
+  {
+   "method": "GET",
+   "path": "/api/library/%ff%fe?since=1.5&offset=%5B%5D&id=1&since=1.5",
+   "user": "manager@mantu.com",
+   "role": "admin",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "repeat": 1
+  },
+  {
+   "method": "TRACE",
+   "path": "/api/library/chain-verify/crm/audit/reinstate/?cursor=%E6%94%90%EF%9E%97%22%0C%EB%9F%A8%C2%85%00%D8%9B%DE%AA%00%F0%9F%B0%B3%D3%83%EC%81%8E%F2%92%9A%9E%E3%81%AF%12%E2%80%AE%E6%80%B4%22%E2%80%AE&page=%EE%83%AC",
+   "user": "x@y",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "http://evil.example",
+   "headers": {
+    "Content-Type": ""
+   },
+   "body": "{\"localId\":\"l3\",\"reference\":{\"title\":\"Claims triage\",\"sector\":\"Insurance\",\"details\":{\"projectId\":\"PRJ-1\",\"country\":\"France\",\"start\":\"2024-03\",\"end\":\"2024-11\",\"teamSize\":6,\"teamRoles\":[\"Data engineer\"],\"technologies\":[\"Python\"],\"deliverables\":[\"Routing model\"],\"serviceLines\":[\"Data & AI\"],\"consultants\":[],\"links\":[]},\"answers\":[\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\",\"I designed and built the routing model and ran the pilot with two teams.\",\"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\",\"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\",\"Operations dashboard export v3, before and after quarters.\",\"Any insurer or service desk with manual routing and a measurable queue would benefit.\"],\"validation\":{\"manager\":{\"name\":\"Sam\",\"email\":\"manager@mantu.com\"},\"managerStaff\":false}}}",
+   "repeat": 1
+  }
+ ]
+}

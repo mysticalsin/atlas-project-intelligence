@@ -31,14 +31,6 @@ export function consentText(purpose, mode = 'voice') {
 }
 export const textHash = (purpose, mode = 'voice') => sha256Hex(consentText(purpose, mode));
 
-// What the browser needs to draw the consent dialog (wording, which toggles are required) and to link the notice. Part of /api/bootstrap.
-export function bootstrapView() {
-  const t = PRIVACY.toggles;
-  return { version: NOTICE_VERSION, noticeUrl: '/privacy', special: PRIVACY.special_category_sentence,
-    toggles: Object.fromEntries(Object.entries(t).map(([k, v]) => [k, { required: v.required, text: v.text, ...(v.text_mode_text ? { textModeText: v.text_mode_text } : {}) }])),
-    profileConsents: Object.fromEntries(Object.entries(PRIVACY.profile_consents).map(([k, v]) => [k, v.text])) };
-}
-
 // ---- the start message's consent ----
 // raw: true (legacy) or an object with boolean purposes. Returns { purposes: {transcription, draft, checkpoint, memory, notice}, legacy }. A voice interview needs
 // transcription AND draft; a typed one needs only the draft (no microphone, nothing to transcribe). Throws a plain Error for anything else.
@@ -144,10 +136,13 @@ export const subjectHash = subj => sha256Hex('erasure|' + subj).slice(0, 24);
 const SUBJECT = /^[0-9a-f]{16,64}$/;
 export const subjectOf = v => { const s = String(v || '').toLowerCase(); return SUBJECT.test(s) ? s : ''; };
 
+// swarm/once: the latest receipt is the last one recorded (rowid: receipts are append-only and every copy keeps their order), not the one with the
+// latest `at`. `at` comes from this object's clock, which can step back when the object moves to another machine: ordered by it, a withdrawal
+// recorded a moment "earlier" than the grant before it read as granted, and the next grant was then deduplicated away with no receipt.
 export function stateFromReceipts(lib, subject) {
   ensure(lib);
   const out = {};
-  for (const r of lib.rows('SELECT purpose, granted, notice_version, at, channel FROM consent_receipts WHERE subject = ? ORDER BY at, rowid', subject)) out[r.purpose] = { granted: r.granted === 1, version: r.notice_version, at: r.at, channel: r.channel };
+  for (const r of lib.rows('SELECT purpose, granted, notice_version, at, channel FROM consent_receipts WHERE subject = ? ORDER BY rowid', subject)) out[r.purpose] = { granted: r.granted === 1, version: r.notice_version, at: r.at, channel: r.channel };
   return out;
 }
 
@@ -181,7 +176,7 @@ export function recordReceipts(lib, subject, items, { channel = 'api', now = lib
     return { recorded: out, state: latest };
   });
 }
-export const receiptsOf = (lib, subject) => { ensure(lib); return lib.rows('SELECT id, purpose, granted, notice_version AS noticeVersion, text_sha256 AS textSha256, at, channel FROM consent_receipts WHERE subject = ? ORDER BY at, rowid', subject).map(r => ({ ...r, granted: r.granted === 1 })); };
+export const receiptsOf = (lib, subject) => { ensure(lib); return lib.rows('SELECT id, purpose, granted, notice_version AS noticeVersion, text_sha256 AS textSha256, at, channel FROM consent_receipts WHERE subject = ? ORDER BY rowid', subject).map(r => ({ ...r, granted: r.granted === 1 })); };
 
 // ---- restriction and objection flags (keyed by the library identity, like the references they govern) ----
 const flagsRow = (lib, email) => { ensure(lib); return lib.rows('SELECT * FROM privacy_flags WHERE subject = ?', String(email || ''))[0] || null; };
@@ -221,7 +216,6 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 const period = c => (c.hours ? c.hours + ' hours' : c.days + ' days');
 const ACTION = { delete: 'deleted', erase_content: 'content erased', pseudonymise: 'pseudonymised', platform: 'handled by the platform', forget: 'forgotten' };
 export function retentionRows(retention) { return retention.categories.map(c => ({ category: c.label, period: period(c), from: c.from, action: ACTION[c.action] || c.action, status: c.status })); }
-export function noticeData(retention) { return { version: NOTICE_VERSION, status: PRIVACY.status, ...PRIVACY.notice, retention: retentionRows(retention) }; }
 export function renderNoticeHtml(retention) {
   const n = PRIVACY.notice, rows = retentionRows(retention);
   const sections = n.sections.map(s => `<section id="${esc(s.id)}"><h2>${esc(s.title)}</h2>${s.paragraphs.map(p => `<p>${esc(p)}</p>`).join('')}${s.id === 'retention'

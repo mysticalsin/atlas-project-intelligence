@@ -71,6 +71,8 @@ export const NOT_COPIED = Object.freeze({
   migration_state: 'The migration tool\'s own state (read-only flag, seal).', migration_runs: 'The migration tool\'s own state.',
   ai_keys: 'ATL-130: AI provider keys of the operator tenant, encrypted with AAD bound to that tenant. They never travel; an admin of the operator tenant enters them again after a move.',
   ai_live_tickets: 'ATL-130: used live showcase ticket nonces, kept only until they expire (60 s). Nothing to carry over: an old ticket is never valid again.',
+  directory_import_parts: 'swarm/once: the answer of each part of a directory import that is still staging (counts, row numbers, fixed reasons). It is dropped when the batch is applied or refused; a push staging during the move is refused by the read-only source and sent again. A batch staged before the move arrives without them: its final part restages it and names every earlier part (src/profile.js), so nothing is counted twice.',
+  bid_crm_claims: 'swarm/once: the send lock of an approved CRM note (bid id, digest, random token, time), held for minutes. The source is read-only during the copy, so no send can take a lock there; the recorded send (bids.crm_sent_digest) travels with the bid.',
 });
 
 export const DDL = Object.freeze([
