@@ -60,3 +60,9 @@ test('no empty or comment-only string is ever handed to node:sqlite prepare', as
   } finally { DatabaseSync.prototype.prepare = real; }
   assert.deepEqual(seen, []);
 });
+
+test('Cursor #27 SQL_EMPTY is a client error (400), not a server error', () => {
+  for (const sql of NOISE) assert.throws(() => sqliteRemainder(sql), { code: 'SQL_EMPTY', status: 400 }, JSON.stringify(sql));
+  const { lib } = seeded();
+  assert.throws(() => lib.exec(' ; '), e => e.code === 'SQL_EMPTY' && e.status === 400);
+});

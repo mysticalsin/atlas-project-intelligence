@@ -4,7 +4,7 @@
 // isolate where node:sqlite is absent it returns null, and Library then refuses
 // a semicolon that still has SQL after it.
 import { slice, textOf } from './primordials.js';
-const emptyError = () => Object.assign(new Error('This input prepares no statement.'), { status: 500, code: 'SQL_EMPTY' });
+const emptyError = () => Object.assign(new Error('This input prepares no statement.'), { status: 400, code: 'SQL_EMPTY' });
 // True when sqlite3_prepare_v2 would compile nothing: whitespace, semicolons and comments only. A NUL ends the
 // C string, so the prefix before it is all SQLite reads. A later verb, even after a leading semicolon, is not this.
 export function preparesNoStatement(text) {
