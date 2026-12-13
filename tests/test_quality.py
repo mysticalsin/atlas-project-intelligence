@@ -26,6 +26,21 @@ def test_candidate_provenance_not_verification():
 def test_invented_or_changed_quote_rejected(quote):
  l=InterviewLedger();l.add_transcript('u1','We saved 40%.')
  with pytest.raises(ValueError):candidate(l,quote=quote)
+@pytest.mark.parametrize('measurement,gaps',[
+ ('Before it felt slow and after 2 or 3 months it seemed accurate to the steam crew, a real opportunity.',['measure','unit','population']),
+ ('Before it felt slow; meanwhile after 2 or 3 months of secondary chats, the teammates liked it.',['measure','unit','population']),
+ ('Median time before was 9 and after the pilot 5, in 2026 for the claims team; the team r\u00e9unit weekly',['unit']),
+ ('Median time before was \u0669 days and afterwards \u0665 days in 2026 for the claims team.',['before/after']),
+ ('Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.',[]),
+ # IPA, Vietnamese and decomposed accents join a word; no case folding of the letter class (JavaScript i folded ə into it)
+ ('Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ.',['unit']),
+ ('MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.',[]),
+])
+def test_measurement_cues_are_whole_latin_words(measurement,gaps):
+ """Swarm rats: cues inside or at the start of longer words are not a measurement basis. Parity: ledger.js (parity.vectors.json)."""
+ l=InterviewLedger();l.add_transcript('u1','Throughput went up 40% across the board.');l.add_transcript('u2',measurement)
+ candidate(l,quote='Throughput went up 40% across the board.');s=candidate(l,field='measurement',quote=measurement,ident='u2')
+ assert s['measurement_gaps']==gaps and (s['story_route']=='quantified candidate')==(gaps==[])
 def test_quote_inside_a_word_is_not_an_excerpt():
  l=InterviewLedger();l.add_transcript('u1','The account was closed after the handover to the team.')
  with pytest.raises(ValueError):candidate(l,quote='count')
