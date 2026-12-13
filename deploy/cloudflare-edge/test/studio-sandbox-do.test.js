@@ -62,3 +62,16 @@ test('ATL-68: no draft header is the unchanged path: the published runtime is as
   assert.ok(w.library.calls.some(c => c.path === '/api/library/studio/runtime'));
   assert.ok(w.session()); assert.notEqual(w.session().configSource, 'draft');
 });
+
+// ATL-68 review: a sandbox interview is about a synthetic project. It must not read the tenant's real win-loop library (story gaps, win hint).
+test('ATL-68 review: a sandbox session is given no win hint and no gap resolver; a real interview keeps both', async () => {
+  const draft = await draftOf();
+  const w = world({ library: fakeLibrary({ drafts: { [DRAFT]: draft } }) });
+  await w.connect(STUDIO); await w.settle();
+  const s = w.session();
+  assert.equal(s.configSource, 'draft');
+  assert.equal(s.winHint, null, 'no win hint from the tenant library'); assert.equal(s.gaps, null, 'no gap resolver for the tenant library');
+  const real = world({ library: fakeLibrary() });
+  await real.connect({}); await real.settle();
+  assert.equal(typeof real.session().winHint, 'function'); assert.equal(typeof real.session().gaps, 'function');
+});

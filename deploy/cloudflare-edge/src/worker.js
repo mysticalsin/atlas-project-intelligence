@@ -114,8 +114,9 @@ export class Interview extends DurableObject {
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
       ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: studioDraft ? request.headers.get('x-atlas-studio-consultant') !== '1' : request.headers.get('x-atlas-admin') === '1', memory: studioDraft ? null : memory, interaction, sandbox: !!studioDraft,
       metric: (name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })),
-      gaps: this.env.LIBRARY ? id => resolveForInterview(this.env, identity, id) : null,
-      winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
+      // A Studio sandbox interview is about a synthetic project: it never reads the tenant's real win-loop library (gaps, win hint).
+      gaps: this.env.LIBRARY && !studioDraft ? id => resolveForInterview(this.env, identity, id) : null,
+      winHint: this.env.LIBRARY && !studioDraft ? () => fetchWinHint(this.env, identity) : null,
       // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
       sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
     }), REPLACED, current);
