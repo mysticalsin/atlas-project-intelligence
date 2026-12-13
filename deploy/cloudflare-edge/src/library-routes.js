@@ -49,8 +49,18 @@ export function acceptedSubjectDelete(method, pathname) {
 
 // Errors with a status are the caller's refusals (answered as is). Anything else is logged as internal_error: its class and a stack
 // fingerprint only, never the message (it can hold client data). `e` may be null or undefined (`throw null`).
+// SQLite throws these with no HTTP status. A lock is temporary and a unique key is a conflict: neither is an internal error.
+// ERR_SQLITE_ERROR is both, so the message and errcode decide. Anything else stays 500.
+function sqliteRefusal(e) {
+  const message = String(e?.message || ''), code = String(e?.code || ''), errcode = Number(e?.errcode);
+  if (/database is locked/i.test(message) || code === 'SQLITE_BUSY' || code === 'ERR_SQLITE_BUSY' || errcode === 5) return { status: 503, body: { error: 'The library is temporarily unavailable.', code: 'SQLITE_BUSY' } };
+  if (/unique constraint failed/i.test(message) || code === 'SQLITE_CONSTRAINT_UNIQUE' || errcode === 2067) return { status: 409, body: { error: 'That reference conflicts with one already stored.', code: 'SQLITE_CONSTRAINT' } };
+  return null;
+}
 async function failed(e, request, url, env, log) {
   if (e?.status) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
+  const refused = sqliteRefusal(e);
+  if (refused) return json(refused.body, refused.status);
   await secEvent(env, 'internal_error', { route: url.pathname, method: request.method, status: 500, reason: errorReason(e), fp: errorFingerprint(e), ray: request.headers.get('cf-ray') || '' }, log);
   return json({ error: 'The library could not complete that request.' }, 500);
 }
