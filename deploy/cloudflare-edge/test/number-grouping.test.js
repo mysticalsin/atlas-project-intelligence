@@ -38,3 +38,9 @@ test('a slide keeps a thousands restatement and drops a different figure', () =>
   const decimal = parseSlides(slide('12,5'), 'The wait was 12.5 minutes.');
   assert.equal(decimal.sections[0].bullets[0].text, 'The queue handled 12,5 tickets.');
 });
+
+test('a leading zero is never a thousands group: 0,125 stays a decimal', () => {
+  assert.deepEqual(numbersIn('0,125'), ['0.125']);
+  assert.deepEqual(numbersIn('rate 0,125 per ticket'), ['0.125']);
+  assert.notEqual(parseSlides(slide('0,125'), 'The rate was 0.125 per ticket.'), null);
+});
