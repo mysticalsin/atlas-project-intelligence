@@ -59,12 +59,12 @@ summary: one or two sentences.`;
 
 // The leading name of a contact typed with a role or address: "Jane Doe (Head of Claims)", "Dupont, CFO",
 // "Max Roe <max@x.example>", "Jane Doe - Claims" -> the text before the first ( [ < , ; | / – — " - " or email.
-// The two slashes in http:// and https:// are not that cut: a web address is not a person's name, and the
-// scheme alone must not become one. '' when nothing is cut. NFC, whitespace collapsed.
+// The two slashes right after a scheme (http://, https://) are not that cut: a web address is not a person's name,
+// and the scheme alone must not become one. Any other slash, doubled or not, still ends the name ("Jane Doe // Acme"). '' when nothing is cut. NFC, whitespace collapsed.
 export function contactLead(contact) {
   const s = String(contact || '').normalize('NFC').replace(/\s+/g, ' ').trim();
   if (!s) return '';
-  const at = s.search(/\s*(?:[([<,;|–—]| - |\S*@|https?:\/\/|(?<!:)(?<!\/)\/(?!\/))/iu);
+  const at = s.search(/\s*(?:[([<,;|–—]| - |\S*@|https?:\/\/|(?<!:)(?<!:\/)\/)/iu);
   if (at <= 0) return '';
   const lead = s.slice(0, at).trim();
   if (!lead || /^https?:?$/i.test(lead)) return '';

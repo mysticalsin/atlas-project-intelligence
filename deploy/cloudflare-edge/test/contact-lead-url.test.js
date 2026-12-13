@@ -20,6 +20,10 @@ test('a role, an email, and a slash between names still end the leading name', (
   assert.equal(contactLead('Max Roe <max@x.example>'), 'Max Roe');
   assert.equal(contactLead('Jane Doe - Claims'), 'Jane Doe');
   assert.equal(contactLead('Ada/Lovelace (PO)'), 'Ada');
+  // Only the // after a URL scheme is skipped: a doubled slash between a name and a company still ends the name.
+  assert.equal(contactLead('Jane Doe // Acme'), 'Jane Doe');
+  assert.equal(contactLead('Jane Doe//Acme'), 'Jane Doe');
+  assert.equal(contactLead('Jane Doe /// Acme'), 'Jane Doe');
   assert.equal(contactLead('Jane Doe'), '');
 });
 
