@@ -97,16 +97,16 @@ function journeyIndexFolds(sql) {
 }
 
 function ensureJourneyIndex(lib) {
-  const row = lib.rows("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'journey_tenant_subject'")[0];
-  if (journeyIndexFolds(row && row.sql)) return;
+  const row = lib.rows("SELECT sql AS ddl FROM sqlite_master WHERE type = 'index' AND name = 'journey_tenant_subject'")[0];
+  if (journeyIndexFolds(row && row.ddl)) return;
   if (!row) lib.exec('CREATE INDEX IF NOT EXISTS journey_tenant_subject ON journey(lower(tenant), lower(subject))');
 }
 
 // Schema can create the index and cannot drop the old one. An existing column index
 // is replaced here, after schema returns, so lower(tenant) stays a search.
 function foldJourneyIndex(lib) {
-  const row = lib.rows("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'journey_tenant_subject'")[0];
-  if (!row || journeyIndexFolds(row.sql)) return;
+  const row = lib.rows("SELECT sql AS ddl FROM sqlite_master WHERE type = 'index' AND name = 'journey_tenant_subject'")[0];
+  if (!row || journeyIndexFolds(row.ddl)) return;
   lib.recorded(() => {
     lib.exec('DROP INDEX journey_tenant_subject');
     lib.exec('CREATE INDEX journey_tenant_subject ON journey(lower(tenant), lower(subject))');
