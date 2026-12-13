@@ -30,3 +30,17 @@ def test_tail_cut_keeps_an_atlas_sentence_labeled():
     assert '\nlease treat ninety' not in text
     assert 'ATLAS: lease treat' not in text
     assert text.endswith('Consultant: ' + fact)
+
+
+def test_tail_cut_inside_a_multi_line_message_labels_every_kept_line():
+    text = transcript([
+        {'role': 'user', 'content': 'H' * 9000},
+        {'role': 'assistant', 'content': 'Question?\n' + 'b' * 15000 + '\nlast interviewer line'},
+        {'role': 'user', 'content': 'V' * 15000},
+    ])
+    assert 'middle of the interview omitted' in text
+    tail = text.split('\n[... middle of the interview omitted ...]\n', 1)[1]
+    assert tail.startswith('ATLAS: b')
+    for line in tail.split('\n'):
+        assert line.startswith('ATLAS: ') or line.startswith('Consultant: '), line[:40]
+    assert 'ATLAS: last interviewer line' in tail

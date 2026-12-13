@@ -21,5 +21,8 @@ HIST = [{'role': 'assistant', 'content': 'What was going on?'}, {'role': 'user',
         {'role': 'assistant', 'content': 'How did you know?'}, {'role': 'user', 'content': 'x' * 30000}]
 out['messages'] = report_messages(HIST, ['ctx', '', '', 'out'], 'Pilot')
 out['history'] = HIST
+# A tail cut inside a multi-line message: every kept line names a speaker. Several lengths move the cut across the branches.
+def multi(n): return [{'role': 'user', 'content': 'H' * 9000}, {'role': 'assistant', 'content': 'Question?\n' + 'b' * n + '\nlast interviewer line'}, {'role': 'user', 'content': 'V' * 15000}]
+out['messages_cases'] = [{'history': h, 'messages': report_messages(h, [''] * 6, 'Pilot')} for h in (multi(n) for n in (14000, 14978, 14990, 15000, 15100))]
 (Path(__file__).parent / 'report.vectors.json').write_text(json.dumps(out, ensure_ascii=False))
 print(len(out['parse']), len(out['marker']))

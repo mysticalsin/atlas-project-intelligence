@@ -78,6 +78,30 @@ def _speaker(line):
     return ''
 
 
+def _owner(transcript, pos):
+    """The speaker of the message whose line contains pos: the last labeled line at or before it."""
+    while True:
+        role = _speaker(transcript[pos:pos + 12])
+        if role:
+            return role
+        if pos == 0:
+            return ''
+        pos = transcript.rfind('\n', 0, pos - 1) + 1
+
+
+def _label_orphans(tail, role):
+    """Label the leading lines of a tail whose message label was cut off, up to the next labeled line."""
+    if not role:
+        return tail
+    lines, orphan = tail.split('\n'), True
+    for i, line in enumerate(lines):
+        if _speaker(line):
+            orphan = False
+        elif orphan and line:
+            lines[i] = role + line
+    return '\n'.join(lines)
+
+
 def _bounded_transcript(transcript):
     """Head and tail of a long interview. Every kept line still names ATLAS or the consultant.
 
@@ -115,7 +139,8 @@ def _bounded_transcript(transcript):
         tail = role + chunk
     else:
         tail = transcript[tail_start:]
-    return head + _OMITTED + tail
+    # A cut inside a multi-line message loses its label: every kept line must still name a speaker.
+    return head + _OMITTED + _label_orphans(tail, _owner(transcript, line_start))
 
 
 def report_messages(history, sections, stage):
