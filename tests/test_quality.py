@@ -32,6 +32,9 @@ def test_invented_or_changed_quote_rejected(quote):
  ('Median time before was 9 and after the pilot 5, in 2026 for the claims team; the team r\u00e9unit weekly',['unit']),
  ('Median time before was \u0669 days and afterwards \u0665 days in 2026 for the claims team.',['before/after']),
  ('Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.',[]),
+ # IPA, Vietnamese and decomposed accents join a word; no case folding of the letter class (JavaScript i folded ə into it)
+ ('Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ.',['unit']),
+ ('MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.',[]),
 ])
 def test_measurement_cues_are_whole_latin_words(measurement,gaps):
  """Swarm rats: cues inside or at the start of longer words are not a measurement basis. Parity: ledger.js (parity.vectors.json)."""

@@ -58,6 +58,14 @@ SCENARIOS = {
    R('c4', D('measurement', 'u4', 'Median time before was ٩ days and afterwards ٥ days in 2026 for the claims team.', supersedes='D-003')), ['inspect'],
    ['t', 'u5', 'Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.'],
    R('c5', D('measurement', 'u5', 'Median cycle time before was 9days and afterwards 5days in 2026 for the claims teams.', supersedes='D-004')), ['inspect']]),
+ # The cue letter class is the same code points in both languages: no case folding (JavaScript's i flag folded "\u0259" and "\u0253"
+ # into it, Python's re.A did not), and IPA letters, Vietnamese letters and combining accents join a word. Upper case still counts.
+ 'cues_latin_letters_without_case_folding': ('Delivery', [
+   ['t', 'u1', 'Throughput went up 40% across the board.'], R('c1', D('outcome', 'u1', 'Throughput went up 40% across the board.')),
+   ['t', 'u2', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.'],
+   R('c2', D('measurement', 'u2', 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.')), ['inspect'],
+   ['t', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.'],
+   R('c3', D('measurement', 'u3', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.', supersedes='D-002')), ['inspect']]),
 }
 
 def run(stage, ops):

@@ -12,11 +12,12 @@ const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const fail = m => { throw new Error(m); };
 const stable = v => Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : isObj(v) ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}' : JSON.stringify(v);
 
-// Measurement cues are whole words, a plural s allowed: no Latin letter, accented or not, may touch either side, so "accurate" is not a
-// rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit, while "5days" still has a unit. Same letter class as
-// quality.py (which uses re.A so that case folding and \d stay ASCII, as here).
-const CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F';
-const cue = words => new RegExp(`(?<![${CUE_LETTER}])(?:${words})s?(?![${CUE_LETTER}])`, 'i');
+// Measurement cues are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining accent may touch either
+// side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit, while "5days" still has a
+// unit. No i flag: it case-folds class members ("\u0259" into "\u018F"), which Python does not, so each cue letter is spelled [xX].
+// Same class and spelling as quality.py.
+const CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0300-\u036F\u1E00-\u1EFF';
+const cue = words => new RegExp(`(?<![${CUE_LETTER}])(?:${words.replace(/[a-z]/g, c => `[${c}${c.toUpperCase()}]`)})[sS]?(?![${CUE_LETTER}])`);
 const CUES = {
   measure: cue('median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy'),
   before: cue('before|baseline'), after: cue('after|afterwards|pilot|later|production'),

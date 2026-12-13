@@ -24,11 +24,14 @@ FIELDS = {
 NUMERIC = re.compile(r'(?<!\w)(?:\d+(?:[.,]\d+)?\s*(?:%|percent|hours?|minutes?|days?|million|[kmb]\b)|[$€£]\s*\d+)', re.I)
 UNCERTAIN = re.compile(r'\b(?:guess|roughly|about|approximately|estimate|not sure|maybe|think|probably)\b', re.I)
 UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b", re.I)
-# Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter, accented or not, may touch either side, so
-# "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit, while "5days" still has a unit.
-# re.A keeps case folding and \d to ASCII, as in JavaScript. Parity: deploy/cloudflare-edge/src/ledger.js (same letter class).
-CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u024F'
-def _cue(words): return re.compile(r'(?<![%s])(?:%s)s?(?![%s])' % (CUE_LETTER, words, CUE_LETTER), re.I | re.A)
+# Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining
+# accent may touch either side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit,
+# while "5days" still has a unit. No case folding: each cue letter is spelled [xX], so the class is the same code points as in
+# JavaScript, where the i flag would fold extra letters into it. Parity: deploy/cloudflare-edge/src/ledger.js (same class and spelling).
+CUE_LETTER = 'A-Za-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0300-\u036F\u1E00-\u1EFF'
+def _cue(words):
+    cased = re.sub('[a-z]', lambda m: '[%s%s]' % (m[0], m[0].upper()), words)
+    return re.compile(r'(?<![%s])(?:%s)[sS]?(?![%s])' % (CUE_LETTER, cased, CUE_LETTER))
 CUES = {
     'measure': _cue('median|mean|duration|rate|time|cost|count|percentage|error|throughput|defect|accuracy'),
     'before': _cue('before|baseline'), 'after': _cue('after|afterwards|pilot|later|production'),

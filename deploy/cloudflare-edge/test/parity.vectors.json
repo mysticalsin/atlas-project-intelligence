@@ -3784,5 +3784,372 @@
     }
    }
   ]
+ },
+ "cues_latin_letters_without_case_folding": {
+  "stage": "Delivery",
+  "ops": [
+   [
+    "t",
+    "u1",
+    "Throughput went up 40% across the board."
+   ],
+   [
+    "call",
+    "c1",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board."
+      }
+     ]
+    }
+   ],
+   [
+    "t",
+    "u2",
+    "Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ."
+   ],
+   [
+    "call",
+    "c2",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ."
+      }
+     ]
+    }
+   ],
+   [
+    "inspect"
+   ],
+   [
+    "t",
+    "u3",
+    "MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS."
+   ],
+   [
+    "call",
+    "c3",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.",
+       "supersedes": "D-002"
+      }
+     ]
+    }
+   ],
+   [
+    "inspect"
+   ]
+  ],
+  "expected": [
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "measurement",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Numerical outcome lacks a recorded measurement basis"
+     ],
+     "next_field": "measurement",
+     "next_question": "What were the before and after values for that measure?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 1,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "measure",
+      "before/after",
+      "unit",
+      "period",
+      "population"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 1,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Measurement account still needs: unit"
+     ],
+     "next_field": "measurement",
+     "next_question": "What is the unit of that measure?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "unit"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 2,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-002",
+       "field": "measurement",
+       "item_id": "u2",
+       "quote": "Median time before was 9 and after the pilot 5, in 2026 for the claims team; réunit, ɓunit, əunit, unitə, unitạ.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [
+      "Measurement account still needs: unit"
+     ],
+     "next_field": "measurement",
+     "next_question": "What is the unit of that measure?",
+     "why_this_question": "A numerical claim needs its denominator and comparison basis.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [
+      "unit"
+     ],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 2,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-003",
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "D-002",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [],
+     "next_field": "problem",
+     "next_question": "What was happening before, and who was affected?",
+     "why_this_question": "Find the most decision-useful detail, not a bigger claim.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [],
+     "quality_state": "needs clarification",
+     "story_route": "quantified candidate",
+     "evidence_status": "unverified",
+     "updates": 3,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "Throughput went up 40% across the board.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      },
+      {
+       "id": "D-003",
+       "field": "measurement",
+       "item_id": "u3",
+       "quote": "MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.",
+       "status": "reported",
+       "active": true,
+       "supersedes": "D-002",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [],
+     "next_field": "problem",
+     "next_question": "What was happening before, and who was affected?",
+     "why_this_question": "Find the most decision-useful detail, not a bigger claim.",
+     "coverage": {
+      "present": 2,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [],
+     "quality_state": "needs clarification",
+     "story_route": "quantified candidate",
+     "evidence_status": "unverified",
+     "updates": 3,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   }
+  ]
  }
 }

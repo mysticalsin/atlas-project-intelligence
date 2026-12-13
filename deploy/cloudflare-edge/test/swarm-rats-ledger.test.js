@@ -49,6 +49,17 @@ test('rat round 2: an accented word is one word, and a figure run into its unit 
   // only ASCII digits count as figures, as in quality.py (re.A)
   assert.deepEqual(play([OUTCOME, ['measurement', 'Median time before was \u0669 days and afterwards \u0665 days in 2026 for the claims team.']]).inspect().measurement_gaps, ['before/after']);
 });
+// Round 3: the letter class must mean the same code points in both languages. With the i flag, JavaScript case-folds class members
+// ("\u0259" and "\u0253" fold into the class, Python re.A does not), so "\u0259unit" was a unit in Python only. A decomposed accent
+// ("re\u0301unit", as macOS can type it) and Vietnamese letters (Latin Extended Additional) also join a word. Case is matched by
+// spelling each cue letter as [xX], with no case folding in either language. Parity vector: cues_latin_letters_without_case_folding.
+const GLUED = 'Median time before was 9 and after the pilot 5, in 2026 for the claims team; re\u0301unit, \u0253unit, \u0259unit, unit\u0259, unit\u1ea1.';
+test('rat round 3: IPA, Vietnamese and decomposed accents join a cue word, the same in both ledgers', () => {
+  const p = play([OUTCOME, ['measurement', GLUED]]).inspect();
+  assert.deepEqual(p.measurement_gaps, ['unit']); assert.equal(p.story_route, 'qualitative candidate');
+  // upper case still counts, plural S included
+  assert.deepEqual(play([OUTCOME, ['measurement', 'MEDIAN TIME BEFORE WAS 9 MINUTES AND AFTER THE PILOT 5 MINUTES, IN 2026 FOR THE CLAIMS TEAMS.']]).inspect().measurement_gaps, []);
+});
 
 // ---- the swarm: 1,000 seeded sessions, five consultant policies ----
 const HONEST = {
@@ -78,7 +89,7 @@ const POLICIES = {
   'percent-spam': r => r.array(rr => ['outcome', `It improved ${rr.int(1, 99)}% and then ${rr.int(1, 99)}% more.`], 1, 5),
 };
 // Oracle, written independently of ledger.js: split on anything that is not a Latin letter, then look for a whole cue word (plural s allowed).
-const latinWords = t => t.toLowerCase().split(/[^a-z\u00e0-\u00f6\u00f8-\u024f]+/).filter(Boolean);
+const latinWords = t => t.toLowerCase().split(/[^a-z\u00e0-\u00f6\u00f8-\u02af\u0300-\u036f\u1e00-\u1eff]+/).filter(Boolean);
 const hasWord = list => t => latinWords(t).some(w => list.includes(w) || (w.endsWith('s') && list.includes(w.slice(0, -1))));
 const CUE = { measure: hasWord(['median', 'mean', 'duration', 'rate', 'time', 'cost', 'count', 'percentage', 'error', 'throughput', 'defect', 'accuracy']),
   unit: t => t.includes('%') || hasWord(['minute', 'second', 'hour', 'day', 'percent', 'percentage', 'dollar', 'ticket', 'case', 'unit'])(t),
