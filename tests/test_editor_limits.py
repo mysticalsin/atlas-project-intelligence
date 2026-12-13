@@ -74,3 +74,22 @@ def test_limitation_that_is_its_own_span_is_not_repeated():
 def test_omitted_limitation_is_still_retained():
     text = limitations_of(story('pilot'), 'The local team kept the queue after the handover.')
     assert MARKER + 'pilot' in text
+
+
+def test_underscore_joins_a_word_so_the_limitation_is_retained():
+    text = limitations_of(story('pilot'), 'The label pilot_v2 stayed after the handover.')
+    assert MARKER + 'pilot' in text
+
+
+def test_kept_span_boundaries():
+    from atlas_voice.editor import kept_span
+    assert not kept_span('pilot', 'pilot_v2 stayed after the handover')
+    assert not kept_span('pilot', 'the v2_pilot stayed')
+    assert not kept_span('10', 'Cycle was 1.10 days')
+    assert not kept_span('10', 'Cycle was 10.5 days')
+    assert not kept_span('10', 'Cycle was 3,10 days')
+    assert not kept_span('10', 'Cycle was 10,5 days')
+    assert kept_span('10', 'Cycle was 10. Then it ended')
+    assert kept_span('10', 'Counts: 10, 11 and 12')
+    assert kept_span('pilot', 'This stayed a pilot. Then it ended')
+    assert kept_span('pilot', 'Stayed a pilot, then ended')

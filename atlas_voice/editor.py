@@ -16,8 +16,12 @@ NUMBER = re.compile(r'(?<!\w)\d+(?:[.,]\d+)*\s*%?')
 def numbers(text):
     return {m.group().replace(' ', '') for m in NUMBER.finditer(text)}
 
+WORD = re.compile(r'\w')
+DIGIT = re.compile(r'\d')
+
 def kept_span(original, text):
-    """True when original occurs as its own span, not inside a longer word or number."""
+    """True when original occurs as its own span: no word character (letters, digits, underscore) touches it, and no
+    digit separator (. or ,) joins it to a neighbouring digit, so "10" is not inside "1.10" or "10,5"."""
     if not original or not isinstance(text, str):
         return False
     start = 0
@@ -26,9 +30,11 @@ def kept_span(original, text):
         index = text.find(original, start)
         if index < 0:
             return False
-        before = index == 0 or not text[index - 1].isalnum()
         end = index + size
-        after = end == len(text) or not text[end].isalnum()
+        before = index == 0 or not (WORD.match(text[index - 1]) or (
+            text[index - 1] in '.,' and index >= 2 and DIGIT.match(text[index - 2]) and DIGIT.match(original[0])))
+        after = end == len(text) or not (WORD.match(text[end]) or (
+            text[end] in '.,' and end + 1 < len(text) and DIGIT.match(text[end + 1]) and DIGIT.match(original[-1])))
         if before and after:
             return True
         start = index + 1
