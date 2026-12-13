@@ -534,6 +534,15 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (request.headers.get('Origin') !== env.ORIGIN) return new Response('Invalid voice origin', { status: 403 });
       const forward = new Request(request, { headers: new Headers(request.headers) });
       forward.headers.set('x-atlas-admin', admin ? '1' : '0'); // always overwritten: a browser can never claim admin
+      // ATL-68: a Studio sandbox interview. Only a verified admin may name a draft, and the two headers the Interview object trusts are set here
+      // alone: copies a browser sent are always removed first. The id is not a secret (admin-only, tenant-scoped in the library) and is shape-checked.
+      forward.headers.delete('x-atlas-studio-draft'); forward.headers.delete('x-atlas-studio-consultant');
+      if (url.searchParams.has('studio')) {
+        if (!admin) { slog.log('access_denied', 'STUDIO_SANDBOX:ROLE', 403); return json(env, { error: 'The Studio sandbox is for administrators only.', code: 'STUDIO_ADMIN_ONLY' }, 403); }
+        const draft = url.searchParams.get('studio'), as = url.searchParams.get('as') || 'admin';
+        if (!/^[0-9a-f]{32}$/.test(draft) || !['consultant', 'admin'].includes(as)) return json(env, { error: 'The sandbox request is not valid.', code: 'STUDIO_BAD_REQUEST' }, 400);
+        forward.headers.set('x-atlas-studio-draft', draft); forward.headers.set('x-atlas-studio-consultant', as === 'consultant' ? '1' : '0');
+      }
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before this interview can open. The subject-only object was not read.' }, 403);
