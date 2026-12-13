@@ -40,3 +40,13 @@ def test_spaced_languages_keep_the_whitespace_count():
 def test_an_unknown_phrase_still_beats_a_long_unspaced_answer():
     japanese = '\u51e6\u7406\u6642\u9593\u3092\u4e5d\u65e5\u304b\u3089\u56db\u65e5\u306b\u77ed\u7e2e\u3057\u307e\u3057\u305f'
     assert status(japanese + ' unknown') == 'unknown'
+
+
+def test_unspaced_i_dont_know_and_no_data_phrases_are_unknown():
+    # Each is longer than the answer threshold, counted per letter, and still says there is nothing to report.
+    chinese = '我不知道，我们没有这方面的数据'  # I don't know, we have no data on this
+    traditional = '我們沒有這方面的數據，實在不清楚'
+    japanese = 'それについてはよくわかりません、データもありません'
+    thai = 'ผมไม่รู้ครับ เราไม่มีข้อมูลเรื่องนี้'
+    for text in (chinese, traditional, japanese, thai):
+        assert status(text) == 'unknown', text

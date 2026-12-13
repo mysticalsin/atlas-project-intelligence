@@ -42,3 +42,11 @@ test('an unknown phrase still beats a long unspaced answer', () => {
   const japanese = '\u51e6\u7406\u6642\u9593\u3092\u4e5d\u65e5\u304b\u3089\u56db\u65e5\u306b\u77ed\u7e2e\u3057\u307e\u3057\u305f';
   assert.equal(status(japanese + ' unknown'), 'unknown');
 });
+
+test('unspaced i-dont-know and no-data phrases are unknown', () => {
+  const chinese = '\u6211\u4e0d\u77e5\u9053\uff0c\u6211\u4eec\u6ca1\u6709\u8fd9\u65b9\u9762\u7684\u6570\u636e';
+  const traditional = '\u6211\u5011\u6c92\u6709\u9019\u65b9\u9762\u7684\u6578\u64da\uff0c\u5be6\u5728\u4e0d\u6e05\u695a';
+  const japanese = '\u305d\u308c\u306b\u3064\u3044\u3066\u306f\u3088\u304f\u308f\u304b\u308a\u307e\u305b\u3093\u3001\u30c7\u30fc\u30bf\u3082\u3042\u308a\u307e\u305b\u3093';
+  const thai = '\u0e1c\u0e21\u0e44\u0e21\u0e48\u0e23\u0e39\u0e49\u0e04\u0e23\u0e31\u0e1a \u0e40\u0e23\u0e32\u0e44\u0e21\u0e48\u0e21\u0e35\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07\u0e19\u0e35\u0e49';
+  for (const text of [chinese, traditional, japanese, thai]) assert.equal(status(text), 'unknown', text);
+});

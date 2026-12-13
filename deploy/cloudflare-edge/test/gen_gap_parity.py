@@ -41,6 +41,9 @@ STATUS = [
     [ASKS, {}, {'G1': ['one two three four five'], 'G2': ['a\x1fb c d e f'], 'G3': ['Nous avons réduit le délai de traitement']}, []],
     [ASKS, {'G2': 1}, {'G1': ['one two three four five six'], 'G2': ['a﻿b c d e f'], 'G3': [None, 7, 'x']}, []],
     [ASKS[:1], {'G1': 0}, {'G1': []}, []],
+    # Unspaced scripts count a word per letter, so "I don't know / we have no data" in Chinese, Japanese and Thai must still be unknown.
+    [ASKS, {}, {'G1': ['我不知道，我们没有这方面的数据'], 'G2': ['それについてはよくわかりません、データもありません'], 'G3': ['ผมไม่รู้ครับ เราไม่มีข้อมูลเรื่องนี้']}, []],
+    [ASKS, {}, {'G1': ['我們沒有這方面的數據，實在不清楚'], 'G2': ['处理时间从九天降到了四天'], 'G3': ['处理时间从九天降到了四天，但我不知道基线是多少']}, []],
     [[], {}, {}, [D('D-001', 'outcome', 'reported')]],
 ]
 

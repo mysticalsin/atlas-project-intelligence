@@ -24,7 +24,12 @@ FIELDS = {
 }
 NUMERIC = re.compile(r'(?<!\w)(?:\d+(?:[.,]\d+)?\s*(?:%|percent|hours?|minutes?|days?|million|[kmb]\b)|[$€£]\s*\d+)', re.I)
 UNCERTAIN = re.compile(r'\b(?:guess|roughly|about|approximately|estimate|not sure|maybe|think|probably)\b', re.I)
-UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b", re.I)
+# The English phrases are whole words. The Chinese, Japanese and Thai phrases are not: those scripts do not space words, so a
+# \b boundary would miss "but I don't know" written without spaces. Keep this list short: "I don't know" and "we have no data".
+UNKNOWN = re.compile(r"\b(?:don.t know|not measured|no baseline|no measurement|unknown|not yet known|cannot share|can.t share|under NDA|not authorized to disclose)\b"
+                     r"|不知道|不清楚|没有(?:这方面的)?数据|沒有(?:這方面的)?數據"
+                     r"|分かりません|わかりません|分からない|わからない|知りません|データ(?:が|は)(?:ありません|ない)"
+                     r"|ไม่รู้|ไม่ทราบ|ไม่มีข้อมูล", re.I)
 # Measurement cues (measurement_gaps) are whole words, a plural s allowed: no Latin letter (accented, IPA, Vietnamese) or combining
 # accent may touch either side, so "accurate" is not a rate, "meanwhile" not a mean, "teammates" not a team and "réunit" not a unit,
 # while "5days" still has a unit. No case folding: each cue letter is spelled [xX], so the class is the same code points as in
