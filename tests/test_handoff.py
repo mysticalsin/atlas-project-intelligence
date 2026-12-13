@@ -1372,3 +1372,71 @@ def test_dev_trailing_slash_exclude_is_exact_or_prefix():
     assert manifest_allows_path('b', excludes, package_mode=False) is True
     assert manifest_allows_path('b/c', excludes, package_mode=False) is True
     assert manifest_allows_path('b/c', excludes, package_mode=True) is False
+
+
+def test_is_dev_tree_rejects_symlinked_git_directory(tmp_path):
+    from scripts.check_handoff import is_dev_tree
+    root = _mini_checkout(tmp_path)
+    assert is_dev_tree(root) is True
+    real = tmp_path / 'real-git'
+    (root / '.git').rename(real)
+    (root / '.git').symlink_to(real, target_is_directory=True)
+    assert (root / '.git').is_symlink()
+    assert is_dev_tree(root) is False
+    result = inspect(root, rebuild=False, dev_git_index=True)
+    detail = _manifest_detail(result)
+    assert 'dev-git-index requires a git checkout' in detail, detail
+    assert 'release files match' not in detail
+
+
+def _seal(path):
+    path.mkdir()
+    (path / 'payload.txt').write_bytes(b'hidden\n')
+    os.chmod(path, 0)
+    return path
+
+
+def test_unreadable_directory_is_reported(tmp_path):
+    package = synthetic_package(tmp_path)
+    sealed = _seal(package / 'sealed')
+    try:
+        result = inspect(package, rebuild=False)
+        detail = _manifest_detail(result)
+        assert 'unreadable: sealed' in detail, detail
+        assert 'release files match' not in detail
+        assert result['passed'] is False
+    finally:
+        os.chmod(sealed, 0o755)
+
+
+def test_dev_unreadable_directory_is_reported(tmp_path):
+    root = _mini_checkout(tmp_path)
+    sealed = _seal(root / 'sealed')
+    try:
+        result = inspect(root, rebuild=False, dev_git_index=True)
+        detail = _manifest_detail(result)
+        assert 'unreadable: sealed' in detail, detail
+        assert 'release files match' not in detail
+    finally:
+        os.chmod(sealed, 0o755)
+
+
+def test_write_manifest_reports_unreadable_directory(tmp_path, capsys):
+    root = _mini_checkout(tmp_path)
+    sealed = root / 'sealed'
+    sealed.mkdir()
+    os.chmod(sealed, 0)
+    before = (root / 'MANIFEST.json').read_bytes()
+    try:
+        code = run_verify([str(root), '--dev-git-index', '--write-manifest'])
+        captured = capsys.readouterr()
+        text = captured.out + captured.err
+        assert code == 1
+        assert 'unreadable: sealed' in text, text
+        assert 'Traceback' not in captured.out
+        assert 'Traceback' not in captured.err
+        assert (root / 'MANIFEST.json').read_bytes() == before
+    finally:
+        os.chmod(sealed, 0o755)
+
+
