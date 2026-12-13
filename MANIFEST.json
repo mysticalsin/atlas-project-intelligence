@@ -5367,8 +5367,8 @@
     },
     {
       "path": "tests/zero_config_edge_browser.py",
-      "bytes": 36175,
-      "sha256": "db7bb55b3caf2c897c58882d68cfa9365acde3967c416fa68fa1d0d9c69b2073"
+      "bytes": 36600,
+      "sha256": "c5e8470662121dfb8a31e119bf0abe8ec06667ec94663383ad5a27ed10b17c10"
     },
     {
       "path": "tools/loadgen/.gitignore",
