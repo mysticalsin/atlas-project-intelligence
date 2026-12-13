@@ -3037,8 +3037,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-scim.test.js",
-      "bytes": 13545,
-      "sha256": "368dbf977702ce314ce67a22ebe2ee838753cf0945462d8bdff9a65e5915c542"
+      "bytes": 13709,
+      "sha256": "2b4f2fc9f96bac2116a649254ea317f460a125c5132f1e83fe373ca9b59d36f3"
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-tickets.test.js",

@@ -87,10 +87,10 @@ const TOKEN = 'scim-test-token-0123456789-abcdefghijklmnop-not-real';
 const USER = 'urn:ietf:params:scim:schemas:core:2.0:User', PATCH = 'urn:ietf:params:scim:api:messages:2.0:PatchOp';
 const deps = () => mkDeps(network({ keys: [APIKEY] }));
 function gated(lib, env) {
-  const gate = { hold: null, reached: false };
+  const gate = { hold: null, reached: false, arrived: deferred() };
   const ns = { idFromName: n => n, get: () => ({ fetch: async request => {
     const res = await libraryRoutes(request, lib, { env });
-    if (new URL(request.url).pathname === '/api/library/scim/check' && gate.hold) { const g = gate.hold; gate.hold = null; gate.reached = true; await g.promise; }
+    if (new URL(request.url).pathname === '/api/library/scim/check' && gate.hold) { const g = gate.hold; gate.hold = null; gate.reached = true; gate.arrived.resolve(); await g.promise; }
     return res;
   } }) };
   return { ns, gate };
@@ -111,7 +111,8 @@ test('end to end: the deprovision PATCH lands while a page request\'s lockout ch
   const cookie = await sessionCookie();
   const hold = deferred(); w.gate.hold = hold;
   const first = w.call(get('/api/bootstrap', { cookie })); // its check reads "active" in the store, then its answer is held
-  for (let i = 0; i < 200 && !w.gate.reached; i++) await new Promise(r => setImmediate(r));
+  // Wait for the check to reach the gate by signal, not a tick count: the sign-in crypto takes real time on a slow runner.
+  await Promise.race([w.gate.arrived.promise, new Promise(r => setTimeout(r, 5000))]);
   assert.equal(w.gate.reached, true);
   const patched = await w.scim('/Users/' + made.id, 'PATCH', { schemas: [PATCH], Operations: [{ op: 'replace', path: 'active', value: 'False' }] });
   assert.equal(patched.status, 200);
