@@ -5032,8 +5032,8 @@
     },
     {
       "path": "tests/orb_touch_browser.py",
-      "bytes": 3547,
-      "sha256": "e038dceb0ce5304cfb9bf7f9b3c0316d7fe727cf5bc750b10626366ec99c873f"
+      "bytes": 3866,
+      "sha256": "a5b8322d7634844b048d8cf1cb06b267d12c5d325b340208e7ec5dfd7604801a"
     },
     {
       "path": "tests/page-pin.test.js",
