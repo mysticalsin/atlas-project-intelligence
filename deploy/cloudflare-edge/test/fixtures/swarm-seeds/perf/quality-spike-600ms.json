@@ -1,0 +1,1 @@
+{"bug":"orb adaptive quality never recovered: one 600 ms frame after frame 100 halved particles and frame rate for the rest of the session","observedOnMain":"quality 0.7 after 200 fast frames","input":{"fastFrames":110,"spikeMs":600,"after":200},"expect":{"degraded":0.7,"final":1}}

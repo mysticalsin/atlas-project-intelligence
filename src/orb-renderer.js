@@ -118,7 +118,7 @@ class Swarm{
   for(let i=0;i<n;i++){const th=hash(i*3+1)*TAU,ph=Math.acos(2*hash(i*3+2)-1),r=Math.sqrt(hash(i*3+3));
    this.pos.set([r*Math.sin(ph)*Math.cos(th),r*Math.sin(ph)*Math.sin(th),r*Math.cos(ph)],i*3);this.phase[i]=hash(i+7001)*1000;}
   this.state='idle';this.last='idle';this.cur={...SWARM.idle};this.spinX=0;this.spinY=0;this.spinZ=0;this.energy=0;
-  this.z=0;this.zv=0;this.time=0;this.electrons=[];this.lastSpawn=-9;this.links=new Float32Array(0);this.linkCount=0;
+  this.z=0;this.zv=0;this.time=0;this.electrons=[];this.lastSpawn=-9;this.links=new Float32Array(0);this.linkPairs=new Uint32Array(0);this.linkCount=0;
   this.breath=0;this.lookX=0;this.lookY=0;this.lookTX=0;this.lookTY=0;this.nextLook=2;this.attend=0;
   // Touch layer: continuous spin with inertia, a slow wander around the stage, drag offset, a click flinch and cursor repel.
   this.av=[0,0];this.offX=0;this.offY=0;this.dragX=0;this.dragY=0;this.dragging=false;this.cursor=null;this.flurry=0;this.flash=0;
@@ -190,9 +190,10 @@ class Swarm{
  }
  link(bass=0){
   const n=this.count,P=this.pos,maxL=6000,step=Math.max(1,Math.floor(n/600)),max=8*S*(1+bass*.5),mx=max*max;
-  if(this.links.length<maxL*6)this.links=new Float32Array(maxL*6);
+  if(this.links.length<maxL*6){this.links=new Float32Array(maxL*6);this.linkPairs=new Uint32Array(maxL*2);}
+  const L=this.links,LP=this.linkPairs;
   let c=0;if(this.cur.lines>.01)for(let i=0;i<n&&c<maxL;i+=step){const i3=i*3,x=P[i3],y=P[i3+1],z=P[i3+2];
-   for(let j=i+step;j<n&&c<maxL;j+=step){const j3=j*3,dx=P[j3]-x,dy=P[j3+1]-y,dz=P[j3+2]-z;if(dx*dx+dy*dy+dz*dz<mx){this.links.set([x,y,z,P[j3],P[j3+1],P[j3+2]],c*6);c++;}}}
+   for(let j=i+step;j<n&&c<maxL;j+=step){const j3=j*3,dx=P[j3]-x,dy=P[j3+1]-y,dz=P[j3+2]-z;if(dx*dx+dy*dy+dz*dz<mx){const o=c*6;L[o]=x;L[o+1]=y;L[o+2]=z;L[o+3]=P[j3];L[o+4]=P[j3+1];L[o+5]=P[j3+2];LP[c*2]=i;LP[c*2+1]=j;c++;}}}
   this.linkCount=c;
  }
  // Electrons only mark real pending work (connecting / preparing notes) or an explicit pulse.
@@ -217,9 +218,13 @@ function create(canvas,options={}){
  const motion=env.matchMedia?.('(prefers-reduced-motion: reduce)');
  const palettes={mantu:{base:'138,0,255',mid:'197,140,255',light:'243,232,255',deep:'62,0,122'},blue:{base:'76,168,232',mid:'110,196,255',light:'232,246,255',deep:'30,73,132'}};
  let width=520,height=520,dpr=1,raf=0,dead=false,visible=true,manualPause=false,reduced=!!motion?.matches,lost=false;
- let state='idle',palette='mantu',input=0,output=0,spectrum=null,speed=1,previous=0,frameAt=0,frames=0,meanDraw=0,quality=1;
+ let state='idle',palette='mantu',input=0,output=0,spectrum=null,speed=1,previous=0,frameAt=0,frames=0,meanDraw=0,quality=1,slowShare=0,dwell=0,hold=0,restores=0,sustained=0;
  let hover=null,down=null,moved=false,suppressClick=false;
- const xy=new Float32Array(swarm.count*4),fallback=canvas.parentElement?.querySelector('.orb-inline-fallback');
+ // Per-frame scratch, allocated once: full-precision projections (links reuse their particles' projection instead of
+ // re-rotating both ends), per-link and per-particle draw buckets, and the constant per-particle twinkle rate.
+ const xy=new Float32Array(swarm.count*4),pj=new Float64Array(swarm.count*3),pb=new Uint8Array(swarm.count),lb=new Uint8Array(6000),lf=new Uint8Array(6000),rv=new Float64Array(3);
+ const twinkle=new Float64Array(swarm.count);for(let i=0;i<swarm.count;i++)twinkle[i]=.6+hash(i+3)*1.4;
+ const fallback=canvas.parentElement?.querySelector('.orb-inline-fallback');
  const rgba=(c,a)=>`rgba(${c},${clamp(a)})`;
  const onError=m=>options.onError?.(m);
  function markReady(){if(ctx&&!lost){canvas.dataset.ready='true';canvas.parentElement?.classList.add('canvas-ready');if(fallback)fallback.setAttribute('aria-hidden','true');}}
@@ -247,33 +252,35 @@ function create(canvas,options={}){
   const core=(.2+.07*br+.22*out+.14*mic+.4*swarm.flash)*L;
   glow(cx,cy,R*1.25,core*.22,P.deep);glow(cx,cy,R*.62,core*.42,P.base);glow(cx,cy,R*.2,core*.75,P.mid);glow(cx,cy,R*.07,core*.9,P.light);
   const n=swarm.count,pos=swarm.pos,ph=swarm.phase;
-  for(let i=0;i<n;i++){const [x,y,z]=rot(pos[i*3],pos[i*3+1],pos[i*3+2]),d=F/(F-z),o=i*4;xy[o]=cx+x*R*d;xy[o+1]=cy+y*R*d;xy[o+2]=z;xy[o+3]=d;}
+  // Same rotation as rot(), written into a scratch vector (no per-particle array).
+  const rot3=(x,y,z)=>{let yy=y*ca-z*sa,zz=y*sa+z*ca,xx=x*cb+zz*sb;z=-x*sb+zz*cb;y=yy;x=xx;xx=x*cc-y*sc;y=x*sc+y*cc;rv[0]=xx;rv[1]=y;rv[2]=Math.min(1.3,z+zOff);};
+  for(let i=0;i<n;i++){rot3(pos[i*3],pos[i*3+1],pos[i*3+2]);const x=rv[0],y=rv[1],z=rv[2],d=F/(F-z),o=i*4,p=i*3,X=cx+x*R*d,Y=cy+y*R*d;xy[o]=X;xy[o+1]=Y;xy[o+2]=z;xy[o+3]=d;pj[p]=X;pj[p+1]=Y;pj[p+2]=z;}
   // Links: short and near ones bright, long and far ones faint (a plexus, not a mesh).
-  if(swarm.linkCount&&C.lines>.01){const Lk=swarm.links,maxd=8*S,paths=[[],[],[]];ctx.lineWidth=.55;
-   const fire=Math.max(mic*.55,air*.9*(swarm.state==='speaking'?1:0)),tick=Math.floor(t*7);ctx.beginPath();const flashes=[];
-   for(let c=0;c<swarm.linkCount;c+=(quality<.8?2:1)){const o=c*6,dx=Lk[o+3]-Lk[o],dy=Lk[o+4]-Lk[o+1],dz=Lk[o+5]-Lk[o+2],len=Math.sqrt(dx*dx+dy*dy+dz*dz)/maxd;
-    const a=rot(Lk[o],Lk[o+1],Lk[o+2]),b=rot(Lk[o+3],Lk[o+4],Lk[o+5]),da=F/(F-a[2]),db=F/(F-b[2]),front=(a[2]+b[2])*.5;
-    const seg=[cx+a[0]*R*da,cy+a[1]*R*da,cx+b[0]*R*db,cy+b[1]*R*db];
-    paths[len<.45&&front>-.2?2:len<.75?1:0].push(seg);
-    if(fire>.03&&hash(c*1.37+tick)<fire*.06)flashes.push(seg);}
-   [.05,.11,.2].forEach((alpha,k)=>{if(!paths[k].length)return;ctx.beginPath();for(const q of paths[k]){ctx.moveTo(q[0],q[1]);ctx.lineTo(q[2],q[3]);}ctx.strokeStyle=rgba(k===2?P.mid:P.base,alpha*C.lines*1.6*L);ctx.stroke();});
+  // A link's ends are its two particles (Swarm.linkPairs, refreshed by every step), so their projections are reused.
+  if(swarm.linkCount&&C.lines>.01){const Lk=swarm.links,LP=swarm.linkPairs,maxd=8*S,lc=swarm.linkCount,stride=quality<.8?2:1,counts=[0,0,0];ctx.lineWidth=.55;
+   const fire=Math.max(mic*.55,air*.9*(swarm.state==='speaking'?1:0)),tick=Math.floor(t*7);ctx.beginPath();let flashes=0;
+   for(let c=0;c<lc;c+=stride){const o=c*6,dx=Lk[o+3]-Lk[o],dy=Lk[o+4]-Lk[o+1],dz=Lk[o+5]-Lk[o+2],len=Math.sqrt(dx*dx+dy*dy+dz*dz)/maxd;
+    const front=(pj[LP[c*2]*3+2]+pj[LP[c*2+1]*3+2])*.5,k=len<.45&&front>-.2?2:len<.75?1:0;lb[c]=k;counts[k]++;
+    lf[c]=fire>.03&&hash(c*1.37+tick)<fire*.06?1:0;flashes+=lf[c];}
+   const segs=(pick)=>{for(let c=0;c<lc;c+=stride){if(!pick(c))continue;const a=LP[c*2]*3,b=LP[c*2+1]*3;ctx.moveTo(pj[a],pj[a+1]);ctx.lineTo(pj[b],pj[b+1]);}};
+   [.05,.11,.2].forEach((alpha,k)=>{if(!counts[k])return;ctx.beginPath();segs(c=>lb[c]===k);ctx.strokeStyle=rgba(k===2?P.mid:P.base,alpha*C.lines*1.6*L);ctx.stroke();});
    // Neural flashes along existing links: driven by the microphone while listening and by
    // high-band played output while speaking. Silence produces none.
-   if(flashes.length){ctx.beginPath();for(const q of flashes){ctx.moveTo(q[0],q[1]);ctx.lineTo(q[2],q[3]);}ctx.lineWidth=1.1;ctx.strokeStyle=rgba(P.light,.55*L);ctx.stroke();ctx.lineWidth=.55;}}
+   if(flashes){ctx.beginPath();segs(c=>lf[c]===1);ctx.lineWidth=1.1;ctx.strokeStyle=rgba(P.light,.55*L);ctx.stroke();ctx.lineWidth=.55;}}
   // Particles: depth colour, twinkle and a soft halo on the nearest ones.
-  const size=(C.size/.4)*(1+(pose.bass||0)*.12),buckets=[[],[],[],[],[],[]];
-  for(let i=0;i<n;i+=(quality<.8?2:1)){const o=i*4,z=xy[o+2],band=z<-.3?0:z<.3?1:2,tw=Math.sin(t*(.6+hash(i+3)*1.4)+ph[i])>.35?1:0;buckets[band*2+tw].push(o);}
+  const size=(C.size/.4)*(1+(pose.bass||0)*.12),pstride=quality<.8?2:1,counts=[0,0,0,0,0,0];
+  for(let i=0;i<n;i+=pstride){const z=xy[i*4+2],band=z<-.3?0:z<.3?1:2,tw=Math.sin(t*twinkle[i]+ph[i])>.35?1:0,b=band*2+tw;pb[i]=b;counts[b]++;}
   const cols=[P.deep,P.deep,P.base,P.mid,P.mid,P.light],alphas=[.35,.55,.45,.7,.62,.95];
-  buckets.forEach((list,b)=>{if(!list.length)return;ctx.beginPath();const band=b>>1;for(const o of list){const r=(.5+band*.3+(b&1)*.25)*size*xy[o+3];ctx.moveTo(xy[o]+r,xy[o+1]);ctx.arc(xy[o],xy[o+1],r,0,TAU);}
-   ctx.fillStyle=rgba(cols[b],alphas[b]*L+(pose.bass||0)*.05);ctx.fill();});
-  ctx.beginPath();for(const o of buckets[5]){if(xy[o+2]<.6)continue;const r=3.2*size*xy[o+3];ctx.moveTo(xy[o]+r,xy[o+1]);ctx.arc(xy[o],xy[o+1],r,0,TAU);}ctx.fillStyle=rgba(P.mid,.07*L);ctx.fill();
+  for(let b=0;b<6;b++){if(!counts[b])continue;ctx.beginPath();const band=b>>1,rk=(.5+band*.3+(b&1)*.25)*size;for(let i=0;i<n;i+=pstride){if(pb[i]!==b)continue;const o=i*4,r=rk*xy[o+3];ctx.moveTo(xy[o]+r,xy[o+1]);ctx.arc(xy[o],xy[o+1],r,0,TAU);}
+   ctx.fillStyle=rgba(cols[b],alphas[b]*L+(pose.bass||0)*.05);ctx.fill();}
+  ctx.beginPath();for(let i=0;i<n;i+=pstride){const o=i*4;if(pb[i]!==5||xy[o+2]<.6)continue;const r=3.2*size*xy[o+3];ctx.moveTo(xy[o]+r,xy[o+1]);ctx.arc(xy[o],xy[o+1],r,0,TAU);}ctx.fillStyle=rgba(P.mid,.07*L);ctx.fill();
   // Electrons travel along real links only while connection/notes work is pending.
   for(const e of swarm.electrons){const q=e.t,[x,y,z]=rot(e.a[0]+(e.b[0]-e.a[0])*q,e.a[1]+(e.b[1]-e.a[1])*q,e.a[2]+(e.b[2]-e.a[2])*q),d=F/(F-z),X=cx+x*R*d,Y=cy+y*R*d;
    glow(X,Y,7*d,.5,P.light);ctx.fillStyle='rgba(255,255,255,.95)';ctx.beginPath();ctx.arc(X,Y,1.5*d,0,TAU);ctx.fill();}
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;frames++;
-  const ms=env.performance.now()-started;meanDraw=meanDraw?meanDraw*.96+ms*.04:ms;if(frames>100&&meanDraw>19)quality=.7;if(frames===1)markReady();
+  const ms=env.performance.now()-started;meanDraw=meanDraw?meanDraw*.96+ms*.04:ms;/* Adaptive quality. A degraded frame's cost says nothing reliable about a full one (the cost model is unknown), so a restore is gated by why quality dropped: a transient spike (few slow full-quality frames) restores after 1 s of fast frames, backing off 4x per restore (forgiven after 60 s at full quality); a sustained slowdown gets one restore trial after 20 s and latches if that trial is slow too. */if(quality===1){slowShare=slowShare*.9+(ms>19?.1:0);if(++dwell>3600)restores=0;if(frames>100&&meanDraw>19){quality=.7;dwell=0;if(slowShare>=.5)hold=++sustained>1?Infinity:600;else hold=30*4**restores;}}else if(++dwell>=hold&&meanDraw<8){quality=1;dwell=0;restores++;}if(frames===1)markReady();
  }
- function loop(now){raf=0;if(!alive())return;const interval=quality<.8?1000/30:1000/60;if(now-frameAt>=interval-1){const dt=previous?Math.min(.08,(now-previous)/1000):1/60;previous=now;frameAt=now;const pose=rig.step(dt*speed,input,output,spectrum);swarm.step(dt*speed,pose.bass,pose.body,{mic:pose.mic,impulse:pose.impulse});draw();}if(alive())raf=env.requestAnimationFrame(loop);}
+ function loop(now){raf=0;if(!alive())return;const interval=quality<.8?1000/30:1000/60;if(now-frameAt>=interval-1){const dt=previous?Math.min(.08,(now-previous)/1000):1/60;previous=now;frameAt+=interval;if(now-frameAt>=interval||frameAt>now)frameAt=now;/* advance the cap by one interval (about 60 fps on 75/90/144/165 Hz), never past now (no skipped refresh at 60-62 Hz) */const pose=rig.step(dt*speed,input,output,spectrum);swarm.step(dt*speed,pose.bass,pose.body,{mic:pose.mic,impulse:pose.impulse});draw();}if(alive())raf=env.requestAnimationFrame(loop);}
  function updateMotion(){pauseDOM();options.onMotion?.(reduced,manualPause);}
  function onMotion(e){reduced=e.matches;halt();if(reduced){rig.mic=0;rig.speaker=0;rig.focusX=rig.focusY=0;rig.setState(state,true);}draw();updateMotion();schedule();}
  function visibilityChange(){if(env.document.hidden)halt();else schedule();}
