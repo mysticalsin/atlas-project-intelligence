@@ -735,8 +735,20 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (note.digest !== digest) return json(env, { error: 'The shortlist changed after you prepared the note. Prepare it again and check it.', code: 'stale' }, 409, { 'Cache-Control': 'no-store' });
       const plan = crmNoteSendPlan({ provider: opp.provider, id: opp.id }, note.text, env);
       if (plan.refuse) return json(env, plan.refuse.body, plan.refuse.status, { 'Cache-Control': 'no-store' });
-      const limited = await spend('crm-write', limitOf(env, 'CRM_WRITE_HOUR')); if (limited) return limited;
+      // swarm/once: the send lock (bids.js crm-sent/claim), taken in the library object before the CRM call, so two approvals of one note
+      // never both reach the CRM: 409 sending or already_sent is relayed, and an object that cannot answer sends nothing (503 crm_lock). The lock
+      // is released only when the CRM certainly stored nothing (plan `stored: 'no'`, or the rate limit refused); otherwise its lease ends it.
+      const lockCall = (op, payload) => libraryFetch(env, tenant, new Request(new URL('/api/library/crm-sent/' + op, request.url), { method: 'POST',
+        headers: systemForwardHeaders('crm-write', { tenant, flag: tenantFlag }), body: JSON.stringify({ bidId: crmBid[1], ...payload }) }), slog);
+      let lock = null;
+      try { lock = await lockCall('claim', { digest }); } catch { lock = null; }
+      if (lock?.status === 409) return relay(lock);
+      if (!lock?.ok) { slog.log('internal_error', 'CRM:LOCK_UNAVAILABLE', 503); return json(env, { error: 'The note could not be reserved for sending, so nothing was sent. Try again shortly.', code: 'crm_lock' }, 503, { 'Cache-Control': 'no-store' }); }
+      const token = String((await asked(lock)).token || '');
+      const release = async () => { try { await lockCall('release', { token }); } catch { /* the lease ends it */ } };
+      const limited = await spend('crm-write', limitOf(env, 'CRM_WRITE_HOUR')); if (limited) { await release(); return limited; }
       const out = await plan.run({ log: line => console.log(JSON.stringify(line)) });
+      if (out.stored === 'no') await release();
       slog.log('audit_crm_write', out.body.ok ? 'CRM_NOTE_SENT' : 'CRM_NOTE_FAILED', out.status, { ref: `${opp.provider}:${opp.id}`, ids: note.storyIds.join(','), digest });
       // Review fix: the durable record, only after the CRM accepted the note (a failed or timed-out send records nothing, so a person can retry).
       // A system call to the library word crm-sent: the digest and time on the bid and one hash-chained audit row, never the text. A browser

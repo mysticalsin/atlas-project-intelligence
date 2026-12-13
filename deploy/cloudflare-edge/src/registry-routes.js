@@ -25,8 +25,9 @@ export async function registryRoutes({ lib, method, parts, body, user, env }, { 
     if (!key) throw fail(400, 'key is required.');
     if (b.op === 'put') return { body: registry.ledgerPut(lib, key, obj(b.record)) };
     if (b.op === 'claim') return { body: registry.ledgerClaim(lib, key, obj(b)) };
+    if (b.op === 'record') return { body: registry.ledgerRecord(lib, key, obj(b)) };
     if (b.op === 'release') return { body: registry.ledgerRelease(lib, key) };
-    throw fail(400, 'op must be put, claim or release.');
+    throw fail(400, 'op must be put, claim, record or release.');
   }
   if (method === 'GET' && !action) return { body: { tenants: registry.count(lib), items: registry.page(lib, '', 50) } };
   throw fail(404, 'Not found.');

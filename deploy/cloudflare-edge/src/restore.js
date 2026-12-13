@@ -29,8 +29,12 @@
 // Proof that a restore really happened. The object cannot remember its own restore (the restore rewinds its storage), and the security log
 // is write-only from here. So arming writes a record into the REGISTRY object (the restore ledger, src/tenant-registry.js), which this route
 // never rewinds: { n, head } of the chain before the restore, the bookmark, the undo bookmark and the arming time. `reconcile` must present
-// the same { n, head } and `undo` (from the RESTORE_ARMED line), and claims the record once: no record, a different position, a different
-// undo bookmark or a second attempt is refused. A tenant that never armed a restore cannot write a rewind row at all.
+// the same { n, head } and `undo` (from the RESTORE_ARMED line), claims the record, writes the row, then marks the record 'recorded'. No record,
+// a different position or a different undo bookmark is refused. The registry record, not this object's rewindable chain, makes a restore single
+// use: once 'recorded', a replay is refused even if this object was rolled back out of band to before its row. A claim (not yet recorded) can be
+// repeated, so a lost answer or a crash between the claim and the row never strands an armed restore; a reconcile that finds its row already
+// written closes the record and answers ALREADY_RECORDED; a row whose record the ledger did not confirm answers 502 LEDGER_UNCONFIRMED (retry).
+// A tenant that never armed a restore cannot write a rewind row at all.
 import { deny } from './operate.js';
 import { fail, obj } from './util.js';
 import { secEvent } from './security-log.js';
@@ -131,22 +135,38 @@ export async function restoreRoutes({ lib, method, parts, body, user, env = {} }
     if (!Number.isInteger(from.n) || from.n < 1 || !HEAD32.test(String(from.head ?? '').toLowerCase()) || !undo) throw refuse(400, 'FROM_REQUIRED', 'Send undo (from the RESTORE_ARMED line) and from: { n, head } with the position and the 32 character head the object had before the restore.');
     const fromHead = String(from.head).toLowerCase();
     if (from.n <= now.n) throw refuse(409, 'NOT_A_REWIND', 'The chain is not behind that position, so this is not a rewind.');
-    if (rewinds(lib).some(r => r.fromHead === fromHead && r.fromN === from.n)) throw refuse(409, 'ALREADY_RECORDED', 'That rewind is already recorded.');
     const ledger = ledgerClient(env, user, registry);
     if (!ledger) throw refuse(500, 'LEDGER_UNAVAILABLE', 'The restore ledger (registry object) is not reachable, so no rewind can be recorded.');
-    const key = libraryObjectName(env, user.tenant);
-    let claim;
-    try { claim = await ledger({ op: 'claim', key, n: from.n, head: fromHead, undo }); } catch { throw refuse(502, 'LEDGER_UNAVAILABLE', 'The restore ledger did not answer. Nothing was recorded.'); }
-    if (!claim?.ok) {
-      const code = claim?.code === 'ALREADY_RECORDED' ? 'ALREADY_RECORDED' : claim?.code === 'RESTORE_MISMATCH' ? 'RESTORE_MISMATCH' : 'NO_RESTORE_ARMED';
+    const key = libraryObjectName(env, user.tenant), sent = { key, n: from.n, head: fromHead, undo };
+    const written = () => rewinds(lib).some(r => r.fromHead === fromHead && r.fromN === from.n);
+    const refused = async code => {
       await event('RESTORE_RECONCILE_REFUSED', { n: now.n, head: now.head });
-      throw refuse(409, code, code === 'NO_RESTORE_ARMED' ? 'No restore of this object was armed, so there is nothing to record.' : code === 'ALREADY_RECORDED' ? 'That restore is already recorded.' : 'from and undo do not match the restore that was armed for this object.');
-    }
+      return refuse(409, code, code === 'NO_RESTORE_ARMED' ? 'No restore of this object was armed, so there is nothing to record.' : code === 'ALREADY_RECORDED' ? 'That restore is already recorded.' : 'from and undo do not match the restore that was armed for this object.');
+    };
+    const codeOf = c => (c === 'ALREADY_RECORDED' || c === 'RESTORE_MISMATCH' ? c : 'NO_RESTORE_ARMED');
+    const unconfirmed = () => refuse(502, 'LEDGER_UNCONFIRMED', 'The rewind is in the chain, but the restore ledger did not confirm it. Run reconcile again with the same values to close it.');
+    const close = async () => { try { return await ledger({ op: 'record', ...sent }); } catch { return null; } };
+    // The row is already there (an earlier reconcile wrote it): close the ledger record for this restore, then refuse the replay.
+    const closeWritten = async () => {
+      const res = await close();
+      if (!res) throw unconfirmed();
+      if (!res.ok) throw await refused(codeOf(res.code));
+      throw refuse(409, 'ALREADY_RECORDED', 'That rewind is already recorded.');
+    };
+    if (written()) await closeWritten();
+    let claim;
+    try { claim = await ledger({ op: 'claim', ...sent }); } catch { throw refuse(502, 'LEDGER_UNAVAILABLE', 'The restore ledger did not answer. Nothing was recorded.'); }
+    if (!claim?.ok) throw await refused(codeOf(claim?.code));
+    // A concurrent reconcile of the same restore may have written the row while this one waited for its claim. The check and the write below
+    // are one synchronous step, so two reconciles never both write it.
+    if (written()) await closeWritten();
     try { lib.log('chain', user.email, REWIND, JSON.stringify({ fromN: from.n, fromHead, toN: now.n, restoredAt: Number(claim.record.armedAt), reason })); }
     catch (e) { try { await ledger({ op: 'release', key }); } catch { /* the operator can retry once the ledger answers */ } throw e; }
     const after = chainPos(lib);
     await event('RESTORE_RECONCILED', { n: now.n, head: after.head, prev: fromHead, from: from.n });
     await secEvent(env, 'audit_chain_witness', { reason: 'WITNESS', n: after.n, head: after.head, tenant: tenantHash(user) }, log);
+    // 200 only once the registry holds the record as 'recorded': from then on no replay can reuse this arm.
+    if (!(await close())?.ok) throw unconfirmed();
     return { body: { reconciled: true, fromN: from.n, toN: now.n, n: after.n, head: after.head } };
   }
 

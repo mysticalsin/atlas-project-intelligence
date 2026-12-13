@@ -1,0 +1,8 @@
+{
+  "area": "ingress",
+  "kind": "push",
+  "found": "main 5974738, test \"D1 counterexample\"",
+  "invariant": "A DNA push part delivered twice imports exactly what one delivery imports (directory rows, import record, rejection row numbers).",
+  "counterexample": "Part 1 (8 rows) is retried after a timeout, then the final part 2 (3 rows): the directory is right (INSERT OR REPLACE) but the import record says 19 rows instead of 11, and a retried part's rejections are numbered after the first copy.",
+  "input": { "parts": [8, 3], "copies": [2, 1], "together": [false, false], "finalAgain": false, "jitter": [0] }
+}

@@ -1,0 +1,7 @@
+{
+  "area": "consent",
+  "found": "main 5974738, test \"C2 counterexample\"",
+  "invariant": "The consent state the receipts give equals the consent in force after every completed choice, and every change has its receipt.",
+  "counterexample": "Grant at t, then the library clock steps back 1 s and the withdrawal is recorded with an earlier 'at': ordered by 'at', the receipts still read granted. The next grant was then judged unchanged and got no receipt, so a grant was in force without its receipt.",
+  "input": [{ "wanted": { "transcription": true } }, { "wanted": { "transcription": false }, "back": 2000 }, { "wanted": { "transcription": true } }]
+}

@@ -1,0 +1,7 @@
+{
+  "area": "restore",
+  "found": "swarm/once 95e8280 (round 1 fix), verifier R1 counterexample",
+  "invariant": "R4: once a reconcile answered 200 or ALREADY_RECORDED the registry record is terminal; an out-of-band rollback of the object to before its rewind row, then the old reconcile replayed, is refused 409.",
+  "counterexample": "An armed restore is reconciled (one rewind row), the object is rolled back out of band (no new arm) to before that row, and the old reconcile replayed answered 200: an unarmed rollback recorded with the consumed arm.",
+  "input": { "waves": [1], "ledger": ["ok"] }
+}

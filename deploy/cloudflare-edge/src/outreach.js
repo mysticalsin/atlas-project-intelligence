@@ -223,6 +223,8 @@ function inTransaction(lib, fn) {
   if (typeof lib.transactionSync !== 'function') throw fail(503, 'Atomic staffing changes need storage.transactionSync.');
   return lib.transactionSync(fn);
 }
+// One transaction when the store has one (the Durable Object always does); a plain call otherwise, as before.
+const together = (lib, fn) => (typeof lib.transactionSync === 'function' ? lib.transactionSync(fn) : fn());
 // Due staffing rows (end date within [today - 30, today + 7]) with no reference yet for (project, consultant) and no
 // earlier project_end invitation (any status, so a dismissed invitation is never re-created) get one invitation plus
 // pending outreach rows.
@@ -244,9 +246,10 @@ function inviteDue(lib, rows, today, skip = null) {
       params: chunk => [String(s.tenant || '').toLowerCase(), ...chunk, ',' + s.consultantEmail + ',', s.projectId],
     })[0];
     if (hasRef || lib.rows("SELECT id FROM invitations WHERE lower(email) = ? AND lower(project_id) = lower(?) AND reason = 'project_end' AND lower(COALESCE(tenant, '')) = ? LIMIT 1", String(s.consultantEmail || '').toLowerCase(), s.projectId, tenantKey(s.tenant))[0]) continue;
-    const inv = lib.invite(s.source, { email: s.consultantEmail, reason: 'project_end', projectId: s.projectId, title: s.projectTitle, source: s.source, tenant: s.tenant || '' });
+    // swarm/once: the invitation and its outreach rows commit together. Apart, a crash between them left an invitation whose rows were never
+    // queued: the next pass finds the invitation and skips the staffing row, so the Teams or email draft row was lost for good.
+    queued += together(lib, () => queueInvite(lib, lib.invite(s.source, { email: s.consultantEmail, reason: 'project_end', projectId: s.projectId, title: s.projectTitle, source: s.source, tenant: s.tenant || '' })).created);
     invited++;
-    queued += queueInvite(lib, inv).created;
   }
   return { invited, queued, suppressed };
 }
@@ -268,9 +271,11 @@ export function onTrigger(lib, actor, body, user, { skip = null } = {}) {
   const b = obj(body), pid = assignmentProject(b.projectId), who = email(b.email), mgr = email(b.managerEmail);
   const finish = () => {
     if (suppressed) return { ...SUPPRESSED };
-    const inv = lib.invite(name, { ...body, source: name, tenant });
-    if (['open', 'scheduled'].includes(inv.status)) queueInvite(lib, inv);
-    return inv;
+    return together(lib, () => { // swarm/once: the invitation and its outreach rows commit together (see inviteDue)
+      const inv = lib.invite(name, { ...body, source: name, tenant });
+      if (['open', 'scheduled'].includes(inv.status)) queueInvite(lib, inv);
+      return inv;
+    });
   };
   if (pid && who && mgr && mgr !== who) {
     const row = { projectId: pid, consultantEmail: who, managerEmail: mgr, managerName: str(b.managerName, 100), projectTitle: str(b.title, 140), endDate: isoDate(b.endDate), source: str(name, 60), tenant };

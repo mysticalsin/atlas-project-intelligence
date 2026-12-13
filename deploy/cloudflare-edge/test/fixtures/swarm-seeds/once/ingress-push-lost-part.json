@@ -1,0 +1,8 @@
+{
+  "area": "ingress",
+  "kind": "push-lost",
+  "found": "main 5974738, test \"D3 counterexample\"",
+  "invariant": "A final DNA push part numbered n applies only after parts 1..n-1 of its batch arrived; then the batch equals one ordered delivery.",
+  "counterexample": "Parts 1 (6 rows), 2 (6 rows) and final 3 (3 rows); part 2 is never delivered. The final part answered 200 and applied the batch without part 2: its 5 valid people were removed from the directory with no error (below the 20% shrink guard).",
+  "input": { "parts": [6, 6, 3], "lost": [2] }
+}

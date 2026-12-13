@@ -1,0 +1,7 @@
+{
+  "area": "crm",
+  "found": "main 5974738, test \"two simultaneous approvals of the same note\"",
+  "invariant": "Two simultaneous approvals of one note write one note.",
+  "counterexample": "k=2 approvals, healthy CRM, healthy library: both answered 200 ok and the CRM held two notes.",
+  "input": { "rounds": [{ "k": 2, "dt": 0 }], "jitter": [0, 1, 2], "crm": ["ok", "ok"], "record": [] }
+}

@@ -387,7 +387,7 @@ If any of these fails, use the push option (§5.4) or the export (§5.6). Nothin
 ### 5.4 DNA push (equal option; no inbound path into DNA, no new binding)
 
 - **Flow:** a DNA or HR job that Mantu IT runs POSTs directory rows to `POST /api/directory/push` on the Worker, with `Authorization: Bearer <DIRECTORY_PUSH_SECRET>`. This is the **same pattern as `/api/triggers`** (`app.js:98-104`): pre-Access, an Access bypass on that path only, a timing-safe comparison, and a forward to `LibraryStore` as role `system`.
-- **Body:** `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500]}`, at most 262,144 bytes. It reuses the directory import code (§5.6) with `source: 'dna'`. The final part replaces the older `dna` rows, subject to the shrink guard (§5.6).
+- **Body:** `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500]}`, at most 262,144 bytes. It reuses the directory import code (§5.6) with `source: 'dna'`. The final part replaces the older `dna` rows, subject to the shrink guard (§5.6). A final part numbered n applies only after parts 1 to n-1 of its batch have arrived; before that it answers 409 `PARTS_MISSING`, names the parts to send again and applies nothing (every earlier part when the batch lost its staging receipts in a tenant move).
 - **Gates:** `DIRECTORY_PUSH_SECRET` set and `DATA_MODE === 'production'`, or else 401 / `BLOCKED_EXTERNAL`. Only the approved columns are accepted, and unknown keys are rejected per row.
 - **Recommended to Mantu IT** as the default: DNA needs no internet-facing API, the job controls what leaves DNA, and ATLAS keeps no DNA credential.
 
@@ -480,7 +480,7 @@ All `/api/library/*` paths go through the existing Worker forward: Access identi
 | `GET /api/library/profile/consents` | same; also the Worker for `/api/transcribe` | none | `{spokenAsk: {version, at} \| null}` (reads the `profiles` row only; no sources) |
 | `GET /api/library/people?email=` | user, reviewer, admin | exact email | `{email, name, title, from}` from stored `directory` rows, or 404. 429 beyond 30 per hour. Never the N+1, no search or wildcard, never a DNA call, never `profiles` |
 | `GET /api/library/directory` | admin | none | `DirectoryStatus` |
-| `POST /api/library/directory/import` | admin; `system` (push forward) | `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500], confirmShrink?: true}` | `{accepted, rejected: [{row, reason}], replaced?: {from: N, to: M}}`. 409 on a final part with M < 0.8·N and no `confirmShrink` |
+| `POST /api/library/directory/import` | admin; `system` (push forward) | `{batch: 32hex, part: 1..40, final: boolean, rows: DirectoryRow[≤500], confirmShrink?: true}` | `{accepted, rejected: [{row, reason}], replaced?: {from: N, to: M}}`. 409 on a final part with M < 0.8·N and no `confirmShrink`; 409 `PARTS_MISSING` on a final part numbered n before parts 1 to n-1 arrived |
 | `POST /api/library/directory/clear` | admin | `{}` | `{cleared: n}` |
 | `POST /api/directory/push` (Worker, pre-Access, bypass) | bearer `DIRECTORY_PUSH_SECRET` | as import | as import; `source: 'dna'` |
 | `GET /api/memory/settings` (Interview DO, new) | signed-in | none | `{off: boolean}` (DO storage only; no Hindsight call) |

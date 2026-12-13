@@ -144,10 +144,13 @@ export const subjectHash = subj => sha256Hex('erasure|' + subj).slice(0, 24);
 const SUBJECT = /^[0-9a-f]{16,64}$/;
 export const subjectOf = v => { const s = String(v || '').toLowerCase(); return SUBJECT.test(s) ? s : ''; };
 
+// swarm/once: the latest receipt is the last one recorded (rowid: receipts are append-only and every copy keeps their order), not the one with the
+// latest `at`. `at` comes from this object's clock, which can step back when the object moves to another machine: ordered by it, a withdrawal
+// recorded a moment "earlier" than the grant before it read as granted, and the next grant was then deduplicated away with no receipt.
 export function stateFromReceipts(lib, subject) {
   ensure(lib);
   const out = {};
-  for (const r of lib.rows('SELECT purpose, granted, notice_version, at, channel FROM consent_receipts WHERE subject = ? ORDER BY at, rowid', subject)) out[r.purpose] = { granted: r.granted === 1, version: r.notice_version, at: r.at, channel: r.channel };
+  for (const r of lib.rows('SELECT purpose, granted, notice_version, at, channel FROM consent_receipts WHERE subject = ? ORDER BY rowid', subject)) out[r.purpose] = { granted: r.granted === 1, version: r.notice_version, at: r.at, channel: r.channel };
   return out;
 }
 

@@ -1,0 +1,8 @@
+{
+  "area": "ingress",
+  "kind": "push-lost",
+  "found": "main 5974738, property \"push no skipped part\" seed 211 case 0",
+  "invariant": "A final DNA push part numbered n applies only after parts 1..n-1 of its batch arrived; then the batch equals one ordered delivery.",
+  "counterexample": "Parts 1 (3 rows) and final 2 (4 rows); part 1 is still in flight when the final part arrives. The final part answered 200 and applied part 2 alone.",
+  "input": { "parts": [3, 4], "lost": [1] }
+}

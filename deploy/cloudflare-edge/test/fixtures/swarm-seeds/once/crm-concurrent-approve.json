@@ -1,0 +1,7 @@
+{
+  "area": "crm",
+  "found": "main 5974738, property \"crm note at most once\" seed 3146 case 0",
+  "invariant": "An approved CRM note reaches the CRM at most once while the send lock is held.",
+  "counterexample": "Two approvals of the same digest sent at the same moment: both passed the already_sent check (the send is recorded only after the CRM answers) and the CRM stored two notes.",
+  "input": { "rounds": [{ "k": 2, "dt": 0 }], "jitter": [0, 2, 0, 0, 1, 1, 3, 1, 2], "crm": ["ok", "e500c"], "record": ["fail", "throw"] }
+}
