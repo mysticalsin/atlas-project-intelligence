@@ -158,7 +158,7 @@ export function recordReceipts(lib, subject, items, { channel = 'api', now = lib
   if (!subj) throw fail(400, 'A subject key is required.');
   const list = Array.isArray(items) ? items.slice(0, RECEIPT_PURPOSES.length * 2) : [], latest = stateFromReceipts(lib, subj), pending = [];
   const hashes = {};
-  for (const r of lib.rows('SELECT purpose, text_sha256 FROM consent_receipts WHERE subject = ? ORDER BY at, rowid', subj)) hashes[r.purpose] = r.text_sha256;
+  for (const r of lib.rows('SELECT purpose, text_sha256 FROM consent_receipts WHERE subject = ? ORDER BY rowid', subj)) hashes[r.purpose] = r.text_sha256;
   for (const it of list) {
     const i = obj(it), purpose = String(i.purpose || '');
     if (!RECEIPT_PURPOSES.includes(purpose) || typeof i.granted !== 'boolean') continue;
