@@ -1138,7 +1138,7 @@ export function workersAI(env) {
             if (think) { const rest = think.end(); if (rest) yield rest; }
             return;
           }
-          buffer += value;
+          buffer = (buffer + value).replace(/\r\n|\r/g, '\n'); // SSE allows CRLF and a bare CR as the line end
           let cut;
           while ((cut = buffer.indexOf('\n')) >= 0) {
             const line = buffer.slice(0, cut).trim(); buffer = buffer.slice(cut + 1);
