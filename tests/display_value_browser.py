@@ -49,6 +49,7 @@ def mutate(quality, data):
         {'name': 'Kai', 'role': 2},
         {'name': 'Ren', 'role': None},
         {'name': 'Ivo', 'role': ['Lead']},
+        {'name': 'Lee', 'role': {'label': ''}},
     ]
 
 def snap(page):
@@ -118,6 +119,7 @@ try:
             check(label + ' string and number roles stay text', 'Noor (Analyst)' in body and 'Kai (2)' in body, detail)
             check(label + ' null role adds no parentheses', 'Ren (' not in body and 'Ren' in body, detail)
             check(label + ' array role is the placeholder', f'Ivo ({PLACEHOLDER})' in body, detail)
+            check(label + ' empty-label role adds no parentheses', 'Lee (' not in body and 'Lee' in body, detail)
             check(label + ' object detail uses its label', 'vague metric: Queue delay was not measured' in body, detail)
             check(label + ' shapeless and nested details are the placeholder',
                   f'missing source: {PLACEHOLDER}' in body and f'nested detail: {PLACEHOLDER}' in body and f'blank detail: {PLACEHOLDER}' in body, detail)
