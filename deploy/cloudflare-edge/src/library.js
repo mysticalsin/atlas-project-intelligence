@@ -2221,7 +2221,7 @@ export class Library {
     const dupe = this.rows("SELECT id FROM invitations WHERE lower(email) = ? AND reason = ? AND status IN ('open','scheduled') AND lower(project_id) = lower(?) AND reference_id = ? AND lower(COALESCE(tenant, '')) = ?", to, reason, pid, refId, tenant)[0];
     if (dupe) return this.rows('SELECT * FROM invitations WHERE id = ?', dupe.id)[0];
     const id = this.newId(), slot = slotStamp(b.slot) ? String(b.slot).slice(0, 25) : '';
-    // 254 is the address ceiling in email(). A shorter cut stores a prefix erase cannot match.
+    // 200 is the address ceiling in email() (util.js). A shorter cut stores a prefix erase cannot match.
     const source = str(b.source || actor, 255);
     if (source.length > 254) throw fail(400, 'The invitation source is too long.');
     return this.recorded(() => {
