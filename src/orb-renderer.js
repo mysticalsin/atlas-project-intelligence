@@ -218,7 +218,7 @@ function create(canvas,options={}){
  const motion=env.matchMedia?.('(prefers-reduced-motion: reduce)');
  const palettes={mantu:{base:'138,0,255',mid:'197,140,255',light:'243,232,255',deep:'62,0,122'},blue:{base:'76,168,232',mid:'110,196,255',light:'232,246,255',deep:'30,73,132'}};
  let width=520,height=520,dpr=1,raf=0,dead=false,visible=true,manualPause=false,reduced=!!motion?.matches,lost=false;
- let state='idle',palette='mantu',input=0,output=0,spectrum=null,speed=1,previous=0,frameAt=0,frames=0,meanDraw=0,quality=1;
+ let state='idle',palette='mantu',input=0,output=0,spectrum=null,speed=1,previous=0,frameAt=0,frames=0,meanDraw=0,quality=1,slowShare=0,dwell=0,hold=0,restores=0,sustained=0;
  let hover=null,down=null,moved=false,suppressClick=false;
  // Per-frame scratch, allocated once: full-precision projections (links reuse their particles' projection instead of
  // re-rotating both ends), per-link and per-particle draw buckets, and the constant per-particle twinkle rate.
@@ -278,9 +278,9 @@ function create(canvas,options={}){
   for(const e of swarm.electrons){const q=e.t,[x,y,z]=rot(e.a[0]+(e.b[0]-e.a[0])*q,e.a[1]+(e.b[1]-e.a[1])*q,e.a[2]+(e.b[2]-e.a[2])*q),d=F/(F-z),X=cx+x*R*d,Y=cy+y*R*d;
    glow(X,Y,7*d,.5,P.light);ctx.fillStyle='rgba(255,255,255,.95)';ctx.beginPath();ctx.arc(X,Y,1.5*d,0,TAU);ctx.fill();}
   ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;frames++;
-  const ms=env.performance.now()-started;meanDraw=meanDraw?meanDraw*.96+ms*.04:ms;if(frames>100&&meanDraw>19)quality=.7;else if(quality<1&&meanDraw<8)quality=1;/* recover once draws are fast again (8 < 19/2: no flip-flop) */if(frames===1)markReady();
+  const ms=env.performance.now()-started;meanDraw=meanDraw?meanDraw*.96+ms*.04:ms;/* Adaptive quality. A degraded frame's cost says nothing reliable about a full one (the cost model is unknown), so a restore is gated by why quality dropped: a transient spike (few slow full-quality frames) restores after 1 s of fast frames, backing off 4x per restore (forgiven after 60 s at full quality); a sustained slowdown gets one restore trial after 20 s and latches if that trial is slow too. */if(quality===1){slowShare=slowShare*.9+(ms>19?.1:0);if(++dwell>3600)restores=0;if(frames>100&&meanDraw>19){quality=.7;dwell=0;if(slowShare>=.5)hold=++sustained>1?Infinity:600;else hold=30*4**restores;}}else if(++dwell>=hold&&meanDraw<8){quality=1;dwell=0;restores++;}if(frames===1)markReady();
  }
- function loop(now){raf=0;if(!alive())return;const interval=quality<.8?1000/30:1000/60;if(now-frameAt>=interval-1){const dt=previous?Math.min(.08,(now-previous)/1000):1/60;previous=now;frameAt+=interval;if(now-frameAt>=interval)frameAt=now;/* advance the cap by one interval: about 60 fps on 75/90/144/165 Hz displays too */const pose=rig.step(dt*speed,input,output,spectrum);swarm.step(dt*speed,pose.bass,pose.body,{mic:pose.mic,impulse:pose.impulse});draw();}if(alive())raf=env.requestAnimationFrame(loop);}
+ function loop(now){raf=0;if(!alive())return;const interval=quality<.8?1000/30:1000/60;if(now-frameAt>=interval-1){const dt=previous?Math.min(.08,(now-previous)/1000):1/60;previous=now;frameAt+=interval;if(now-frameAt>=interval||frameAt>now)frameAt=now;/* advance the cap by one interval (about 60 fps on 75/90/144/165 Hz), never past now (no skipped refresh at 60-62 Hz) */const pose=rig.step(dt*speed,input,output,spectrum);swarm.step(dt*speed,pose.bass,pose.body,{mic:pose.mic,impulse:pose.impulse});draw();}if(alive())raf=env.requestAnimationFrame(loop);}
  function updateMotion(){pauseDOM();options.onMotion?.(reduced,manualPause);}
  function onMotion(e){reduced=e.matches;halt();if(reduced){rig.mic=0;rig.speaker=0;rig.focusX=rig.focusY=0;rig.setState(state,true);}draw();updateMotion();schedule();}
  function visibilityChange(){if(env.document.hidden)halt();else schedule();}

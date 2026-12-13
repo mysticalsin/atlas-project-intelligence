@@ -4,7 +4,8 @@
 //     Counterexample on main 5974738: a 75 Hz display drew 37.5 fps and a 144 Hz display 48 fps (the cap reset to `now` each frame).
 //  2. Adaptive quality: one transient slow frame must not halve the particle count for the rest of the session, while a genuinely slow
 //     device still degrades and stays degraded (no flip-flop). Counterexample on main: a single 600 ms frame after frame 100 left
-//     quality at 0.7 forever.
+//     quality at 0.7 forever. Round 2: this must hold under any frame-cost model (constant, sqrt, linear, quadratic, cubic, step).
+//     Counterexample on round-1 head 96ca559: with cost = 22 ms * (arcs/full)^2 quality flip-flopped (11 to 13 changes in 15 s).
 //  3. Played-PCM-only: outside the speaking state, the bass/mid/impulse inputs cannot move a single particle.
 //  4. link() equivalence with the reference algorithm, link pair indices name the linked particles, and the body stays bounded.
 // Replay seeds for every counterexample live in deploy/cloudflare-edge/test/fixtures/swarm-seeds/perf/ and are replayed below.
@@ -103,6 +104,123 @@ test('adaptive quality: a genuinely slow device degrades once and stays degraded
   } finally { orb.destroy(); p.restore(); }
 });
 
+// A virtual draw clock: performance.now() (the renderer's draw timer) reads `vt`, and each clearRect() (the start of a frame) charges the
+// cost of the previous frame, model(arcs drawn in it). Deterministic and fast, so any cost model can be tried, including the
+// superlinear ones the round-1 hysteresis could not hold against. `spikes` maps a drawn-frame index to extra milliseconds.
+function costRun({ count, model, ticks, hz = 60, spikes = {} }) {
+  let vt = 0, arcs = 0, lastArcs = 0, frame = 0;
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  Object.defineProperty(globalThis, 'performance', { configurable: true, writable: true, value: { now: () => vt } });
+  const ctx = new Proxy({}, {
+    get(_, k) {
+      if (k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (k === 'arc') return () => { arcs++; };
+      if (k === 'clearRect') return () => { lastArcs = arcs || lastArcs; arcs = 0; vt += model(lastArcs) + (spikes[frame++] || 0); };
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const canvas = { width: 0, height: 0, dataset: {}, style: {}, parentElement: null, closest: () => null, getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 515, height: 515 }), addEventListener() {}, removeEventListener() {} };
+  const p = pump();
+  let orb;
+  try {
+    orb = create(canvas, { count });
+    const seen = [];
+    for (let i = 0; i < ticks; i++) { p.tick(1000 / hz); seen.push(orb.inspect().quality); }
+    const changes = [];
+    for (let i = 1; i < seen.length; i++) if (seen[i] !== seen[i - 1]) changes.push({ tick: i, to: seen[i] });
+    return { seen, changes, final: seen.at(-1) };
+  } finally { orb?.destroy(); p.restore(); Object.defineProperty(globalThis, 'performance', desc); }
+}
+
+// Frame cost at full quality is `full` ms; a degraded frame draws about half the arcs, so its cost is full * shape(ratio).
+const SHAPES = {
+  constant: () => 1, sqrt: x => Math.sqrt(x), linear: x => x, quadratic: x => x * x, cubic: x => x ** 3, step: x => (x > .75 ? 1 : .05),
+};
+const shaped = (shape, full, fullArcs) => a => full * SHAPES[shape](Math.min(1, a / fullArcs));
+
+test('adaptive quality: under any cost model a steady device changes quality at most once in 15 s, and never flip-flops', async () => {
+  await forAll('orb quality hysteresis', r => ({ shape: r.pick(Object.keys(SHAPES)), full: r.pick([4, 12, 17, 21, 22, 26, 40, 60]), count: r.pick([600, 1100, 2000]) }), ({ shape, full, count }) => {
+    // Arcs drawn per full-quality frame: about count plus the near-halo subset, so model against count * 1.1 (ratio clamped to 1).
+    const run = costRun({ count, model: shaped(shape, full, count * 1.1), ticks: 900 });
+    assert.ok(run.changes.length <= 1, `${shape} ${full} ms: ${run.changes.length} quality changes ${JSON.stringify(run.changes.slice(0, 6))}`);
+    if (full >= 21) assert.equal(run.final, .7, `${shape} ${full} ms ends degraded`);
+    if (full <= 17) assert.equal(run.changes.length, 0, `${shape} ${full} ms never degrades`);
+  }, { seed: 0x41f, runs: 24 });
+});
+
+test('adaptive quality: a slow device changes quality at most three times in a whole session (one failed restore trial, then latched)', () => {
+  for (const shape of ['quadratic', 'cubic', 'step']) {
+    const run = costRun({ count: 1100, model: shaped(shape, 22, 1100 * 1.1), ticks: 60 * 90 });
+    assert.ok(run.changes.length <= 3, `${shape}: ${run.changes.length} changes in 90 s ${JSON.stringify(run.changes)}`);
+    assert.equal(run.final, .7);
+  }
+});
+
+test('adaptive quality: transient spikes recover, and repeated spikes back off (each restore waits at least 4x longer)', async () => {
+  await forAll('orb spike backoff', r => ({ spikes: r.array(rr => ({ at: rr.int(105, 2600), ms: rr.pick([300, 600, 1200]) }), 1, 8) }), ({ spikes }) => {
+    const map = {}; for (const s of spikes) map[s.at] = (map[s.at] || 0) + s.ms;
+    const run = costRun({ count: 200, model: () => .5, ticks: 3000, spikes: map });
+    const restores = run.changes.filter(c => c.to === 1);
+    for (let k = 0; k < restores.length; k++) {
+      const degradedAt = [...run.changes].reverse().find(c => c.to === .7 && c.tick < restores[k].tick).tick;
+      // Degraded frames run at 30 fps on a 60 Hz display: hold = 30 * 4^k drawn frames = 60 * 4^k ticks.
+      assert.ok(restores[k].tick - degradedAt >= 60 * 4 ** k - 2, `restore ${k} after ${restores[k].tick - degradedAt} ticks`);
+    }
+    assert.ok(run.changes.length <= 2 * spikes.length);
+  }, { seed: 0x5b1, runs: 30 });
+});
+
+test('adaptive quality: the restore backoff is forgiven after 60 s at full quality (spaced-out spikes each recover in about 1 s)', async () => {
+  // Without forgiveness the fourth spike of a long session on a fast device would wait 30 * 4^3 frames (over a minute) to recover.
+  await forAll('orb spike backoff forgiven', r => ({ gap: r.int(4000, 5000), n: r.int(4, 5), ms: r.pick([600, 1200]) }), ({ gap, n, ms }) => {
+    const map = {}; for (let k = 0; k < n; k++) map[110 + k * gap] = ms;
+    // spikes are keyed by drawn frame; at full quality on a 60 Hz display one tick draws one frame, so `gap` frames is at least 66 s.
+    const run = costRun({ count: 200, model: () => .5, ticks: 120 + n * gap + 300, spikes: map });
+    const downs = run.changes.filter(c => c.to === .7), ups = run.changes.filter(c => c.to === 1);
+    assert.equal(downs.length, n, `${n} spikes degrade ${n} times`);
+    assert.equal(ups.length, n, `every spike recovers: ${JSON.stringify(run.changes)}`);
+    for (let k = 0; k < n; k++) assert.ok(ups[k].tick - downs[k].tick <= 120, `spike ${k} recovered after ${ups[k].tick - downs[k].tick} ticks`);
+  }, { seed: 0x60d, runs: 4 });
+});
+
+test('adaptive quality replay seeds: flip-flop counterexamples', () => {
+  const list = seeds('quality-flipflop-');
+  assert.ok(list.length >= 1);
+  for (const s of list) {
+    const run = costRun({ count: s.input.count, model: shaped(s.input.shape, s.input.fullMs, s.input.count * 1.1), ticks: s.input.ticks });
+    assert.ok(run.changes.length <= s.expect.maxChanges, `${s.file}: ${run.changes.length} changes`);
+    assert.equal(run.final, s.expect.final, `${s.file}: final quality`);
+  }
+});
+
+// Displays just above 60 Hz: a tick shorter than the 60 fps interval by less than the 1 ms slack must still draw (round-1 head drifted
+// frameAt ahead of now and skipped a refresh every few frames there, 33 ms gaps; main drew every refresh).
+function gaps({ hz, jitter = 0, seconds = 3, seed = 1 }) {
+  const p = pump(), orb = create(fakeCanvas(), { count: 200 });
+  try {
+    let s = seed >>> 0; const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+    let t = 0, last = null, longest = 0, f = orb.inspect().frames;
+    for (let i = 0; i < 30; i++) p.tick(1000 / hz);
+    f = orb.inspect().frames; const f0 = f;
+    const ticks = Math.round(seconds * hz);
+    for (let i = 0; i < ticks; i++) {
+      const dt = 1000 / hz + (rnd() * 2 - 1) * jitter; t += dt; p.tick(dt);
+      const now = orb.inspect().frames; if (now !== f) { if (last !== null) longest = Math.max(longest, t - last); last = t; f = now; }
+    }
+    return { fps: (f - f0) / seconds, longest };
+  } finally { orb.destroy(); p.restore(); }
+}
+
+test('frame pacing: 60.02 to 62 Hz displays draw every refresh (no 33 ms gaps)', async () => {
+  await forAll('orb pacing just above 60 Hz', r => ({ hz: r.pick([60.02, 60.1, 60.5, 61, 61.5, 62]), jitter: r.float(0, .3), seed: r.int(1, 1e9) }), input => {
+    const { fps, longest } = gaps(input);
+    assert.ok(longest < 1000 / input.hz * 1.5, `${input.hz} Hz: longest gap ${longest.toFixed(2)} ms`);
+    assert.ok(fps >= input.hz - .5, `${input.hz} Hz drew ${fps} fps`);
+  }, { seed: 0x60f, runs: 18 });
+});
+
 test('played-PCM-only: outside speaking, audio inputs cannot move a particle', async () => {
   await forAll('swarm ignores audio unless speaking', r => ({
     state: r.pick(Object.keys(SWARM).filter(s => s !== 'speaking')),
@@ -148,4 +266,31 @@ test('link() matches the reference search, pairs name the linked particles, and 
       assert.ok(sw.bounds() < 1.6, `bounds ${sw.bounds()}`);
     }
   }, { seed: 0x11c, runs: 40 });
+});
+
+// PERF-5 (open, product decision): on a software rasterizer the link plexus is about 65% of orb raster time (headless shell, forced
+// flush, speaking at maximum: 14.7 ms p50 with links, 5.2 ms without), so 120 fps is not held there. The only cheaper options found
+// (fewer links, separate stroke batches) change the look, and there is no real-GPU data. This todo carries the counterexample as a
+// geometry proxy that needs no GPU: at speaking maximum, 2000 particles draw about 2035 arcs but 6000 link segments (the maxL cap).
+// It stays a todo until Tony decides whether the plexus density may change; it does not gate the suite.
+test('PERF-5 todo: link segments per frame stay within the particle arc budget at speaking maximum', { todo: 'PERF-5: needs a look decision and real-GPU frame times' }, () => {
+  const p = pump(); let arcs = 0, lines = 0; const per = [];
+  const ctx = new Proxy({}, {
+    get(_, k) {
+      if (k === 'createRadialGradient') return () => ({ addColorStop() {} });
+      if (k === 'arc') return () => { arcs++; };
+      if (k === 'lineTo') return () => { lines++; };
+      if (k === 'clearRect') return () => { per.push([arcs, lines]); arcs = 0; lines = 0; };
+      return () => {};
+    },
+    set() { return true; },
+  });
+  const orb = create({ width: 0, height: 0, dataset: {}, style: {}, parentElement: null, closest: () => null, getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 515, height: 515 }), addEventListener() {}, removeEventListener() {} }, { count: 2000 });
+  try {
+    orb.setState('speaking');
+    for (let i = 0; i < 300; i++) { orb.setLevels(0, 1, [1, 1, 1, 1]); p.tick(1000 / 60); }
+    const [a, l] = per.at(-1);
+    assert.ok(l <= a, `speaking maximum: ${l} link segments vs ${a} particle arcs per frame`);
+  } finally { orb.destroy(); p.restore(); }
 });
