@@ -85,7 +85,9 @@ test('every metric carries sid (the affinity id) and cv, and never text', async 
 
 test('the run summary: counters, percentiles, models and config, numbers and labels only', async () => {
   const h = make({ session: { configVersion: 3, configSource: 'published', sandbox: true, configHash: 'a'.repeat(64), sttModel: 'stt-x' } });
-  await h.s.onText(START); await until(() => !h.s.busy());
+  // ATL-68 (deliberate change): a sandbox start takes no project, so this one omits it; the run record is what the test is about.
+  const { project, ...sandboxStart } = JSON.parse(START);
+  await h.s.onText(JSON.stringify(sandboxStart)); await until(() => !h.s.busy());
   h.s.gapMs = []; h.s.firstAudioMs = []; // only the samples injected here
   for (const ms of [100, 200, 300, 400, 1000]) h.s.metric('reply_gap', { ms, filler: 0 });
   for (const ms of [50, 150]) h.s.metric('reply', { first_text_ms: 1, first_audio_ms: ms });

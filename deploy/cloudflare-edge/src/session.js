@@ -10,7 +10,7 @@ import { EndMarker, parseReport, reportMessages } from './report.js';
 import { initialPlayback, playbackTransition, echoable, isPlaying, ECHO_WINDOW } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
 import { LANGUAGES, normalize, spokenFor, languageNote, GREETINGS, WELCOME_BACK, FILLERS, unfinished } from './languages.js';
-import { DEFAULT_V0, VOICE_ALLOWLIST, validate, assemble, productionTalker, hashConfig } from './interaction.js';
+import { DEFAULT_V0, VOICE_ALLOWLIST, validate, assemble, productionTalker, sandboxTalker, hashConfig } from './interaction.js';
 
 export const RESUME = '[The consultant made a sound but no words were recognised, and your last reply was cut off.] Briefly re-ask your last question in fresh words.';
 
@@ -70,6 +70,9 @@ export function paceNotes(elapsedS, limitS, notes, admin = false, plan = TIME_PL
   } else pace += missing.length ? ' Next uncovered area: ' + missing[0] + '.' : ' Every area has an answer: go deeper only on the one or two claims that matter most.';
   return [admin ? ADMIN_NOTE : '', pace];
 }
+// ATL-68: a Studio sandbox interview is not about any project. It runs on this fixed synthetic one, and its start may not carry a project, a gap or memory.
+export const SANDBOX_REFUSED_START = 'Studio test: it takes no project, no gap request and no private memory, and nothing from it is saved to a project. Open the test again from the Studio.';
+const SANDBOX_PROJECT = { title: 'Studio test conversation (no project attached)' };
 export const LEAD_MS = 300; // max audio sent ahead of what the browser has played
 const START_KEYS = ['type', 'csrf', 'consent', 'project', 'voice', 'capture', 'memory', 'language', 'gap'];
 // Focused gap interviews (WOW_SPEC §F2.4). The browser sends only a request id; the asks come from the library, resolved
@@ -162,12 +165,13 @@ export class Session {
     // voice or talker). A config that fails the check is refused and the compiled version 0 runs instead; the refusal is a metric.
     let cfg = null, refused = null;
     if (interaction) {
-      cfg = pinnedConfig(interaction.data, sandbox);
+      cfg = interaction.source === 'draft' && !sandbox ? null : pinnedConfig(interaction.data, sandbox); // a draft only ever runs in a sandbox
       if (cfg) ({ version: configVersion, hash: configHash, source: configSource } = interaction);
       else { refused = interaction; cfg = DEFAULT_V0; configVersion = 0; configSource = 'v0'; configHash = ''; }
     }
     // metric(name, numbers): timings and counts only, never transcript or project content.
-    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sttModel, onRun });
+    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
+    if (sandbox) this.memory = null; // a sandbox never recalls private memory (the browser writes none either: it skips rememberInterview)
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
     this.replyStage = 'listening'; this.stageSeen = 'listening'; this.stageSince = 0; this.transcribing = 0; this.stalled = new Set(); this.synthing = 0; this.stopCode = ''; this.runDone = false;
     this.tallies = { barge_ins: 0, withdrawals: 0, echo_ignored: 0, stt_error: 0, reply_error: 0, reply_timeout: 0, underruns: 0, ack_timeout: 0, language_switches: 0, rate_limited: 0, stalls: {} };
@@ -199,12 +203,13 @@ export class Session {
   // values, from the resolver) or a stored version (1+: SERVER RULES after the locked parts, the configured voice and talker options).
   // Everything is read once here, so the session is pinned.
   applyConfig(cfg, version) {
-    const stored = !!cfg && version >= 1;
+    // ATL-68: a sandbox draft runs as a stored config (it carries version 0 in the records): SERVER RULES, its voice and its talker, a sandbox-only model included.
+    const draft = this.configSource === 'draft' && this.sandbox, eff = draft ? 1 : version, stored = !!cfg && eff >= 1;
     Object.assign(this, { talkerPolicy: TALKER_POLICY, opening: OPENING, greetings: GREETINGS, welcomeBack: WELCOME_BACK, fillers: { enabled: true, words: FILLERS },
       timing: { earlyPause: EARLY_PAUSE, turnProbability: TURN_PROBABILITY, endSilence: END_SILENCE, thinkingPause: THINKING_PAUSE, fillerWords: FILLER_WORDS },
       plan: TIME_PLAN, questions: null, languageMode: 'follow', voiceNames: null, talkerOpts: null });
     if (!cfg) return;
-    const a = assemble(cfg, { version });
+    const a = assemble(cfg, { version: eff });
     Object.assign(this, { talkerPolicy: a.talkerPolicy, opening: a.opening, greetings: a.greetings, welcomeBack: a.welcomeBack, fillers: a.fillers, questions: a.questions, languageMode: a.languageMode,
       timing: { earlyPause: a.pacing.earlyPause, turnProbability: a.pacing.turnProbability, endSilence: a.pacing.endSilence, thinkingPause: a.pacing.thinkingPause, fillerWords: a.pacing.fillerWords },
       plan: { ...TIME_PLAN, depth_fraction: a.pacing.depthFraction, closing_left_s: a.pacing.closingLeftS },
@@ -212,7 +217,7 @@ export class Session {
     this.turnDetector = new EnergyTurns(this.timing.thinkingPause);
     if (stored) {
       this.voiceNames = a.voice;
-      this.talkerOpts = productionTalker(a.talker);
+      this.talkerOpts = draft ? sandboxTalker(a.talker) : productionTalker(a.talker);
       if (this.talkerOpts) this.model = this.talkerOpts.model;
     }
   }
@@ -442,7 +447,8 @@ export class Session {
   async start(init) {
     try {
       if (!init || typeof init !== 'object' || Object.keys(init).some(k => !START_KEYS.includes(k)) || init.type !== 'start' || init.consent !== true || !same(String(init.csrf ?? ''), this.csrf)) throw new Error('Fresh voice consent and CSRF token required');
-      this.project = projectContext(init.project);
+      if (this.sandbox && (init.project !== undefined || init.gap !== undefined || init.memory === true)) throw new Error(SANDBOX_REFUSED_START);
+      this.project = this.sandbox ? projectContext(SANDBOX_PROJECT) : projectContext(init.project);
       if (!this.voices.includes(init.voice ?? this.voice)) throw new Error('Unsupported voice');
       this.voice = init.voice ?? this.voice;
       this.capture = init.capture === true;
@@ -560,6 +566,7 @@ export class Session {
     else if (name === 'stall' && typeof v.stage === 'string') t.stalls[v.stage] = (t.stalls[v.stage] || 0) + 1;
   }
   configRecord() { return { version: this.configVersion, hash: this.configHash }; }
+  sandboxRecord() { return this.sandboxDraft ? { sandbox: { draft: this.sandboxDraft, hash: this.configHash } } : {}; } // ATL-68: the draft this test ran
   // The one run summary per session (numbers and enum labels only; ids of the configured models, never text). It never breaks the end.
   emitRun(reason) {
     if (this.runDone) return; this.runDone = true;
@@ -1101,10 +1108,10 @@ export class Session {
       if (clean && this.capture && this.ledger) {
         // Gap mode writes no report: its answers go back only through the consultant's explicit clicks (§F2.1 step 6).
         const gap = this.mode === 'gap', report = gap ? null : await this.report();
-        this.event('notes', { transcript: [...this.ledger.transcripts.values()].join('\n\n'), sections: this.ledger.notes(), status: 'candidate', report, mode: this.mode, config: this.configRecord(),
+        this.event('notes', { transcript: [...this.ledger.transcripts.values()].join('\n\n'), sections: this.ledger.notes(), status: 'candidate', report, mode: this.mode, config: this.configRecord(), ...this.sandboxRecord(),
           ...(gap ? { gap: { requestId: this.gapRequest, results: this.gapResults() } } : {}),
           message: 'Unverified speech recognition and quote-linked candidate notes. Correct omissions and errors before adding to the project. The final cut-off utterance may be incomplete.' });
-      } else if (clean) this.event('notes', { transcript: '', sections: null, status: 'not-enabled', mode: this.mode, config: this.configRecord(), message: 'Transcript capture was off. No consultant notes were stored.' });
+      } else if (clean) this.event('notes', { transcript: '', sections: null, status: 'not-enabled', mode: this.mode, config: this.configRecord(), ...this.sandboxRecord(), message: 'Transcript capture was off. No consultant notes were stored.' });
       this.event('ended', { message: 'Microphone and voice service closed.' });
       this.io.close();
     })();

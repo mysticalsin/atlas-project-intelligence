@@ -24,7 +24,7 @@ import { limitOf } from './ratelimit.js';
 import { graphTestPlan } from './graph.js'; // ATL-125b
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
-import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
+import { VOICE_ALLOWLIST, productionTalker, sandboxTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
@@ -1108,7 +1108,7 @@ export function workersAI(env) {
       assertAiOn(env);
       // ATL-64: a stored interaction version may name the model and its options, but only allowlisted, non-sandbox values count (productionTalker);
       // anything else keeps the environment model and the defaults below.
-      const pick = productionTalker(talker), model = pick?.model || env.TALKER_MODEL;
+      const pick = talker?.sandbox === true ? sandboxTalker(talker) : productionTalker(talker), model = pick?.model || env.TALKER_MODEL; // ATL-68: a sandbox session may name a sandbox-only model
       // The call itself can hang before it returns the stream: race it against the signal, and cancel a stream that arrives late.
       const options = { ...(affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : {}), ...(signal ? { signal } : {}) };
       // After a rate limit the Session's one retry must not hammer the provider: wait out what is left of a short backoff first.

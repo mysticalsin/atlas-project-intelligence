@@ -503,6 +503,16 @@ export function productionTalker(t) {
   return { model: t.model, temperature: t.temperature, maxTokens: t.maxTokens };
 }
 
+// ATL-68: the same checks for a Studio SANDBOX interview: a sandbox-only model is allowed (it can be tried live, never published). The Session
+// marks the options with sandbox: true; the adapter honours that mark only through this function, so a consultant's session can never use it.
+export function sandboxTalker(t) {
+  const entry = t && TALKER_ALLOWLIST.find(m => m.id === t.model);
+  if (!entry) return null;
+  const ok = (v, lo, hi, int) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi && (!int || Number.isInteger(v));
+  if (!ok(t.temperature, 0.2, 0.9) || !ok(t.maxTokens, 120, 400, true)) return null;
+  return { model: t.model, temperature: t.temperature, maxTokens: t.maxTokens, sandbox: true };
+}
+
 export function assemble(config, opts = {}) {
   return {
     talkerPolicy: assembleParts(config, opts).map(p => p.text).join(''),
