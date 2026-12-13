@@ -51,12 +51,12 @@ export function scrub(text, client) {
   return maskOwnClient(c, contactLead(c.contact))(src);
 }
 
-// Strings only. The caller serialises after this, so a quote, a backslash, or a
+// Strings and object keys. The caller serialises after this, so a quote, a backslash, or a
 // newline in a name is still the character the matcher was given.
 function scrubData(value, client) {
   if (typeof value === 'string') return scrub(value, client);
   if (Array.isArray(value)) return value.map(item => scrubData(item, client));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).map(k => [k, scrubData(value[k], client)]));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).map(k => [scrub(k, client), scrubData(value[k], client)]));
   return value;
 }
 
