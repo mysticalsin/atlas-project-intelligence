@@ -48,7 +48,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 1. PR #182: if CI fails, fix on `cursor/group-5` and regenerate `MANIFEST.json`. Tony merges.
 2. Tony's decisions from #179 (bounds erasure scope, DC-1 privacy flags, Studio config per tenant, voice gate lease, F9/F10 idempotency, rats product calls, PERF-5, D2/ATL-44) and group 6. After a bounds decision, rebase `swarm/bounds` (8f9a912) and fix the legacy privacy-log pseudonymisation regression and the PLATFORM_CLOCK oracle false positive first.
 3. Open product gap from the #181 review: telemetry is purged only when an admin runs the purge, while the privacy disclosure states a retention period (no scheduled job). Needs a decision: schedule the purge, or change the disclosure.
-4. Triage cursor PRs #2 to #131 read-only, append to `_relay/CURSOR_PR_TRIAGE.md`.
+4. Cursor PRs #1 to #131 are triaged (`_relay/CURSOR_PR_TRIAGE.md`, bottom): 47 merge candidates (bucket A), 44 conflicts, 3 not enough, 4 already fixed (close: #38, #52, #84, #123, Tony's call), 8 without unit tests, 5 large feature PRs. Next: check bucket A for duplicates of groups 1 to 5 and of each other, then apply in batches of about 12 with the same fail-first loop, full gates and an independent review per batch.
 5. ATL-68 Studio sandbox interview with a draft config (`src/studio-ui.js`, flag `bootstrap.studioSandbox`); then ATL-71/73, sandbox only.
 
 ## Decisions made (don't relitigate)
@@ -68,5 +68,5 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - No secrets in `_relay/`, logs or commits. Test keys in tests are synthetic (`sk-test-…`).
 - Writing style for docs: no em dashes.
 - Several swarm branches touch the same files; merging one into another can drop an import another uses (it happened with `ECHO_WINDOW`). Run the full edge suite after every merge, not per branch.
-- `tests/swarm-perf-orb_browser.js` and `tests/orb_touch_browser.py` failed once each in a full serial run on 6e4c3fc and passed 3 of 3 reruns: intermittent, cause not found yet.
+- `tests/orb_touch_browser.py` flake fixed on #182 (real-time wait after the click; proven by delaying the tab open). `tests/swarm-perf-orb_browser.js` failed once with an uncaught Node error in a full serial run and passed 9 of 9 reruns since: not reproduced, keep the log if it fails again.
 - Write test output to a file named after the head (`$TMPDIR/edge-<sha>.txt`); a shared name gave a stale count once.
