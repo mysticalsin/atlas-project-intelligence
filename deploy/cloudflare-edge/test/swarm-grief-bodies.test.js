@@ -3,7 +3,7 @@
 // a UTF-16 string. Found by dev/grief-fuzz.mjs (memory blow-up on the local target), then pinned here route by route against the real code:
 // the handler pulls from a counting stream and the property is "bytes pulled <= cap + slack" for every flood size above the cap. The API, MCP
 // and live-ticket caps are 3 x their character limit (UTF-8 bytes per UTF-16 unit), so their existing length checks stay as they were.
-// Seeds: test/fixtures/swarm-seeds/grief/body-*.json (replayed below through the same property).
+// Seeds: test/swarm-seeds/grief/body-*.json (replayed below through the same property).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ import { handleMcp } from '../src/mcp.js';
 import { liveRoutes, LIVE_TICKET_PATH } from '../src/ai-live.js';
 import { makeVerifier, delegated, limiter, seededLibrary, ENV as API_ENV, ORIGIN as API_ORIGIN, NOW } from './api-helpers.js';
 
-const SEEDS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/swarm-seeds/grief');
+const SEEDS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'swarm-seeds/grief');
 const T = '11111111-1111-4111-8111-111111111111', OID = '22222222-2222-4222-8222-222222222222';
 const SLACK = 4 * 65536; // a stream may have a few chunks queued ahead of the reader
 

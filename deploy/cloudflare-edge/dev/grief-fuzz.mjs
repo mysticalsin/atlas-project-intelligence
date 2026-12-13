@@ -1,6 +1,8 @@
 // DEV ONLY. Grief swarm fuzzer: boots dev/local-server.mjs on loopback (or uses --target, loopback only) and throws hostile cases
 // (test/swarm-grief-cases.js) at every route. A crash (see judge()) is saved as a replay seed JSON under --out. The server process is
 // also watched: a death, an RSS over --max-rss MB, or a hang over --timeout ms is a crash.
+// Once a crash is fixed, keep its seed in test/swarm-seeds/grief/ (committed, replayed by test/swarm-grief-replay.test.js). Not under
+// test/fixtures/: that directory is gitignored, so a seed there passes locally and is missing on every clean checkout.
 //
 //   node dev/grief-fuzz.mjs [--cases 5000] [--seed 1] [--concurrency 16] [--timeout 10000] [--max-rss 1500] [--out DIR] [--target URL] [--tenant <uuid>]
 import { spawn } from 'node:child_process';

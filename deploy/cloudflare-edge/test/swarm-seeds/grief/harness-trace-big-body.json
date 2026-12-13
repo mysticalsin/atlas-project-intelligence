@@ -1,0 +1,68 @@
+{
+ "name": "harness-trace-big-body",
+ "found": "grief fuzz seeds 3303833685, 2989542804, 3450571045: transport ECONNRESET",
+ "rootCause": "The first local-server fix answered TRACE with a 405 before reading the request body; node:http then closes the socket while the client is still writing a 5 MB body.",
+ "steps": [
+  {
+   "method": "TRACE",
+   "path": "/api/privacy/export",
+   "user": "bob@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "bodyRepeat": {
+    "chunk": "x",
+    "times": 5000000
+   },
+   "repeat": 8
+  },
+  {
+   "method": "TRACE",
+   "path": "/api/privacy/export",
+   "user": "bob@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "bodyRepeat": {
+    "chunk": "x",
+    "times": 5000000
+   },
+   "repeat": 8
+  },
+  {
+   "method": "TRACE",
+   "path": "/api/privacy/export",
+   "user": "bob@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "bodyRepeat": {
+    "chunk": "x",
+    "times": 5000000
+   },
+   "repeat": 8
+  },
+  {
+   "method": "TRACE",
+   "path": "/api/privacy/export",
+   "user": "bob@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {},
+   "body": null,
+   "bodyRepeat": {
+    "chunk": "x",
+    "times": 5000000
+   },
+   "repeat": 8
+  }
+ ],
+ "note": "Four copies of 8 concurrent sends: one send alone resets only about two runs in three on the unfixed server."
+}

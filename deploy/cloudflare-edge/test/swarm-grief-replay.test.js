@@ -1,10 +1,10 @@
-// Grief swarm regression: every saved crash seed (test/fixtures/swarm-seeds/grief/*.json) is replayed against a freshly booted
+// Grief swarm regression: every saved crash seed (test/swarm-seeds/grief/*.json) is replayed against a freshly booted
 // dev/local-server.mjs (the real edge handle(), the real Library on a file-backed node:sqlite database), and a short fixed-seed fuzz
 // runs on top. Oracle: test/swarm-grief-cases.js judge() (no 500, no untyped 5xx, no hang over 10 s, no transport error, no 2xx
 // past a missing identity, Origin, CSRF token or admin role). The long run is dev/grief-fuzz.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { caseFor, runCase, tenantMapper, REF } from './swarm-grief-cases.js';
 import http from 'node:http';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..'), SEEDS = path.join(HERE, 'fixtures/swarm-seeds/grief');
+const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.join(HERE, '..'), SEEDS = path.join(HERE, 'swarm-seeds/grief');
 const freePort = () => new Promise((res, rej) => { const s = net.createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => res(port)); }); });
 async function start(extra = []) {
   const port = await freePort(), db = path.join(os.tmpdir(), `grief-replay-${process.pid}-${port}.sqlite`);
@@ -98,4 +98,17 @@ test('grief tenant oracle: cross-tenant story reads are refused, and the oracle 
     assert.equal(control.failures.length, 1, 'the oracle flags a 2xx it is told is cross-tenant');
     assert.match(control.failures[0].reason, /cross-tenant 2xx/);
   } finally { await stop(s); }
+});
+
+// The seeds are the regression: a seed that exists only as an ignored file passes here and is missing (ENOENT) on every clean checkout.
+// Every seed on disk must be tracked by git and not matched by an ignore rule. Skipped only outside a git checkout (an export).
+test('grief replay seeds are committed, not ignored', t => {
+  const git = (...a) => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' });
+  if (git('rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true') return t.skip('not a git checkout');
+  const onDisk = fs.readdirSync(SEEDS).filter(f => f.endsWith('.json')).sort();
+  assert.ok(onDisk.length >= 11, 'all grief seeds are present');
+  const rel = path.relative(ROOT, SEEDS);
+  const tracked = git('ls-files', '--', rel).stdout.split('\n').filter(Boolean).map(f => path.basename(f)).sort();
+  assert.deepEqual(tracked, onDisk, 'every seed on disk is tracked by git');
+  assert.equal(git('check-ignore', '-q', '--no-index', path.join(rel, onDisk[0])).status, 1, 'the seed directory is not ignored');
 });

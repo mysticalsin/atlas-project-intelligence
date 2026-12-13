@@ -1,0 +1,3 @@
+{"name": "harness-trace-method", "found": "grief fuzz seed 1944626275 (and 15 more): 500 local-server: TypeError", "rootCause": "dev/local-server.mjs built a WHATWG Request for TRACE, which the constructor refuses (forbidden method), so the target answered 500 before handle() ran.",
+ "steps": [{"method": "TRACE", "path": "/api/library", "user": "alice@mantu.com", "role": "user", "csrf": "auto", "origin": "auto", "headers": {}, "body": null, "repeat": 1},
+           {"method": "TRACK", "path": "/", "user": "", "role": "user", "csrf": "none", "origin": "none", "headers": {}, "body": null, "repeat": 1}]}

@@ -1,0 +1,72 @@
+{
+ "name": "library-no-localid",
+ "found": "grief fuzz run 3 (seed 2, 6000 cases), seed 84795222: 500 'The library could not complete that request.' on POST /api/library",
+ "rootCause": "Library.revisionPlan treats a missing or non-string localId as 'no local id' (str() gives ''), skips the lookup and inserts a new story with local_id ''. The second such story of the same owner and tenant hits UNIQUE(owner, local_id, tenant): a SQLite constraint error, answered 500.",
+ "steps": [
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "nolocal@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "nolocal@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 2
+  },
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "nolocal@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"localId\": \"   \", \"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 1
+  },
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "nolocal@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"localId\": 123, \"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 3
+  },
+  {
+   "method": "POST",
+   "path": "/api/library",
+   "user": "nolocal@mantu.com",
+   "role": "user",
+   "csrf": "auto",
+   "origin": "auto",
+   "headers": {
+    "Content-Type": "application/json"
+   },
+   "body": "{\"localId\": null, \"reference\": {\"title\": \"Claims triage\", \"stage\": \"Production\", \"sector\": \"Insurance\", \"consultant\": {\"name\": \"Alex\", \"role\": \"Data engineer\"}, \"client\": {\"name\": \"Zebracorp\", \"location\": \"Lyon\", \"contact\": \"Head of Claims\"}, \"details\": {\"projectId\": \"PRJ-1\", \"country\": \"France\", \"start\": \"2024-03\", \"end\": \"2024-11\", \"teamSize\": 6, \"teamRoles\": [\"Data engineer\"], \"technologies\": [\"Python\"], \"deliverables\": [\"Routing model\"], \"serviceLines\": [\"Data & AI\"], \"consultants\": [], \"links\": []}, \"answers\": [\"Zebracorp had claims bouncing between three teams, slowing payouts for customers across the region.\", \"I designed and built the routing model and ran the pilot with two teams.\", \"We compared rules against a model, chose the model, and kept a manual fallback for edge cases.\", \"Triage fell from 40 to 12 minutes per claim according to the operations dashboard.\", \"Operations dashboard export v3, before and after quarters.\", \"Any insurer or service desk with manual routing and a measurable queue would benefit.\"], \"validation\": {\"manager\": {\"name\": \"Sam\", \"email\": \"manager@mantu.com\"}, \"managerStaff\": false}}}",
+   "repeat": 1
+  }
+ ]
+}
