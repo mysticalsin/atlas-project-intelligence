@@ -61,3 +61,27 @@ test('a cut on wall-clock pacing projects the rest of the schedule plus the lead
   playing(s, 'playing_acked'); s.sentMs['agent-2'] = 5000; s.playedMs['agent-2'] = 4800; // acknowledged pacing keeps the reported lead
   s.stopped(); assert.equal(s.playback.doneAt, s.bytesIn + 200 * 48);
 });
+
+// Seeds echo-gate-unsent-report and echo-gate-unsent-report-early: the browser reports only audio it received, so an id she never sent is
+// a client that lies or is broken. It must not tell the gate the browser acknowledges (everAcked), and it must not grow playedMs.
+test('a report about an id she never sent is ignored: the gate does not start trusting reports and nothing is counted as played', async () => {
+  const { s } = await started();
+  s.playback = initialPlayback(); const before = Object.keys(s.playedMs).length;
+  for (const id of ['agent-999', 'x-1', '__proto__', 'constructor']) await report(s, id, 1);
+  assert.equal(s.playback.everAcked, false, 'an unsent id made the gate trust playback reports');
+  assert.equal(Object.keys(s.playedMs).length, before, 'an unsent id was counted as played');
+  assert.equal(Object.hasOwn(s.playedMs, '__proto__'), false);
+});
+
+// Seed echo-gate-trailing-text: on wall-clock pacing, a text-only entry queued after her last chunk must not keep her playback going.
+test('wall-clock pacing: her playback ends after her last chunk even when a text-only entry follows it in the queue', async () => {
+  const { s } = await started();
+  s.playback = initialPlayback(); s.ackStalled = true; s.queue = [];
+  s.push({ gen: s.gen, item: 'agent-9', bytes: new Uint8Array(960).fill(1), text: 'Right.', lead: false });
+  s.push({ gen: s.gen, item: 'agent-9', bytes: new Uint8Array(0), text: ' And then?', lead: false });
+  for (let i = 0; i < 200 && s.queue.length; i++) await new Promise(r => setImmediate(r));
+  for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r));
+  assert.equal(s.queue.length, 0);
+  assert.equal(s.playback.phase, 'tail', 'nothing of hers is playing, but the gate still says playing (' + s.playback.phase + ')');
+  assert.equal(s.playback.tailS, 0.5);
+});

@@ -238,9 +238,11 @@ export class Session {
     if (value?.type === 'end' && Object.keys(value).length === 1) return this.end(true, this.wrapped ? 'wrap_up' : 'client_end');
     if (value?.type === 'discard' && Object.keys(value).length === 1) return this.end(false, 'client_discard');
     if (value?.type === 'playback') {
-      // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it.
+      // Flow control: the browser reports audio actually played; never run more than LEAD_MS ahead of it. The browser reports only audio
+      // it received, so an id she never sent is ignored: it must not make the gate trust reports (everAcked) or grow playedMs
+      // (swarm seed echo-gate-unsent-report).
       const { item_id: item, played_ms: ms } = value;
-      if (Object.keys(value).length === 3 && typeof item === 'string' && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= (this.sentMs[item] || 0) + 1) {
+      if (Object.keys(value).length === 3 && typeof item === 'string' && Object.hasOwn(this.sentMs, item) && typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 && ms <= this.sentMs[item] + 1) {
         const current = item === this.currentItem, sent = this.sentMs[item] || 0;
         this.playedMs[item] = Math.max(this.playedMs[item] || 0, ms);
         // Acknowledgements are flowing (again) only once the item she is sending is back within the lead: a report about another item, or
@@ -1039,8 +1041,9 @@ export class Session {
       this.io.sendBytes(bytes); this.spokenMs += bytes.length / 48; this.lastAudio = this.now(); this.sentAtBytes = this.bytesIn; this.sentMs[item] = (this.sentMs[item] || 0) + bytes.length / 48;
       this.nextTime = Math.max(this.nextTime, this.now()) + bytes.length / 48000;
       await this.sleep(Math.max(0, this.nextTime - this.now()) * 1000);
-      // Paced by the wall clock (no usable acknowledgements) and nothing more queued: her audio has ended, whatever the browser reports.
-      if (!this.queue.length && this.playback.phase === 'playing_unacked') this.play('wallclock_done', { at: this.bytesIn });
+      // Paced by the wall clock (no usable acknowledgements) and no more audio queued: her audio has ended, whatever the browser reports.
+      // Text-only entries still queued play nothing (swarm seed echo-gate-trailing-text).
+      if (!this.queue.some(c => c.bytes.length) && this.playback.phase === 'playing_unacked') this.play('wallclock_done', { at: this.bytesIn });
     }
   }
 

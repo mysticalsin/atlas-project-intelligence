@@ -1,0 +1,101 @@
+{
+ "name": "a playback report for an id she never sent must not make the gate trust reports",
+ "finding": "echo_gate_overreach",
+ "story": "A browser that sends no playback reports, plus one client message reporting played_ms 1 for an id she never sent. The report was accepted (1 ms is within sent + 1 of an unsent id), so the gate recorded everAcked. Her next reply began in playing_acked, which only a report about everything played can end; none came, and an onset many seconds after her audio ended was judged possible echo.",
+ "origin": "independent verifier, targeted generator seed 44, case 115",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 24.08,
+   "detail": "gate {\"phase\":\"playing_acked\",\"everAcked\":true,\"doneAt\":0,\"tailS\":0.2,\"resumedAt\":802560}, began at mic byte 984960 (24.08 s), last played at 812160 (20.44 s), ackStalled false, dropped 0 ms, stranded in the browser 0 ms, agent-2 played 0 of 170 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 200,
+  "speakingLimit": 60,
+  "capture": true,
+  "admin": false,
+  "french": false,
+  "memory": "hang",
+  "gap": false,
+  "turnModel": "sure",
+  "acks": {
+   "mode": "none"
+  },
+  "echo": 0,
+  "msPerChar": 34,
+  "frameBytes": 1920,
+  "healAt": 22,
+  "script": [
+   {
+    "kind": "client",
+    "at": 1.252,
+    "msg": "bogusAck"
+   },
+   {
+    "kind": "speak",
+    "at": 1.491,
+    "dur": 4.901,
+    "amp": 0.236
+   },
+   {
+    "kind": "speak",
+    "at": 7.599,
+    "dur": 7.564,
+    "amp": 0.259
+   },
+   {
+    "kind": "speak",
+    "at": 15.632,
+    "dur": 3.677,
+    "amp": 0.381
+   }
+  ],
+  "stt": {
+   "list": [
+    "slow",
+    "parrot",
+    "ok",
+    "ok",
+    "parrot",
+    "ok"
+   ]
+  },
+  "talker": {
+   "list": [
+    "empty",
+    "slow",
+    "slow",
+    "ok",
+    "end",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "tts": {
+   "list": [
+    "hang",
+    "flaky"
+   ]
+  },
+  "analyst": {
+   "list": [
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "report": {
+   "list": [
+    "ok",
+    "ok"
+   ]
+  }
+ }
+}

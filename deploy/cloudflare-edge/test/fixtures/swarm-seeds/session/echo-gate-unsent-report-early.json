@@ -1,0 +1,126 @@
+{
+ "name": "a playback report for an unsent id before her reply must not make the gate trust reports",
+ "finding": "echo_gate_overreach",
+ "story": "The same root as echo-gate-unsent-report, with echo in the room and the bogus report arriving between two consultant turns: a later short reply started in playing_acked and stayed there, and an onset 12.5 s into the interview was judged possible echo.",
+ "origin": "independent verifier, targeted generator seed 44, case 39",
+ "found": [
+  {
+   "code": "echo_gate_overreach",
+   "at": 12.5,
+   "detail": "gate {\"phase\":\"playing_acked\",\"everAcked\":true,\"doneAt\":0,\"tailS\":0.2,\"resumedAt\":106560}, began at mic byte 429120 (12.50 s), last played at 119040 (5.98 s), ackStalled false, dropped 0 ms, stranded in the browser 0 ms, agent-2 played 0 of 222 ms"
+  }
+ ],
+ "case": {
+  "maxSeconds": 150,
+  "speakingLimit": 30,
+  "capture": true,
+  "admin": false,
+  "french": true,
+  "memory": "hang",
+  "gap": false,
+  "turnModel": "sure",
+  "acks": {
+   "mode": "none"
+  },
+  "echo": 0.038,
+  "msPerChar": 37,
+  "frameBytes": 960,
+  "healAt": 23,
+  "script": [
+   {
+    "kind": "speak",
+    "at": 1.111,
+    "dur": 3.672,
+    "amp": 0.191
+   },
+   {
+    "kind": "client",
+    "at": 5.496,
+    "msg": "bogusAck"
+   },
+   {
+    "kind": "speak",
+    "at": 6.269,
+    "dur": 3.625,
+    "amp": 0.48
+   },
+   {
+    "kind": "speak",
+    "at": 12.422,
+    "dur": 0.392,
+    "amp": 0.182
+   },
+   {
+    "kind": "speak",
+    "at": 14.804,
+    "dur": 2.949,
+    "amp": 0.451
+   },
+   {
+    "kind": "speak",
+    "at": 19.343,
+    "dur": 0.416,
+    "amp": 0.417
+   }
+  ],
+  "stt": {
+   "list": [
+    "ok",
+    "fail"
+   ]
+  },
+  "talker": {
+   "list": [
+    "hang",
+    "ok",
+    "hang",
+    "ok",
+    "ok",
+    "failAfter",
+    "ok",
+    "end",
+    "failAfter",
+    "ok",
+    "ok"
+   ]
+  },
+  "tts": {
+   "list": [
+    "flaky",
+    "ok",
+    "ok",
+    "ok",
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "fail",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "ok",
+    "slow",
+    "flaky",
+    "ok",
+    "flaky"
+   ]
+  },
+  "analyst": {
+   "list": []
+  },
+  "report": {
+   "list": [
+    "hang",
+    "ok"
+   ]
+  }
+ }
+}
