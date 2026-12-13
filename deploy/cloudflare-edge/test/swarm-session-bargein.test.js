@@ -30,3 +30,16 @@ test('speaking on past the greeting: the greeting plays, the rest of the opening
   assert.ok(stats.bargeIns >= 1);
   assert.match(stats.history[0], /\[interrupted by the consultant\]$/, 'what they heard of the opening is recorded as interrupted');
 });
+
+// Independent verifier, item 2: a held onset takes the floor only on the sound a barge-in needs while she is audible (every frame over the
+// onset bar, 4x the room threshold), not on any frame above the end-of-speech level (0.7 of that bar). Her echo in the room can sit
+// between the two: a hello that starts with the greeting (the room level not yet raised by her echo, bar 0.051) and stops before it ends,
+// then her echo at 0.06 (a 0.042 RMS tone, within the modelled echo range) must not cut her own opening. A louder echo, over the bar
+// itself (0.07 and up), already starts an onset of its own on every reply: no held-onset rule can tell that from speech.
+test('a hello with the greeting, then her own echo between the two levels: the held onset does not take the floor', async () => {
+  const c = base([{ kind: 'speak', at: 0.1, dur: 0.7, amp: 0.4 }]); c.echo = 0.06;
+  const { findings, stats } = await runCase(c);
+  assert.deepEqual(findings, []);
+  assert.equal(stats.bargeIns, 0, 'her echo after the greeting took the floor from her own opening');
+  assert.ok(stats.sentMs['agent-1'] >= GREETING_MS + OPENING[0].length * MS_PER_CHAR, 'the opening went on past the greeting');
+});

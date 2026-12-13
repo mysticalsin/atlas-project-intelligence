@@ -311,9 +311,10 @@ export class Session {
       }
     } else if (this.heldOnset && d.active && !this.greetingPlaying()) {
       // The greeting has played and they are still speaking over the rest of her reply (queued behind the greeting before they
-      // began): the same sustained sound a barge-in needs while she is audible takes the floor now. Swarm seed talk-over-after-greeting.
+      // began): the same sustained sound a barge-in needs while she is audible (every frame over the onset bar, not merely not quiet:
+      // her own echo sits between the two) takes the floor now. Swarm seed talk-over-after-greeting.
       if (!audible) this.heldOnset = false; // nothing of hers is audible: deliver() already holds the rest while they speak
-      else if ((this.heldLoud = d.quiet === 0 ? this.heldLoud + bytes.length / 48000 : 0) >= HELD_BARGE_IN_S) {
+      else if ((this.heldLoud = d.over ? this.heldLoud + bytes.length / 48000 : 0) >= HELD_BARGE_IN_S) {
         this.heldOnset = false; this.giveFloor(); if (!this.continuing) this.event('user_speaking');
       }
     }
