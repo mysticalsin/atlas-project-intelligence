@@ -464,7 +464,8 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
       // applied here to every class: a story JEV scores under 2 on problem fit or transferability is never shown as proof.
       const poorFit = s => s.fit_class === 'poor-contextual-fit' || Math.min(s.dimensions.problem_fit.score, s.dimensions.transferability.score) < 2;
       const shown = out.rankings.filter(s => !poorFit(s) && byId.has(s.id)).slice(0, limit);
-      const verdict = out.rankings.some(s => s.fit_class === 'strong-contextual-fit') ? 'strong' : shown.length ? 'partial' : 'none';
+      // The verdict describes the stories shown (as on the model-ranking path): a strong fit cut by the limit does not label the rest.
+      const verdict = shown.some(s => s.fit_class === 'strong-contextual-fit') ? 'strong' : shown.length ? 'partial' : 'none';
       const score = (s, k) => Number(s.dimensions[k].score).toFixed(1);
       return { verdict, method: retrieval + ' + ' + scoringLabel(env), ...(out.thresholdNote ? { thresholdStatus: out.thresholdStatus } : {}), coverage: cover(reqs, [], [], 'unknown'), note: verdict === 'none' ? NOTE.none + ' ' + NOTE.jev : NOTE.jev,
         results: shown.map(s => ({ ...base(s.id), relevance: Math.round(s.relevance_score), covers: [], transferable: [], fitClass: s.fit_class,

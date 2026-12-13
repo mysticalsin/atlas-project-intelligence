@@ -51,7 +51,19 @@ const call = async (l, user, method, path, body, env = {}) => {
   catch (e) { if (!e.status) throw e; return { status: e.status, body: { error: e.message } }; }
 };
 const ENV = { TYPESAFE_API_KEY: 'k' };
-const matchJev = async (l, bidId) => (await call(l, OWNER, 'POST', `bids/${bidId}/match`, { useJev: true, jevConsent: true }, ENV)).body;
+const matchJev = async (l, bidId, extra = {}) => (await call(l, OWNER, 'POST', `bids/${bidId}/match`, { useJev: true, jevConsent: true, ...extra }, ENV)).body;
+
+// Round 2 (verifier counterexample): the verdict was taken from every JEV ranking, so with limit 1 a 'strong' verdict sat over a single
+// shown story that is only 'review-first'. The verdict now follows the shown results, as on the model-ranking path.
+test('rat round 2: with a small limit the verdict describes the stories shown, not a strong fit that was cut', async () => {
+  const { l, ids } = await world(title => ({ scores: title === 'Undated rat story' ? [4, 4, 4, 4] : [3, 3, 3, 3] }));
+  const bid = (await call(l, OWNER, 'POST', 'bids', NEW_BID)).body;
+  const one = await matchJev(l, bid.id, { limit: 1 });
+  assert.deepEqual(one.results.map(x => [x.id === ids.undated ? 'undated' : 'dated', x.fitClass]), [['undated', 'review-first']]);
+  assert.equal(one.verdict, 'partial', 'verdict ' + one.verdict + ' over a single review-first result');
+  const all = await matchJev(l, bid.id);
+  assert.equal(all.verdict, 'strong'); assert.ok(all.results.some(x => x.id === ids.dated && x.fitClass === 'strong-contextual-fit'));
+});
 
 test('rat: an undated story that JEV scores as no problem fit is not shown as proof and does not turn "none" into "partial"', async () => {
   const { l, ids } = await world(title => ({ scores: title === 'Undated rat story' ? [0.5, 0.5, 3.5, 3.5] : [1, 1, 2, 2] }));
@@ -72,19 +84,22 @@ test('swarm property: 300 seeded JEV matches; every shown story has problem fit 
   const { l, ids } = await world(title => current[title]);
   const bid = (await call(l, OWNER, 'POST', 'bids', NEW_BID)).body;
   const score = r => r.pick([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]);
-  await forAll('bids JEV rat matches', r => ({ 'Undated rat story': { scores: [score(r), score(r), score(r), score(r)], confidence: r.pick([0.4, 0.75, 0.95]) },
-    'Dated payout story': { scores: [score(r), score(r), score(r), score(r)], confidence: r.pick([0.4, 0.75, 0.95]) } }), async answers => {
-    current = answers; matches++;
-    const out = await matchJev(l, bid.id);
+  // limit 0: the route's default; 1 and 2 can cut a stronger story from the shown list
+  await forAll('bids JEV rat matches', r => ({ limit: r.pick([0, 1, 2]), jev: { 'Undated rat story': { scores: [score(r), score(r), score(r), score(r)], confidence: r.pick([0.4, 0.75, 0.95]) },
+    'Dated payout story': { scores: [score(r), score(r), score(r), score(r)], confidence: r.pick([0.4, 0.75, 0.95]) } } }), async ({ limit, jev }) => {
+    current = jev; matches++;
+    const out = await matchJev(l, bid.id, limit ? { limit } : {});
     assert.equal(out.method, 'semantic + JEV');
+    if (limit) assert.ok(out.results.length <= limit);
     stats[out.verdict]++; stats.shown += out.results.length;
     const titleOf = id => (id === ids.undated ? 'Undated rat story' : 'Dated payout story');
     for (const x of out.results) {
-      const [fit, transfer] = answers[titleOf(x.id)].scores;
+      const [fit, transfer] = jev[titleOf(x.id)].scores;
       assert.ok(Math.min(fit, transfer) >= 2, `shown with problem fit ${fit} and transferability ${transfer}: ${x.fitClass}`);
     }
-    for (const t of Object.keys(answers)) if (Math.min(answers[t].scores[0], answers[t].scores[1]) < 2) stats.hiddenPoorFit++;
-    assert.equal(out.verdict, out.results.some(x => x.fitClass === 'strong-contextual-fit') ? 'strong' : out.results.length ? 'partial' : 'none');
+    for (const t of Object.keys(jev)) if (Math.min(jev[t].scores[0], jev[t].scores[1]) < 2) stats.hiddenPoorFit++;
+    assert.equal(out.verdict, out.results.some(x => x.fitClass === 'strong-contextual-fit') ? 'strong' : out.results.length ? 'partial' : 'none',
+      `limit ${limit}: verdict ${out.verdict} over ${JSON.stringify(out.results.map(x => x.fitClass))}`);
   }, { seed: 30300, runs: 300 });
   console.log('# bids JEV rat matches', matches, JSON.stringify(stats));
 });
