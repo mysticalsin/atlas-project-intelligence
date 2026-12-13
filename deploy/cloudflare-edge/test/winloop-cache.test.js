@@ -48,3 +48,28 @@ test('a same-timestamp outcome correction is not served from the old win-loop ca
   assert.equal(afterType.lost, 0);
   assert.equal(afterType.decided, 1);
 });
+
+// Review of Cursor #127: the cache check must not transfer one row per bid.
+test('the cache check reads a handful of rows however many bids the tenant has, and still sees a correction', async () => {
+  const lib = library();
+  bids.ensure(lib);
+  for (let i = 0; i < 40; i++) bid(lib, 'c' + String(i).padStart(2, '0'), i % 2 ? 'won' : 'lost');
+  const call = async () => (await winloop.routes({ method: 'GET', parts: ['wins'], lib, user: REV })).body;
+  await call();
+  const real = lib.rows.bind(lib);
+  const sizes = [];
+  lib.rows = (q, ...p) => { const out = real(q, ...p); if (/FROM bids/.test(q)) sizes.push(out.length); return out; };
+  const warm = await call();
+  assert.ok(sizes.length > 0);
+  assert.ok(Math.max(...sizes) <= 8, 'rows per query on a cache hit: ' + sizes.join(','));
+  // Swap two outcomes: the same count, the same set of ids, a different assignment.
+  sqlOf(lib).exec("UPDATE bids SET outcome = 'lost' WHERE id = 'c01'");
+  sqlOf(lib).exec("UPDATE bids SET outcome = 'won' WHERE id = 'c00'");
+  const after = await call();
+  assert.equal(after.totals.decided, warm.totals.decided);
+  const t = x => x.proofTypes.find(row => row.proofType === Q);
+  assert.deepEqual([t(after).won, t(after).lost], [t(warm).won, t(warm).lost], 'one swap leaves the counts equal');
+  sqlOf(lib).exec("UPDATE bids SET outcome = 'lost' WHERE id = 'c03'");
+  const third = await call();
+  assert.equal(t(third).won, t(after).won - 1, 'a later correction is not served from the cache');
+});

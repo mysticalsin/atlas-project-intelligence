@@ -38,8 +38,8 @@ export function proofTypeOf(lib, row) {
 }
 
 // Counts per proof type and per story, cached per Library instance. The key covers new uses (count, last use)
-// and the ordered outcome of every bid. A rowid-weighted sum is not that list: row 1 won with row 2 lost has the
-// same sum as row 1 withdrawn with row 2 won, so a correction at the same decided_at was served from the old cache.
+// and, per outcome, the count and rowid sums of its bids. One rowid-weighted sum over all bids is not enough: row 1 won with
+// row 2 lost has the same sum as row 1 withdrawn with row 2 won, so a correction at the same decided_at was served from the old cache.
 const cache = new WeakMap();
 function winScope(user) {
   if (user?.tenantEnforced === true) {
@@ -54,8 +54,10 @@ function tallies(lib, user) {
   if (scope === null) return { sig: 'refused', byType: new Map(TYPES.map(t => [t, { used: 0, won: 0, lost: 0, pending: 0 }])), bidsOf: new Map(), byRef: new Map(), totals: { bids: 0, decided: 0 } };
   const u = lib.rows("SELECT COUNT(*) AS n, MAX(u.used_at) AS at FROM bid_references u JOIN bids b ON b.id = u.bid_id WHERE lower(COALESCE(b.tenant, '')) = ?", scope)[0] || {};
   const b = lib.rows("SELECT COUNT(*) AS n, MAX(decided_at) AS at FROM bids WHERE lower(COALESCE(tenant, '')) = ?", scope)[0] || {};
-  const outcomes = lib.rows("SELECT id, outcome FROM bids WHERE lower(COALESCE(tenant, '')) = ? ORDER BY id", scope)
-    .map(row => row.id + '\t' + row.outcome).join('\n');
+  // Per outcome: how many bids, and the sum and sum of squares of their rowids. That is computed in SQL, so the cache check
+  // reads one row per distinct outcome and not one per bid. Moving a bid from one outcome to another changes both sums.
+  const outcomes = lib.rows("SELECT outcome, COUNT(*) AS n, SUM(rowid) AS s1, SUM(rowid * rowid) AS s2 FROM bids WHERE lower(COALESCE(tenant, '')) = ? GROUP BY outcome ORDER BY outcome", scope)
+    .map(row => [row.outcome, row.n, row.s1, row.s2].join(':')).join(',');
   const sig = [scope, u.n, u.at, b.n, b.at, outcomes].join('|'), hit = cache.get(lib);
   if (hit?.sig === sig) return hit;
   // Per story, one use is one bid ((bid_id, ref_id) is the key). Per proof type, `used` counts uses but outcomes count
