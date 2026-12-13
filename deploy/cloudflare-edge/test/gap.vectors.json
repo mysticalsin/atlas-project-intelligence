@@ -1026,6 +1026,123 @@
     {},
     {
      "G1": [
+      "\u0ec0\u0ea7\u0ea5\u0eb2\u0e82\u0eb1\u0e9a\u0e81\u0eb2\u0e99\u0ea5\u0ebb\u0e94\u0ea5\u0ebb\u0e87\u0e88\u0eb2\u0e81\u0e81\u0ebb\u0e87"
+     ],
+     "G2": [
+      "\u1796\u17c1\u179b\u179c\u17c1\u179b\u17b6\u178a\u17c6\u178e\u17be\u179a\u1780\u17b6\u179a\u1780\u17b6\u178f\u17cb\u1794\u1793\u17d2\u1790\u17c4\u1799"
+     ],
+     "G3": [
+      "\u1005\u102e\u1019\u1036\u1001\u1014\u1037\u103a\u1001\u103d\u1032\u1019\u103e\u102f\u1000\u102d\u102f\u1000\u103c\u102c\u1000\u103c\u102c\u1015\u103c\u102e"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "answered_unverified",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
+      "\ud87e\udc00\ud87e\udc01\ud87e\udc02\ud87e\udc03\ud87e\udc04\ud87e\udc05\ud87e\udc06"
+     ],
+     "G2": [
+      "\ud87e\udc00\ud87e\udc01\ud87e\udc02\ud87e\udc03\ud87e\udc04"
+     ]
+    },
+    []
+   ],
+   [
+    {
+     "id": "G1",
+     "field": "outcome",
+     "label": "Observed outcome",
+     "status": "answered_unverified",
+     "details": []
+    },
+    {
+     "id": "G2",
+     "field": "evidence",
+     "label": "Supporting artifact",
+     "status": "open",
+     "details": []
+    },
+    {
+     "id": "G3",
+     "field": "customer_fit",
+     "label": "Customer relevance",
+     "status": "open",
+     "details": []
+    }
+   ]
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    {},
+    {
+     "G1": [
       "\u6211\u4e0d\u77e5\u9053\uff0c\u6211\u4eec\u6ca1\u6709\u8fd9\u65b9\u9762\u7684\u6570\u636e"
      ],
      "G2": [
@@ -1688,6 +1805,118 @@
     "field": "outcome",
     "label": "Observed outcome",
     "question": "Proof the bid needs: a measured reduction in claims handling time for [company]",
+    "why": "The bid team asked for this proof.",
+    "action": "ask_one_question",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "answered_unverified",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": null,
+    "field": null,
+    "label": null,
+    "question": "Reflect back briefly what you heard for each item and ask if anything is wrong.",
+    "why": "Every requested item has an answer, an unknown or a deferral.",
+    "action": "reflect_and_confirm",
+    "deferred": []
+   }
+  ],
+  [
+   [
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "ask": "Proof the bid needs: a measured reduction in claims handling time for [company]"
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "ask": "Proof the bid needs: an ISO 27001 audit report"
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "ask": "Proof the bid needs: an insurer in \u00abEurope\u00bb with \u201clegacy\u201d claims\nsystems"
+     }
+    ],
+    [
+     {
+      "id": "G1",
+      "field": "outcome",
+      "label": "Observed outcome",
+      "status": "answered_unverified",
+      "details": []
+     },
+     {
+      "id": "G2",
+      "field": "evidence",
+      "label": "Supporting artifact",
+      "status": "open",
+      "details": []
+     },
+     {
+      "id": "G3",
+      "field": "customer_fit",
+      "label": "Customer relevance",
+      "status": "open",
+      "details": []
+     }
+    ]
+   ],
+   {
+    "askId": "G2",
+    "field": "evidence",
+    "label": "Supporting artifact",
+    "question": "Proof the bid needs: an ISO 27001 audit report",
     "why": "The bid team asked for this proof.",
     "action": "ask_one_question",
     "deferred": []

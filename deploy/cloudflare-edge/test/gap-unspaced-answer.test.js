@@ -50,3 +50,11 @@ test('unspaced i-dont-know and no-data phrases are unknown', () => {
   const thai = '\u0e1c\u0e21\u0e44\u0e21\u0e48\u0e23\u0e39\u0e49\u0e04\u0e23\u0e31\u0e1a \u0e40\u0e23\u0e32\u0e44\u0e21\u0e48\u0e21\u0e35\u0e02\u0e49\u0e2d\u0e21\u0e39\u0e25\u0e40\u0e23\u0e37\u0e48\u0e2d\u0e07\u0e19\u0e35\u0e49';
   for (const text of [chinese, traditional, japanese, thai]) assert.equal(status(text), 'unknown', text);
 });
+
+test('lao, khmer, myanmar and compatibility ideographs count letters', () => {
+  const lao = '\u0ec0\u0ea7\u0ea5\u0eb2\u0e82\u0eb1\u0e9a\u0e81\u0eb2\u0e99\u0ea5\u0ebb\u0e94\u0ea5\u0ebb\u0e87\u0e88\u0eb2\u0e81\u0e81\u0ebb\u0e87';
+  const khmer = '\u1796\u17c1\u179b\u179c\u17c1\u179b\u17b6\u178a\u17c6\u178e\u17be\u179a\u1780\u17b6\u179a\u1780\u17b6\u178f\u17cb\u1794\u1793\u17d2\u1790\u17c4\u1799';
+  const myanmar = '\u1005\u102e\u1019\u1036\u1001\u1014\u1037\u103a\u1001\u103d\u1032\u1019\u103e\u102f\u1000\u102d\u102f\u1000\u103c\u102c\u1000\u103c\u102c\u1015\u103c\u102e';
+  const compat = '\u{2f800}\u{2f801}\u{2f802}\u{2f803}\u{2f804}\u{2f805}\u{2f806}';
+  for (const text of [lao, khmer, myanmar, compat]) assert.equal(status(text), 'answered_unverified', text);
+});

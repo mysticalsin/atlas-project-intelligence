@@ -6,13 +6,14 @@ import { GAP_WRAP_S, GAP_ATTEMPTS, GAP_ANSWER_WORDS, TIME_PLAN, GAP_LIST_LABEL, 
 const UNKNOWN = new RegExp(UNKNOWN_SRC, 'i'); // the ledger's own UNKNOWN (ledger.js builds it the same way)
 // Python str.split() whitespace: JS \s without U+FEFF, plus the separators U+001C..U+001F and U+0085.
 const WORD_GAP = /(?:[\x1c-\x1f\x85]|[^\S﻿])+/;
-// Chinese, Japanese and Thai do not put spaces between words. Hangul does.
+// Chinese, Japanese, Thai, Lao, Khmer and Myanmar do not put spaces between words. Hangul does.
 // Same ranges as atlas_voice/gaps.py _UNSPACED.
 const UNSPACED = [
-  [0x0E00, 0x0E7F],
+  [0x0E00, 0x0E7F], [0x0E80, 0x0EFF], // Thai, Lao
+  [0x1000, 0x109F], [0x1780, 0x17FF], // Myanmar, Khmer
   [0x3040, 0x309F],
   [0x30A0, 0x30FF], [0x31F0, 0x31FF], [0xFF66, 0xFF9F],
-  [0x3400, 0x4DBF], [0x4E00, 0x9FFF], [0xF900, 0xFAFF], [0x20000, 0x2A6DF],
+  [0x3400, 0x4DBF], [0x4E00, 0x9FFF], [0xF900, 0xFAFF], [0x20000, 0x2A6DF], [0x2F800, 0x2FA1F], // Han, compatibility ideographs
 ];
 const LETTER = /\p{L}/u;
 function unspacedLetter(ch) {

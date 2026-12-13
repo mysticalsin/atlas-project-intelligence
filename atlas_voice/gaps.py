@@ -59,13 +59,14 @@ def gap_notes(elapsed_s, limit_s, open_labels, admin_note=''):
     return [admin_note, GAP_NOTE, pace]
 
 
-# Chinese, Japanese and Thai do not put spaces between words. Hangul does.
+# Chinese, Japanese, Thai, Lao, Khmer and Myanmar do not put spaces between words. Hangul does.
 # Keep these ranges aligned with deploy/cloudflare-edge/src/gap-policy.js.
 _UNSPACED = (
-    (0x0E00, 0x0E7F),  # Thai
+    (0x0E00, 0x0E7F), (0x0E80, 0x0EFF),  # Thai, Lao
+    (0x1000, 0x109F), (0x1780, 0x17FF),  # Myanmar, Khmer
     (0x3040, 0x309F),  # Hiragana
     (0x30A0, 0x30FF), (0x31F0, 0x31FF), (0xFF66, 0xFF9F),  # Katakana
-    (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x20000, 0x2A6DF),  # Han
+    (0x3400, 0x4DBF), (0x4E00, 0x9FFF), (0xF900, 0xFAFF), (0x20000, 0x2A6DF), (0x2F800, 0x2FA1F),  # Han, compatibility ideographs
 )
 
 

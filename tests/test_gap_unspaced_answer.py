@@ -50,3 +50,12 @@ def test_unspaced_i_dont_know_and_no_data_phrases_are_unknown():
     thai = 'ผมไม่รู้ครับ เราไม่มีข้อมูลเรื่องนี้'
     for text in (chinese, traditional, japanese, thai):
         assert status(text) == 'unknown', text
+
+
+def test_lao_khmer_myanmar_and_compatibility_ideographs_count_letters():
+    lao = 'ເວລາຂັບການລົດລົງຈາກກົງ'
+    khmer = 'ពេលវេលាដំណើរការកាត់បន្ថោយ'
+    myanmar = 'စီမံခန့်ခွဲမှုကိုကြာကြာပြီ'
+    compat = '\U0002f800\U0002f801\U0002f802\U0002f803\U0002f804\U0002f805\U0002f806'
+    for text in (lao, khmer, myanmar, compat):
+        assert ' ' not in text and status(text) == 'answered_unverified', text
