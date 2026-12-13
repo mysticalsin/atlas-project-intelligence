@@ -45,7 +45,9 @@ export function choose(plan, guidance, scores, thresholds = SCORING_THRESHOLDS.t
   const current = scores[plan.next_field];
   let best = plan.next_field;
   for (const [f, s] of Object.entries(scores)) if (s.score > scores[best].score) best = f;
-  if (best === plan.next_field || scores[best].score < current.score + thresholds.rankerMargin || scores[best].confidence < thresholds.rankerConfidence) return null;
+  // A lead equal to the margin is enough. Adding two decimals can make that lead look a hair smaller (cursor #139).
+  const lead = scores[best].score - current.score;
+  if (best === plan.next_field || lead + 1e-9 < thresholds.rankerMargin || scores[best].confidence < thresholds.rankerConfidence) return null;
   return { ...guidance, field: best, label: FIELDS[best][0], question: FIELDS[best][1], ranked_by: 'jev',
     why: `JEV ranked this the most valuable next question (${scores[best].score.toFixed(1)}/4, confidence ${scores[best].confidence.toFixed(2)}).`,
     ...(status ? { thresholdStatus: status } : {}) };

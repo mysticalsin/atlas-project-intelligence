@@ -35,8 +35,19 @@ function cleanReport(r){if(!r||typeof r!=='object')return null;const t=r.topics&
 function cleanValidation(v){v=v&&typeof v==='object'?v:{};const m=v.manager&&typeof v.manager==='object'?v.manager:{},email=text(m.email,200).trim();
  return {manager:{name:text(m.name,100).trim(),email:/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email)?email:''},managerStaff:v.managerStaff===true,status:VALIDATION.includes(v.status)?v.status:'none',notifiedAt:text(v.notifiedAt,40),validatedAt:text(v.validatedAt,40),by:text(v.by,100)};}
 // Backstop to the report prompt: any client detail recorded on the project is replaced in the report before it is stored.
-function scrubReport(r,client){if(!r)return r;const names=[client?.name,client?.location,client?.contact].map(x=>String(x||'').trim()).filter(x=>x.length>=3);if(!names.length)return r;
- const esc=x=>x.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),re=new RegExp(names.map(esc).join('|'),'gi'),fix=v=>typeof v==='string'?v.replace(re,'the client'):v;
+// One client matcher for the stored report and the N+1 draft. The recorded name, location, contact and the contact's
+// leading name ("Jean Dupont" of "Jean Dupont, CFO") are hidden as whole words, whatever their accents, Unicode form,
+// apostrophe (' ’ ʼ) or spacing. A two-letter name ("EY") is only its stored and upper-case spelling, so "they" stays.
+function clientMask(client){const raw=[client?.name,client?.location,client?.contact].map(x=>String(x||'').normalize('NFC').replace(/\s+/g,' ').trim());
+ const lead=raw[2].split(/\s*(?:[([<,;|/–—]| - |\S*@)/u)[0].trim();if(lead&&lead!==raw[2])raw.push(lead);
+ const esc=x=>x.replace(/[.*+?^${}()|[\]\\/]/g,'\\$&'),fold=x=>x.normalize('NFD').replace(/\p{M}+/gu,'');
+ const part=ch=>/['’ʼ]/u.test(ch)?"['’ʼ]":/\s/u.test(ch)?'\\s+':esc(ch)+'\\p{M}*';
+ const long=[...new Set(raw.filter(x=>[...x].length>=3))],short=[...new Set(raw.filter(x=>[...x].length===2).flatMap(x=>[x,x.toUpperCase()]))];
+ if(!long.length&&!short.length)return v=>v;
+ const word=alts=>'(?<![\\p{L}\\p{N}])(?:'+alts.join('|')+')(?![\\p{L}\\p{N}])';
+ const reL=long.length?new RegExp(word(long.map(x=>[...fold(x)].map(part).join(''))),'giu'):null,reS=short.length?new RegExp(word(short.map(esc)),'gu'):null;
+ return v=>{if(typeof v!=='string')return v;let t=v.normalize('NFD');if(reL)t=t.replace(reL,'the client');if(reS)t=t.replace(reS,'the client');return t.normalize('NFC');};}
+function scrubReport(r,client){if(!r)return r;const fix=clientMask(client);
  const facts=r.facts?Object.fromEntries(Object.entries(r.facts).map(([k,v])=>[k,Array.isArray(v)?v.map(fix):fix(v)])):r.facts;
  return {...r,headline:fix(r.headline),summary:fix(r.summary),topics:Object.fromEntries(Object.entries(r.topics).map(([k,v])=>[k,fix(v)])),highlights:r.highlights.map(fix),gaps:r.gaps.map(fix),follow_ups:r.follow_ups.map(fix),facts};}
 function requestValidation(p){const v=p.validation;v.status='awaiting';v.notifiedAt='';v.validatedAt='';v.by='';
@@ -44,12 +55,15 @@ function requestValidation(p){const v=p.validation;v.status='awaiting';v.notifie
 function recordValidation(p){const v=p.validation;if(v.status!=='awaiting')throw Error('This report is not awaiting N+1 validation.');if(!v.manager.name)throw Error('Add your N+1 on the project first.');
  v.status='validated';v.validatedAt=now();v.by=v.manager.name;log(p,'N+1 validation recorded for '+v.manager.name+' (local record, not an authenticated approval)');}
 // Email draft for the N+1. The consultant sends it; the confidential client is deliberately left out.
+// The same recorded name, location, and contact that scrubReport replaces are removed here too, including the subject.
 function validationEmail(p,link=''){const r=p.report,v=p.validation;if(!r)throw Error('Save the interview report first.');if(!v.manager.email)throw Error('Add your N+1’s email on the project first.');
- const bullets=a=>a.length?a.map(x=>'- '+x).join('\n'):'- None noted';
- const head=`Hi ${v.manager.name||'there'},\n\n${p.consultant||'I'} completed an ATLAS project interview and would like your validation as N+1.\n\nProject: ${p.title} (${p.stage}${p.sector?', '+p.sector:''})\nRole: ${p.role||'not stated'}\n\n`;
- const foot=(link?'\n\nValidate it or request changes directly in ATLAS: '+link:'')+'\n\nPlease reply to confirm this account is accurate, or tell me what to correct.\n\nThe client name is recorded confidentially in ATLAS and is not included in this email. This report was drafted from a self-reported interview and is not independently verified.';
- let middle=`${r.headline}\n${r.summary}\n\nHighlights:\n${bullets(r.highlights)}\n\nOpen points:\n${bullets(r.gaps)}`;const room=1800-head.length-foot.length;if(middle.length>room)middle=middle.slice(0,Math.max(0,room-1))+'…';
- const body=head+middle+foot;return {to:v.manager.email,subject:'ATLAS report for validation: '+p.title,body};}
+ const mask=clientMask(p.client),hide=s=>typeof s==='string'?mask(s):'';
+ const bullets=a=>a.length?a.map(x=>'- '+hide(x)).join('\n'):'- None noted';
+ const title=hide(p.title),sector=hide(p.sector),role=hide(p.role),who=hide(p.consultant)||'I',stage=hide(p.stage),shown=typeof link==='string'?link:''; // our own link, never masked: a hex id can contain "edf"
+ const head=`Hi ${v.manager.name||'there'},\n\n${who} completed an ATLAS project interview and would like your validation as N+1.\n\nProject: ${title} (${stage}${sector?', '+sector:''})\nRole: ${role||'not stated'}\n\n`;
+ const foot=(shown?'\n\nValidate it or request changes directly in ATLAS: '+shown:'')+'\n\nPlease reply to confirm this account is accurate, or tell me what to correct.\n\nThe client name is recorded confidentially in ATLAS and is not included in this email. This report was drafted from a self-reported interview and is not independently verified.';
+ let middle=`${hide(r.headline)}\n${hide(r.summary)}\n\nHighlights:\n${bullets(r.highlights)}\n\nOpen points:\n${bullets(r.gaps)}`;const room=1800-head.length-foot.length;if(middle.length>room)middle=middle.slice(0,Math.max(0,room-1))+'…';
+ const body=head+middle+foot;return {to:v.manager.email,subject:'ATLAS report for validation: '+title,body};}
 // Reference-record details (the brief's template). Stated by the consultant or typed; interview-filled fields are marked.
 const DETAIL_TEXT={projectId:60,country:60,start:20,end:20,duration:40},DETAIL_LISTS={teamRoles:[8,60],technologies:[15,60],deliverables:[10,160],serviceLines:[6,60]};
 function cleanList(v,n,limit){return [...new Set((Array.isArray(v)?v:typeof v==='string'?v.split(/[,;\n]/):[]).slice(0,50).map(x=>oneLine(x,limit)).filter(Boolean))].slice(0,n);}

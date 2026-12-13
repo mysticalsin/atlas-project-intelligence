@@ -163,3 +163,13 @@ test('recommend and slides: a library client, an email and a phone in the query 
   for (const input of seen) assert.doesNotMatch(input, /zebracorp|jane@|acme\.example|\+33|12 34 56/i);
   assert.equal(l.get(OWNER, id).audit.find(a => a.action === 'slides generated').detail, 'context 60 characters');
 });
+
+test('slides: an admin-published story without both reviewer approvals is not called validated', async () => {
+  const l = lib();
+  const id = await published(l, OWNER, base('Claims triage', 'Insurance', 'Claims bounced between three teams, slowing payouts across the region.'), 'v');
+  assert.equal((await l.slides(OWNER, id, {})).warning, '', 'a story both lanes validated carries no warning');
+  const row = l.row(id);
+  l.setState(row, { ...row.state, validation: { ...row.state.validation, status: 'admin_bypass', managerDecision: 'pending', presalesDecision: 'pending' } });
+  assert.equal(l.row(id).status, 'published');
+  assert.match((await l.slides(OWNER, id, {})).warning, /not validated/);
+});
