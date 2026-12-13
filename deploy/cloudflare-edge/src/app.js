@@ -285,7 +285,8 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
     // Before triggers, directory push, voice, memory, or the library. A production flag must not
     // disable tenant checks or turn on the local persona switch.
     const demoConflict = productionDemoConflict(env);
-    if (demoConflict && url.pathname.startsWith('/api/')) return json(env, demoConflict, 503);
+    // SCIM serves tenant data too and is dispatched below, so it is refused the same way.
+    if (demoConflict && (url.pathname.startsWith('/api/') || url.pathname === '/scim/v2' || url.pathname.startsWith('/scim/v2/'))) return json(env, demoConflict, 503);
     // ---- ATL-125b SCIM 2.0 provisioning (begin). Before the identity check: Entra calls it with its own bearer token (Access bypass on /scim/v2/* only).
     // A 404 unless SCIM_ENABLED=1 in an Entra identity mode. The read-only switch above already refuses its writes (Entra retries).
     if (url.pathname === '/scim/v2' || url.pathname.startsWith('/scim/v2/')) return scimRoutes(request, { env, slog, now: entra.now });

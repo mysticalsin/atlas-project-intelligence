@@ -74,7 +74,9 @@ export function tenantEnforced(env = {}) {
 // (DATA_MODE or ATLAS_TENANT_ISOLATION) decides. Unit tests omit both and may still pass the header.
 // An omitted or forged 0 cannot turn enforcement off once the deployment env is present.
 export function resolveTenantEnforcement(env = {}, header) {
-  if (env.ATLAS_TENANT_ISOLATION === 'local-synthetic' && env.DATA_MODE !== 'production') return false;
+  // Production in any letter case is always enforced, even when a demo switch is left on.
+  if (productionDataMode(env)) return true;
+  if (env.ATLAS_TENANT_ISOLATION === 'local-synthetic') return false;
   // Any DATA_MODE, including "test", is a deployment signal. It does not trust the request header.
   if (env.DATA_MODE || Object.prototype.hasOwnProperty.call(env, 'ATLAS_TENANT_ISOLATION') || env.ORIGIN || env.CSRF_SECRET) return tenantEnforced(env);
   return header === '1';
