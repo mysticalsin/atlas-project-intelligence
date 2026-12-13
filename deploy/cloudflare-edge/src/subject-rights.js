@@ -275,6 +275,14 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
     }
     if (!end) more.audit = after;
   }
+  // Received rows keep this person in email, sent rows keep this person in source. Erasure removes the first and scrubs the
+  // second (eraseSubjectInvitations), so the export lists both. Sign-in aliases are compared in lower case. The recipient of a sent
+  // row is another person and is not selected.
+  const inviteAliases = subjectAddresses(user), inviteMarks = placeholders(inviteAliases.length);
+  const inviteWho = inviteAliases.length ? `(email = ? OR lower(email) IN (${inviteMarks}) OR lower(source) IN (${inviteMarks}))` : 'email = ?';
+  const inviteArgs = inviteAliases.length ? [email, ...inviteAliases, ...inviteAliases] : [email];
+  const invitations = hasTenantColumn(lib, 'invitations')
+    ? q('invitations', `SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE ${inviteWho} AND ` + TENANT_SQL + ' ORDER BY created_at, id', ...inviteArgs, tenant) : [];
   const out = {
     schema: 'atlas.subject-export.v1', exportedAt: at, subject: email,
     note: 'Machine-readable copy of what this verified tenant holds about you in the shared library. Other tenants are not included. This is not a certification of GDPR compliance; wording and lawful bases still need the DPO. Audit rows list ids and actions only.',
@@ -283,7 +291,7 @@ export function exportMine(lib, user, subj, { cursor = null, pageSize = LIMIT, a
     aiProviderKeys: aiKeysSetBy(lib, tenant, subj), // ATL-130: the AI provider keys this admin set (provider and time; never the key or last4)
     references: refs, revisions, listedOn, namedAsN1On: n1Of, validatedByMeOn: validatedByMe, evidence, approvalsMade: approvalsByMe,
     consentReceipts: privacy.receiptsOf(lib, subj), privacyFlags: privacy.flagsOf(lib, email),
-    invitations: hasTenantColumn(lib, 'invitations') ? q('invitations', 'SELECT id, project_id AS projectId, title, reason, slot, status, created_at AS createdAt, source FROM invitations WHERE email = ? AND ' + TENANT_SQL + ' ORDER BY created_at, id', email, tenant) : [],
+    invitations,
     outreach: hasTenantColumn(lib, 'outreach') ? q('outreach', 'SELECT id, kind, channel, status, reason, payload, created_at AS createdAt, sent_at AS sentAt FROM outreach WHERE ' + TENANT_SQL + ' AND to_email = ? ORDER BY created_at, id', tenant, email).map(r => ({ ...r, payload: parse(r.payload, r.payload) })) : [],
     staffing: scoped('staffing', 'staffing', 'tenant', ['consultant_email'], 'lower(consultant_email) = ?', 'project_id AS projectId, project_title AS projectTitle, end_date AS endDate, source, updated_at AS updatedAt', 'rowid', email),
     gapRequests: hasTenantColumn(lib, 'gap_requests') ? q('gapRequests', 'SELECT id, status, created_at AS createdAt, answered_at AS answeredAt, results FROM gap_requests WHERE ' + whereSubject('tenant', 'lower(email) = ?') + ' ORDER BY created_at, id', tenant, email).map(r => ({ ...r, results: parse(r.results, null) })) : [],
