@@ -150,3 +150,23 @@ test('a 429 does not count, auth sticks until the key changes, and success does 
   assert.equal(success.authKey, 'k'); assert.equal(success.phase, 'closed'); assert.equal(success.fails, 0);
 });
 
+
+test('Cursor #32 a fail or ignore without a real clock never opens the breaker with a bogus until', () => {
+  for (const now of [undefined, NaN, null, '5']) {
+    const third = transition(closed(2), { type: 'fail', now, trial: false });
+    assert.equal(third.ok, false, 'fail with clock ' + String(now));
+    assert.deepEqual(third.state, closed(2));
+    const trial = transition(probing(0), { type: 'fail', now });
+    assert.equal(trial.ok, false);
+    assert.deepEqual(trial.state, probing(0));
+    const ignored = transition(probing(0), { type: 'ignore', now });
+    assert.equal(ignored.ok, false);
+    assert.deepEqual(ignored.state, probing(0));
+  }
+  // A fail that does not open still counts, clock or not. A real clock opens with a real epoch until.
+  assert.equal(transition(closed(0), { type: 'fail' }).state.fails, 1);
+  const real = Date.now();
+  const opened = transition(closed(2), { type: 'fail', now: real });
+  assert.equal(opened.state.until, real + BREAKER_OPEN_MS);
+  assert.equal(blocked(opened.state, 'k', real + 1), 'circuit_open');
+});
