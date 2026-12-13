@@ -1,0 +1,7 @@
+{
+  "area": "restore",
+  "found": "swarm/once round 2, test \"R4: the rewind row is written but the ledger never confirms it\"",
+  "invariant": "R4: a reconcile whose 'record' answer is lost answers LEDGER_UNCONFIRMED; the next reconcile closes the record, and a replay after an out-of-band rollback is refused.",
+  "counterexample": "Claim ok, rewind row written, the answer of the 'record' call lost; without the terminal state the record stays re-claimable.",
+  "input": { "waves": [1, 1], "ledger": ["ok", "after", "ok"] }
+}

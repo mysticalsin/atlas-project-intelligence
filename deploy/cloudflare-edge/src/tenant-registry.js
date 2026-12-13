@@ -43,7 +43,7 @@ export const count = lib => Number(lib.rows('SELECT COUNT(*) AS n FROM tenant_re
 
 // ATL-112 restore ledger. A point-in-time restore rewinds the object that is restored, so a record of "this object was armed for a restore"
 // cannot live in it. It lives here, in the registry object, which the restore route never rewinds. One record per object name:
-//   { state: 'armed' | 'claimed' | 'void', n, head, bookmark, undo, armedAt }   (n and head: the chain position BEFORE the restore)
+//   { state: 'armed' | 'claimed' | 'recorded' | 'void', n, head, bookmark, undo, armedAt }   (n and head: the chain position BEFORE the restore)
 // reconcile claims the record (compare and set, synchronous, so atomic in this object): a rewind can be recorded in the chain once per armed restore.
 const LEDGER = 'restore:';
 const ledgerKey = key => LEDGER + String(key ?? '').slice(0, 200);
@@ -52,16 +52,28 @@ export function ledgerGet(lib, key) {
   try { return row ? JSON.parse(row.value) : null; } catch { return null; }
 }
 export function ledgerPut(lib, key, record) { lib.housekeeping('tenant-registry', () => lib.exec(SQL.ledger, ledgerKey(key), JSON.stringify(record))); return { ok: true }; }
-// Claim: the record must exist, be 'armed' (or already 'claimed'), and name exactly this position and undo bookmark. Returns { ok, record } or
-// { ok: false, code }. swarm/once: a claim of the same restore again is answered ok. A claim whose answer was lost, or whose object died before it
-// wrote the rewind row, would otherwise leave the restore claimed with no row, and it could never be recorded. The restored object is the one
-// that knows whether its row exists: it checks its own chain right before it writes, in the same synchronous step, so the row is written once.
-export function ledgerClaim(lib, key, { n, head, undo }) {
+// The registry, which no PITR of the restored object rewinds, is the single-use authority (swarm/once round 2). States of one armed restore:
+//   armed -> claimed (reconcile is about to write its rewind row) -> recorded (the row is written: terminal; every later claim is refused).
+// A matching claim of a 'claimed' record is answered ok again: a claim whose answer was lost, or whose object died before the row, must not
+// strand the restore, and the object writes the row only after checking, in the same synchronous step, that its chain does not have it.
+// Once 'recorded', a replay is refused here, so rolling the object back out of band to before its row cannot reuse the consumed arm.
+const matches = (rec, { n, head, undo }) => !!rec.undo && rec.undo === String(undo ?? '') && rec.n === n && rec.head === String(head ?? '').toLowerCase();
+// Claim: the record must exist, be 'armed' or 'claimed', and name exactly this position and undo bookmark. Returns { ok, record } or { ok: false, code }.
+export function ledgerClaim(lib, key, sent) {
   const rec = ledgerGet(lib, key);
   if (!rec || rec.state === 'void') return { ok: false, code: 'NO_RESTORE_ARMED' };
-  if ((rec.state !== 'armed' && rec.state !== 'claimed') || !rec.undo || rec.undo !== String(undo ?? '') || rec.n !== n || rec.head !== String(head ?? '').toLowerCase()) return { ok: false, code: 'RESTORE_MISMATCH' };
+  if (!matches(rec, sent) || !['armed', 'claimed', 'recorded'].includes(rec.state)) return { ok: false, code: 'RESTORE_MISMATCH' };
+  if (rec.state === 'recorded') return { ok: false, code: 'ALREADY_RECORDED' };
   if (rec.state === 'armed') ledgerPut(lib, key, { ...rec, state: 'claimed' });
   return { ok: true, record: rec };
+}
+// Record: the object has its rewind row for exactly this restore; the record becomes terminal. Idempotent for the same restore.
+export function ledgerRecord(lib, key, sent) {
+  const rec = ledgerGet(lib, key);
+  if (!rec || rec.state === 'void') return { ok: false, code: 'NO_RESTORE_ARMED' };
+  if (!matches(rec, sent) || !['armed', 'claimed', 'recorded'].includes(rec.state)) return { ok: false, code: 'RESTORE_MISMATCH' };
+  if (rec.state !== 'recorded') ledgerPut(lib, key, { ...rec, state: 'recorded' });
+  return { ok: true };
 }
 export function ledgerRelease(lib, key) { const rec = ledgerGet(lib, key); if (rec?.state === 'claimed') ledgerPut(lib, key, { ...rec, state: 'armed' }); return { ok: true }; }
 
