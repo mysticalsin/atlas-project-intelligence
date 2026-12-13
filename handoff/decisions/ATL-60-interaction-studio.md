@@ -156,10 +156,33 @@ What a Session now takes from the config it was handed (`session.js applyConfig`
 
 Deviations and decisions:
 
-- The Session re-validates the config it is handed (`validate(data, {forPublish: true})`; a sandbox session would use `forPublish: false`, but the sandbox is ATL-68 and not enabled). A config that fails is refused: metric `interaction_rejected{version}`, and the compiled v0 runs, recorded as version 0, source `v0`, with the hash of the compiled v0. This is the session-level check for reserved markers and the other locked-guardrail rules.
+- The Session re-validates the config it is handed (`validate(data, {forPublish: true})`; a sandbox session uses `forPublish: false`, which ATL-68 now enables). A config that fails is refused: metric `interaction_rejected{version}`, and the compiled v0 runs, recorded as version 0, source `v0`, with the hash of the compiled v0. This is the session-level check for reserved markers and the other locked-guardrail rules.
 - `turnEngine` is stored and validated but not consumed: it belongs to ATL-73 (`flux-en`).
 - A talker with status `candidate` (Gemma) is accepted by the Session if a stored row names it; the publish gate (`assertTalkerCanCarry`) is what keeps it from being published until it has a documented limit.
 - When a config is handed in, its interview length replaces the constructor's `maxSeconds` and `speakingLimit` (gap mode still uses its own limits).
+
+### ATL-68 build notes (2026-12-13)
+
+Tony approved the sandbox ON for every verified admin on 2026-12-13, with no environment switch. Nothing is deployed yet.
+
+What was built:
+
+- Route (`app.js`): `/api/voice?studio=<draftId>&as=consultant|admin`. A non-admin who names a draft gets a 403 JSON answer. The id must be 32 lowercase hex characters and `as` must be `consultant` or `admin` (default `admin`), else 400. The Worker sets `x-atlas-studio-draft` and `x-atlas-studio-consultant`, and deletes any copy the browser sent on every `/api/voice` request. The voice gate lease is taken as before, so sandbox sessions count against the cap.
+- Resolve (`interaction-runtime.js` `resolveSandbox`): the Interview object reads `studio/drafts/<id>/runtime` as the verified admin (admin role, the same tenant headers), validates it with `forPublish: false`, checks the hash, and never writes or reads last-known-good. A missing, other-tenant, invalid, hash-mismatched or timed-out (1,500 ms) draft refuses the session before the slot: one `error` event, close, lease returned, and a live interview of the same person is not replaced. It never falls back to the published config or v0, because the run would then be recorded as a test of something it was not. The object re-checks the admin role and the id shape.
+- Session (`session.js`): `sandbox: true`. A draft runs as a stored config although its records carry `config_version` 0: SERVER RULES, the configured voice, and the configured talker, a sandbox-only model included (`sandboxTalker` in `interaction.js`; the adapter honours the `sandbox` mark on the talker options only from the Session, so a consultant session cannot use it). A draft handed to a non-sandbox session is refused and v0 runs. `as=consultant` means `admin` false (no ADMIN_NOTE, fillers on); `as=admin` is today's admin experience. Memory is null in a sandbox.
+- Sandbox start: a `project`, a `gap` or `memory: true` is refused with one error. The interview runs on a fixed synthetic project ("Studio test conversation (no project attached)").
+- Records: the `voice_runs` row has `sandbox` 1, `config_source` `draft`, `config_hash` the draft hash, `config_version` 0. The notes event carries `sandbox: {draft, hash}`. An end-to-end test (`studio-sandbox-gate.test.js`) shows three clean sandbox runs of a draft hash unlock publishing a voice change, two do not, and runs of another hash or failed runs do not count.
+- Bootstrap: `studioSandbox: true` for verified admins, absent for everyone else.
+- Page: `voice-client.js` opens the sandbox URL only when `sessionStorage` holds a well-formed draft id and the bootstrap says `studioSandbox === true`; otherwise it is a normal interview. In a sandbox it skips `autoSave`, the library sync and `rememberInterview`, shows the notes read-only with Apply disabled ("Studio test: not saved to any project"), and the `app.js` bridge refuses `autoSave` and `apply` while a test is set.
+
+Deliberate changes to existing tests: `voice-observability.test.js` ("the run summary") started a sandbox Session with a project; a sandbox start now refuses one, so it sends a start without it. Its assertions are unchanged.
+
+Limits, stated plainly:
+
+- Notes are held by the browser. The "not added to a project" rule is enforced by the page and by the server refusing a `project` in a sandbox start. A hand-crafted library call from an admin's browser could still save typed text, as it can today for anyone.
+- Nothing here was run against Workers AI or any voice provider: no provider-verified sandbox run exists. That stays open until a real admin runs Try live on a deployed build.
+- Provider voices and hearing models (ATL-74) are not wired in this ticket. A draft's `voice` still goes through the Workers AI allowlist.
+- The page forgets a test on reload (the Studio clears the key until the bootstrap has answered), which is the safe direction: the next interview is then a normal one.
 
 ## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
 
@@ -204,7 +227,7 @@ Worker changes:
 
 - `simulate` and `eval` are refused with 503 when AI is off, and are rate-limited.
 - New `POST /api/studio/audition` (JSON `{voice,text}`; it was a GET until the ATL-69/70 review, which found it spent budget without a CSRF check and logged the text in the URL): admin only, AI must be on, rate-limited, voice from the allowlist, text up to 200 chars. It returns L16 audio at 24 kHz.
-- The `/api/voice` start message accepts `studio` and `experience`, for admins only.
+- Sandbox start (ATL-68): `/api/voice?studio=<draftId>&as=consultant|admin`, admins only. The draft id travels in the upgrade query, not in the start message, because the config is resolved before the socket is accepted (see ATL-66 notes). The start message itself takes no project, no gap and no memory in a sandbox.
 
 ## Tickets (each starts with a failing test)
 
@@ -217,7 +240,7 @@ Worker changes:
 | ATL-65 | Studio store and admin API (drafts, versions, pointer, triggers, audit) |
 | ATL-66 | Runtime resolution with last-known-good and v0 fallback; version recorded. **Built** (`src/interaction-runtime.js`, see ATL-66 notes below) |
 | ATL-67 | Simulate, replay evaluation and publish gate |
-| ATL-68 | Sandbox live interview |
+| ATL-68 | Sandbox live interview. **Built** (see ATL-68 notes below; no provider-verified run yet) |
 | ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |
 | ATL-70 | Voice and talker allowlists in the UI, and audition |
 | ATL-71 | Streaming aura-2 synthesis |

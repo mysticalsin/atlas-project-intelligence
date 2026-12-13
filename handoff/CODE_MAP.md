@@ -103,3 +103,7 @@ Valid server story audiences are `internal` and `customer-anonymized`. Local aut
 
 ## Added 2026-09-29
 - `deploy/cloudflare-edge/src/rating.js` — JEV story rating (docs/JEV_RATING.md): the rubric (`DIMENSIONS`, `CHECKS`, `LANGUAGE`), masking and the containment guard (`sensitiveTerms`, `ownMask`, `guard`, `ratingInput`), `requestBody`, `parseAnswers` (all or nothing), `compose` (weights, blockers, holds, robustness check, status), and `storyRater` (budgets, hedge, retries, circuit breaker). Called from `library.js` `review()`; wired in `worker.js`. Tests: `deploy/cloudflare-edge/test/rating.test.js`; local fake `dev/fake-typesafe.mjs`.
+
+## Added 2026-12-13 (ATL-68 Studio sandbox)
+- `deploy/cloudflare-edge/src/interaction-runtime.js` `resolveSandbox` loads one draft as the verified admin for a sandbox interview; `app.js` `/api/voice?studio=&as=` sets `x-atlas-studio-draft` and `x-atlas-studio-consultant`; `worker.js` Interview object refuses or pins it; `session.js` runs it (`sandbox`, `sandboxDraft`, `SANDBOX_REFUSED_START`); `interaction.js` `sandboxTalker`.
+- `src/voice-client.js` `sandboxTest()` opens the sandbox URL and skips every save path; `src/studio-ui.js` sets the keys. Tests: `deploy/cloudflare-edge/test/studio-sandbox-*.test.js`, `sandbox-do-harness.js`, `tests/studio_sandbox_browser.py`.
