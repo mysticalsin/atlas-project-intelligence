@@ -942,18 +942,18 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/fake-hindsight.mjs",
-      "bytes": 2709,
-      "sha256": "dd413f5e2955319fc6b49b15d5b342414727d37b6cd9df033be4c518be520ec8"
+      "bytes": 3152,
+      "sha256": "00d34f4205077632aadf14f4d37e0219600d703245c3a0cfe0c48da2cbed70f6"
     },
     {
       "path": "deploy/cloudflare-edge/dev/fake-model.mjs",
-      "bytes": 6746,
-      "sha256": "fed31abd58e205c61041f99f7ddd329183f8348d24cfa4fbc43b2b18f71a1f14"
+      "bytes": 6810,
+      "sha256": "78fdd7efe504832898b00a586953bbfe250d837b03efb74ca23413c6dbd36535"
     },
     {
       "path": "deploy/cloudflare-edge/dev/fake-typesafe.mjs",
-      "bytes": 4756,
-      "sha256": "f10eec9f8a9003da513f4904878223f48b8d938a6fed1c7cfc5535f947f5d4d8"
+      "bytes": 4804,
+      "sha256": "d4609649d475f06fd541a98e06abbdb936a47bef6c1c9f4096a65e2edf140314"
     },
     {
       "path": "deploy/cloudflare-edge/dev/fakes/gaps.mjs",
@@ -967,8 +967,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/dev/fakes/proof.mjs",
-      "bytes": 3587,
-      "sha256": "8dafa42fad9f511a6a39cd3f772c04df4bbff2d0bf55ff25b287809b1a941144"
+      "bytes": 3817,
+      "sha256": "b77efc8de0197d6cd7d768779ce594945265efdaa5d6e82112a28a29513faea0"
     },
     {
       "path": "deploy/cloudflare-edge/dev/fakes/trust.mjs",
@@ -2037,8 +2037,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/fake-typesafe-path.test.js",
-      "bytes": 2546,
-      "sha256": "320d828c50c34d36aa1ee3db48ab0d9102a120e950c603d7441b744885e49c88"
+      "bytes": 2994,
+      "sha256": "a75b756b669bd48be4dce09935c3bd59334507d426536155b2d8a5544a301095"
     },
     {
       "path": "deploy/cloudflare-edge/test/fake-vectorize.js",
@@ -2432,8 +2432,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/hindsight-title-word.test.js",
-      "bytes": 2916,
-      "sha256": "3547beade0850995aed54d4bf80977c74f810e2f5fc183984761c5ff80dc17f0"
+      "bytes": 3913,
+      "sha256": "3463a7b6c9cc1ccb3be234b7e2f350d1245138515ba0b06c1b12ab8b33bbf5aa"
     },
     {
       "path": "deploy/cloudflare-edge/test/hold.js",
@@ -2692,8 +2692,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/proof-buyer-case.test.js",
-      "bytes": 2049,
-      "sha256": "0782e658c88f8acbfff97737d29b412d0cf21dcd19058179c6ecb5ac98bd00e2"
+      "bytes": 2656,
+      "sha256": "cfb9c61ec6711807fadb6c5a32a8e03c80193b822c85cf0fae31b825d38a42f2"
     },
     {
       "path": "deploy/cloudflare-edge/test/prop-audio.test.js",
@@ -2992,8 +2992,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/sheet-answers.test.js",
-      "bytes": 1907,
-      "sha256": "0feecbcf24550f72c610a8c6ff62f191983906667acdb3fee6a7e79c1b18b902"
+      "bytes": 2164,
+      "sha256": "37e114b82fd96c2fb273840f6ec534b0c721ae873da35beb05daec8107e2d023"
     },
     {
       "path": "deploy/cloudflare-edge/test/sheet.test.js",
