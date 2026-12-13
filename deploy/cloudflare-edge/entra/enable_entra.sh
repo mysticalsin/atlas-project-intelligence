@@ -47,7 +47,7 @@ write_private("idp.json", json.dumps({
         "client_secret": secret,
         "directory_id": os.environ["ENTRA_TENANT_ID"],
         "support_groups": False,
-        "claims": ["tid", "oid", "roles", "preferred_username", "name", "given_name", "family_name"],
+        "claims":["tid", "oid", "roles", "preferred_username", "name", "given_name", "family_name"],
     },
 }))
 PY
