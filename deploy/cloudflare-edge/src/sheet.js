@@ -51,6 +51,15 @@ export function scrub(text, client) {
   return maskOwnClient(c, contactLead(c.contact))(src);
 }
 
+// Strings only. The caller serialises after this, so a quote, a backslash, or a
+// newline in a name is still the character the matcher was given.
+function scrubData(value, client) {
+  if (typeof value === 'string') return scrub(value, client);
+  if (Array.isArray(value)) return value.map(item => scrubData(item, client));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).map(k => [k, scrubData(value[k], client)]));
+  return value;
+}
+
 export function parseDraft(text) {
   const r = parseJSON(text); if (!r) return null;
   const e = r.exec && typeof r.exec === 'object' ? r.exec : {}, s = r.sections && typeof r.sections === 'object' ? r.sections : {};
@@ -68,7 +77,7 @@ export function draftMessages(input) {
     consultant_answers_to_challenges: str(i.answers, 6000),
     source_document: str(i.documentText, MAX_TEXT),
   };
-  return [{ role: 'system', content: SHEET_POLICY }, { role: 'user', content: scrub(JSON.stringify(material), i.client) }];
+  return [{ role: 'system', content: SHEET_POLICY }, { role: 'user', content: JSON.stringify(scrubData(material, i.client)) }];
 }
 
 export function parseVisuals(text, count) {
