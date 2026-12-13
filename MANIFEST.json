@@ -822,13 +822,13 @@
     },
     {
       "path": "atlas_voice/jev.py",
-      "bytes": 10746,
-      "sha256": "d69fb9b6a0781a725b21507d67c43ac6908fc609a5185da6e3d8102ec30a37f4"
+      "bytes": 9930,
+      "sha256": "db4ece00671e1f0fc89cb138fb62b2e7da3ed8833b125f090467ee27b194f4b8"
     },
     {
       "path": "atlas_voice/knowledge_routes.py",
-      "bytes": 13582,
-      "sha256": "0ab4b75aec32b4eaa2ef73209dde4dc6d1aa884037811a9532fc5bb275ee23bc"
+      "bytes": 10312,
+      "sha256": "2fa01820c4dc656287ae91192cc110454438e956e78ed58c86f89f96da76ea79"
     },
     {
       "path": "atlas_voice/kyutai.py",
@@ -897,8 +897,8 @@
     },
     {
       "path": "atlas_voice/wiki.py",
-      "bytes": 15592,
-      "sha256": "2fc33b54522db928e9ad23ebbc2704094484376a644df347e7e9effb2e81e6e6"
+      "bytes": 14447,
+      "sha256": "9c7de69233dbaad064acee3a17d65dd28f871f37d2623125382ed6a046d79198"
     },
     {
       "path": "atlas_voice/wiki_export.py",
@@ -5584,11 +5584,6 @@
       "path": "tests/test_speech.py",
       "bytes": 10245,
       "sha256": "2b6391655277bdc23a92b5cc35fedf1eef3c8eec6d69ed807fe5544468c3d643"
-    },
-    {
-      "path": "tests/test_story_registry_links.py",
-      "bytes": 17615,
-      "sha256": "ba9f1de1f030ccf0ddd119af7d116a46a81406c7eedadef8d0350b1692118342"
     },
     {
       "path": "tests/test_teams_package.py",
