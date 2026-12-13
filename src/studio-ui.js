@@ -11,6 +11,7 @@ const {initialStudio,studioTransition,canPublish,gateChecklist,audioPathChanged,
 const LANGS=['en','fr','es','pt','de','it','nl'];
 const TEST_DRAFT='atlas.studio.testDraft',TEST_CONSULT='atlas.studio.testConsultant';
 let sandboxSupported=false; // bootstrap.studioSandbox === true (verified admins); false until the bootstrap has answered, and for any server that does not send it
+let resync=()=>{}; // set to the panel's sync() once the panel exists: the bootstrap answer can arrive after the first paint
 const SANDBOX_OFF='Sandbox session not available yet (ATL-68)';
 const NEED=3,SAMPLES={en:'Tell me about a project you led, and what you personally owned.',es:'Cuénteme sobre un proyecto que dirigió y qué hizo usted personalmente.'}; // synthetic text, 200 characters at most
 const WHY={identity:'Who Atlas is, and that she has no tools.',story:'The evidence contract: what a good story needs.',reference:'Never ask for names, contact details or price.',situations:'How to handle sensitive moments.',memory:'How private memory is treated.',ending:'How the interview ends.',about:'What Atlas says about itself.',rule:'The Opp ID opening rule.',tail:'Closing server rules.',server_rules:'Server rules restated last on purpose.'};
@@ -42,7 +43,7 @@ function syncTestBanner(){
  else if(el.firstChild)el.firstChild.textContent=text;
 }
 window.addEventListener('atlas-context',syncTestBanner);syncTestBanner();
-try{const A0=window.ATLAS_APP;if(A0&&A0.bootInfo)Promise.resolve(A0.bootInfo()).then(b=>{sandboxSupported=!!b&&b.studioSandbox===true;syncTestBanner();},()=>{});}catch{}
+try{const A0=window.ATLAS_APP;if(A0&&A0.bootInfo)Promise.resolve(A0.bootInfo()).then(b=>{sandboxSupported=!!b&&b.studioSandbox===true;syncTestBanner();resync();},()=>{});}catch{}
 
 /* ---- Interaction Studio ---- */
 function createStudio(){
@@ -327,6 +328,8 @@ function createStudio(){
   const aiReady=!sandboxSupported&&!!aiLive&&aiLive.ready;
   el.tryLive.textContent=sandboxSupported||aiReady?'Try live ▶':SANDBOX_OFF;el.consult.disabled=!sandboxSupported;
   el.tryLive.disabled=sandboxSupported?(off||!has||!['idle','saved','validated','evaluated','publishable'].includes(st)):(off||!aiReady);
+  // With the draft sandbox the Try live button above is taken, so the ATL-130 provider panel gets its own control (hidden when Try live already serves it).
+  el.tryProvider.hidden=!(sandboxSupported&&aiLive);el.tryProvider.disabled=off||!(aiLive&&aiLive.ready);
   el.note.disabled=off||!has;
   const items=has?gateChecklist(view,{audioChanged:audioChanged(),sandboxRuns:sandboxRuns(),sandboxNeeded:NEED}):[];
   if(has&&modelBlocked())items.push({id:'model',ok:false,text:'The talker model is sandbox only and cannot be published'});
@@ -473,19 +476,19 @@ function createStudio(){
   el.rb=h('details',{id:'studioRollback',class:'studio-rollback'},[h('summary',{text:'Roll back ▾'}),h('p',{class:'tiny muted',text:'Takes effect on the next interview; interviews in progress keep their version.'}),el.rbVersion,el.rbReason,el.rbGo,el.rbMsg]);
   el.work=h('div',{class:'studio-work'});el.preview=h('div',{class:'panel',id:'studioDraftPreview'});
   el.save=h('button',{type:'button',class:'btn',id:'studioDraftSave',text:'Save'});el.validate=h('button',{type:'button',class:'btn',id:'studioValidate',text:'Validate'});
-  el.evaluate=h('button',{type:'button',class:'btn',id:'studioEval',text:'Run evaluation · 8 scenarios'});el.tryLive=h('button',{type:'button',class:'btn',id:'studioTry',text:SANDBOX_OFF});
+  el.evaluate=h('button',{type:'button',class:'btn',id:'studioEval',text:'Run evaluation · 8 scenarios'});el.tryLive=h('button',{type:'button',class:'btn',id:'studioTry',text:SANDBOX_OFF});el.tryProvider=h('button',{type:'button',class:'btn',id:'studioTryProvider',text:'Try provider voice',hidden:'hidden'});
   el.consult=h('input',{type:'checkbox',id:'studioTryConsultant'});el.consult.checked=true;
   el.publish=h('button',{type:'button',class:'btn primary',id:'studioPublish',text:'Publish…'});el.discard=h('button',{type:'button',class:'btn',id:'studioDiscard',text:'Discard'});
   el.note=h('input',{type:'text',id:'studioNote','aria-label':'Publish note (required, up to 200 characters)',placeholder:'Publish note (required)'});
   el.gate=h('ul',{id:'studioGate',class:'studio-gate','aria-live':'polite','aria-label':'Publish gate'});el.issues=h('div',{id:'studioIssues'});el.error=h('div',{id:'studioError',role:'alert'});el.msg=h('div',{id:'studioMsg',role:'status'});el.evalOut=h('div',{id:'studioEvalOut',role:'status'});
-  el.save.addEventListener('click',save);el.validate.addEventListener('click',validate);el.evaluate.addEventListener('click',evaluate);el.publish.addEventListener('click',publish);el.discard.addEventListener('click',discard);el.tryLive.addEventListener('click',tryLive);
+  el.save.addEventListener('click',save);el.validate.addEventListener('click',validate);el.evaluate.addEventListener('click',evaluate);el.publish.addEventListener('click',publish);el.discard.addEventListener('click',discard);el.tryLive.addEventListener('click',tryLive);el.tryProvider.addEventListener('click',()=>{if(aiLive&&aiLive.ready)aiLive.open();});
   el.actions=h('div',{class:'panel studio-actions',hidden:'hidden'},[h('div',{class:'studio-row'},[el.save,el.validate,el.evaluate,el.tryLive,h('label',{class:'tiny'},[el.consult,document.createTextNode(' consultant experience')]),el.discard]),
    h('div',{class:'studio-row'},[el.note,el.publish]),el.gate,el.evalOut,el.issues,el.error,el.msg]);
   el.history=h('section',{class:'panel',id:'studioHistory'});
-  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.presets,el.resume,el.rb])]),...(aiLive?[aiLive.el]:[]),el.work,el.actions,el.history);
+  root.replaceChildren(el.frozenBox,h('div',{class:'studio-top'},[el.banner,h('div',{class:'studio-row'},[el.newBtn,el.presets,el.resume,el.rb,el.tryProvider])]),...(aiLive?[aiLive.el]:[]),el.work,el.actions,el.history);
  }
  skeleton();
- if(aiLive)aiLive.onReady(()=>sync());
+ resync=sync;if(aiLive)aiLive.onReady(()=>sync());
  return {el:root,async show(b){
   boot=b||boot;if(aiLive)aiLive.show();const f=frozen();el.frozenBox.replaceChildren(...(f?[h('p',{class:'pill warn',text:f})]:[]));
   if(loadedOnce){if(ov)paintTop();sync();return;}

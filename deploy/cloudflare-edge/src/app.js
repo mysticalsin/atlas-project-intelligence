@@ -419,7 +419,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
     if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
       // One voice for everyone, advertised only as 'atlas': the real voice and provider stay server-side.
       return json(env, { provider: 'workers', providerLabel: 'ATLAS voice', protocol: 'atlas-personaplex-pcm-v1', csrf,
-        identity, model: 'ATLAS conversational voice', admin, ...(admin ? { studioSandbox: true } : {}), // ATL-68: the page may open a Studio sandbox interview (the route re-checks the role)
+        identity, model: 'ATLAS conversational voice', admin, ...(admin && env.LIBRARY ? { studioSandbox: true } : {}), // ATL-68: the page may open a Studio sandbox interview (the route re-checks the role); it needs the library for the draft
         voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: MAX_SECONDS, speakingSeconds: SPEAKING_LIMIT_S,
         memory: memoryConfigured(env), wiki: false, jev: scoringConfigured(env), jevClassify: scoringConfigured(env), library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
         ...(readOnly(env) ? { readOnly: true } : {}), ...(aiOff(env) ? { aiOff: true } : {}),
