@@ -170,7 +170,10 @@ function applyDecided(prior, event) {
   const note = event.note || prev.note || '';
   // A repeated approval, or the same changes request with the same note, is not a new decision.
   if (current === decision && (decision !== 'changes_requested' || (prev.note || '') === note)) return { unchanged: true };
+  // The note keeps its own author and time. A later lane that approves with no text changes by/at, not who wrote the note.
+  const fresh = !!event.note;
   const validation = { ...(prior.validation || {}), by: event.by || '', at: event.at || '', note, status: 'pending' };
+  if (fresh) { validation.noteBy = event.by || ''; validation.noteAt = event.at || ''; }
   if (lane === 'manager') validation.managerDecision = decision;
   else validation.presalesDecision = decision;
   // An approval never undoes an admin bypass (a publication or a test copy): the bypass stays until both lanes approve,
