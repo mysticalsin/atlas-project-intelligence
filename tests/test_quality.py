@@ -51,6 +51,11 @@ def test_quote_inside_a_word_is_not_an_excerpt():
  assert 'count' in {line for part in l.notes() for line in part.splitlines()}
  l3=InterviewLedger();l3.add_transcript('u1','The queue handled 100000 tickets in the quarter.')
  with pytest.raises(ValueError):candidate(l3,quote='10000')
+def test_combining_mark_is_a_word_character_for_quotes():
+ """A decomposed accent (category M) is part of the word: "unit" inside re+U+0301+"unit" is not its own span. Parity: parity.vectors.json."""
+ for text in ('Median time was 9; re\u0301units weekly','Median time was 9; units\u0301 weekly'):
+  l=InterviewLedger();l.add_transcript('u1',text)
+  with pytest.raises(ValueError):candidate(l,quote='units')
 def test_missing_transcript_rejected():
  with pytest.raises(ValueError):candidate(InterviewLedger())
 def test_model_own_speech_cannot_be_recorded():

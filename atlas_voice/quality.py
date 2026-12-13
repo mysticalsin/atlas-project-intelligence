@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import time
+import unicodedata
 
 FIELDS = {
     'problem': ('Customer problem', 'What was happening before, and who was affected?'),
@@ -41,6 +42,10 @@ CUES = {
 }
 TO_TOPIC = {'problem':0,'stakes':0,'contribution':1,'intervention':2,'decision':2,'adoption':2,'outcome':3,'measurement':3,'evidence':4,'limitations':4,'customer_fit':5,'poor_fit':5}
 
+def _word_char(ch):
+    # Letters, digits and combining marks (category M): a decomposed accent belongs to its letter. Parity: ledger.js WORD_CHAR.
+    return ch.isalnum() or unicodedata.category(ch)[0] == 'M'
+
 def verbatim_excerpt(quote, source):
     """True when quote occurs as its own span, not inside a longer word or number."""
     if not quote or not source:
@@ -51,9 +56,9 @@ def verbatim_excerpt(quote, source):
         i = source.find(quote, start)
         if i < 0:
             return False
-        before = i == 0 or not source[i - 1].isalnum()
+        before = i == 0 or not _word_char(source[i - 1])
         end = i + n
-        after = end == len(source) or not source[end].isalnum()
+        after = end == len(source) or not _word_char(source[end])
         if before and after:
             return True
         start = i + 1

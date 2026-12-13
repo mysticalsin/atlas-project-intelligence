@@ -75,6 +75,14 @@ SCENARIOS = {
    R('c2', D('outcome', 'u2', '10000')),
    ['t', 'u3', 'About \U0001F600 10000 tickets were closed.'],
    R('c3', D('outcome', 'u3', '10000'))]),
+ # A combining accent (category M) is part of the word: "units" next to a decomposed e-acute is not its own span.
+ 'combining_mark_is_a_word_character': ('Delivery', [
+   ['t', 'u1', 'Median time was 9; re\u0301units weekly'],
+   R('c1', D('outcome', 'u1', 'units')),
+   ['t', 'u2', 'Median time was 9; units\u0301 weekly'],
+   R('c2', D('outcome', 'u2', 'units')),
+   ['t', 'u3', 'Median time was 9; units weekly'],
+   R('c3', D('outcome', 'u3', 'units'))]),
 }
 
 def run(stage, ops):

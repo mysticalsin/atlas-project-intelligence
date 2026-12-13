@@ -8,7 +8,8 @@ const NUMERIC = new RegExp(NUMERIC_SRC, 'i');
 const UNCERTAIN = new RegExp(UNCERTAIN_SRC, 'i');
 const UNKNOWN = new RegExp(UNKNOWN_SRC, 'i');
 const ws = s => s.split(/\s+/).filter(Boolean).join(' ');
-const WORD_CHAR = /[\p{L}\p{N}]/u;
+// Letters, digits and combining marks: a decomposed accent belongs to its letter (quality.py _word_char).
+const WORD_CHAR = /[\p{L}\p{N}\p{M}]/u;
 // Code point before / at index i, as Python indexes str: an astral letter is one character, not two UTF-16 units.
 const prevChar = (s, i) => {
   const lo = s.charCodeAt(i - 1);

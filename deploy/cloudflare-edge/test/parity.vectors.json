@@ -4277,5 +4277,131 @@
     }
    }
   ]
+ },
+ "combining_mark_is_a_word_character": {
+  "stage": "Delivery",
+  "ops": [
+   [
+    "t",
+    "u1",
+    "Median time was 9; réunits weekly"
+   ],
+   [
+    "call",
+    "c1",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "outcome",
+       "item_id": "u1",
+       "quote": "units"
+      }
+     ]
+    }
+   ],
+   [
+    "t",
+    "u2",
+    "Median time was 9; unitś weekly"
+   ],
+   [
+    "call",
+    "c2",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "outcome",
+       "item_id": "u2",
+       "quote": "units"
+      }
+     ]
+    }
+   ],
+   [
+    "t",
+    "u3",
+    "Median time was 9; units weekly"
+   ],
+   [
+    "call",
+    "c3",
+    "record_details",
+    {
+     "details": [
+      {
+       "field": "outcome",
+       "item_id": "u3",
+       "quote": "units"
+      }
+     ]
+    }
+   ]
+  ],
+  "expected": [
+   {
+    "ok": null
+   },
+   {
+    "error": "Quote is not in the consultant transcript"
+   },
+   {
+    "ok": null
+   },
+   {
+    "error": "Quote is not in the consultant transcript"
+   },
+   {
+    "ok": null
+   },
+   {
+    "ok": {
+     "candidate_details": [
+      {
+       "id": "D-001",
+       "field": "outcome",
+       "item_id": "u3",
+       "quote": "units",
+       "status": "reported",
+       "active": true,
+       "supersedes": "",
+       "provenance": "unverified_speech_recognition"
+      }
+     ],
+     "missing": [
+      "problem",
+      "stakes",
+      "contribution",
+      "intervention",
+      "decision",
+      "adoption",
+      "measurement",
+      "evidence",
+      "limitations",
+      "customer_fit",
+      "poor_fit"
+     ],
+     "flags": [],
+     "next_field": "problem",
+     "next_question": "What was happening before, and who was affected?",
+     "why_this_question": "Find the most decision-useful detail, not a bigger claim.",
+     "coverage": {
+      "present": 1,
+      "total": 12,
+      "meaning": "candidate coverage; NOT quality, verification or approval"
+     },
+     "unresolved_fields": [],
+     "deferred_fields": {},
+     "measurement_gaps": [],
+     "quality_state": "needs clarification",
+     "story_route": "qualitative candidate",
+     "evidence_status": "unverified",
+     "updates": 1,
+     "next_action": "ask_one_question",
+     "probe_history": []
+    }
+   }
+  ]
  }
 }
