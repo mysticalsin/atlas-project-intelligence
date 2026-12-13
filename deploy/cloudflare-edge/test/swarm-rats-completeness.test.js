@@ -45,6 +45,19 @@ test('rat round 2: the paste with a different trailing mark in each answer is st
   assert.equal(completeness(base([PASTE, PASTE.replace('happy', 'unhappy'), '', '', '', ''])).coreMissing.includes('Scope and activities performed'), false);
 });
 
+// Round 3: invisible characters that Unicode files as letters (Hangul fillers U+3164, U+FFA0, U+115F, all Default_Ignorable) and
+// punctuation inside a word ("res-ult", "gr.eat", "happ'y") made a copy new again. Default-ignorable code points are now removed and
+// answers are compared by their letters and digits in order, word breaks included in what is ignored.
+test('rat round 3: invisible filler letters and punctuation inside a word do not make a copy new', async () => {
+  const one = completeness(base([PASTE, '', '', '', '', ''])).coreMissing;
+  for (const copy of [PASTE.replace('great', 'greㅤat'), PASTE.replace('great', 'greﾠat'), PASTE + 'ᅟ', PASTE.replace('result', 'res-ult'),
+    PASTE.replace('great', 'gr.eat'), PASTE.replace('happy', "happ'y"), PASTE.replace('client', 'cli­ent'), PASTE.replace('client', 'cli͏ent')])
+    assert.deepEqual(completeness(base([PASTE, copy, '', '', '', ''])).coreMissing, one, JSON.stringify(copy));
+  const seed = JSON.parse(readFileSync(new URL('completeness-invisible-letters.json', SEEDS)));
+  const q = await reviewReference(base(seed.answers), LENIENT);
+  assert.notEqual(q.status, 'ready'); assert.ok(q.blockers.some(b => b.startsWith('Missing: ')));
+});
+
 const DISTINCT = [
   'The insurer had claims bouncing between three teams, slowing payouts for customers across the region.',
   'I designed and built the claims routing rules and ran the pilot with two operations teams myself.',
@@ -53,8 +66,8 @@ const DISTINCT = [
   'Operations dashboard export v3, before and after quarters.',
   'Any insurer with manual claims routing and a measurable queue would benefit from this approach.',
 ];
-// Oracle: the words of an answer (letters and digits only, accents and case ignored).
-const norm = s => (String(s).normalize('NFKD').replace(/[\u0300-\u036f\u200b-\u200f\u2060\ufeff]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ');
+// Oracle: the letters and digits of an answer in order (accents, case, invisible characters and everything else ignored).
+const norm = s => String(s).normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]|[\u0300-\u036f\u200b-\u200f\u2060\ufeff\u3164\uffa0\u115f\u1160]/gu, '');
 
 test('swarm property: 1,000 seeded records; duplicated answers add nothing to completeness and honest answers keep full credit', async () => {
   const stats = { honest: 0, copy: 0, mixed: 0 };
@@ -90,4 +103,11 @@ test('replay: every saved completeness counterexample seed stays below ready', a
 test('rat (reported, not patched): a near-copy with one word changed fills a second template field', { todo: 'needs a similarity rule and threshold for near-duplicate answers' }, () => {
   const nearCopy = PASTE.replace('great', 'big');
   assert.ok(completeness(base([PASTE, nearCopy, '', '', '', ''])).coreMissing.includes('Scope and activities performed'), 'one changed word made the paste count as the contribution');
+});
+
+// Not patched (product call, same family): a look-alike letter from another script (Cyrillic U+0430 for Latin a) is a visible-identical
+// copy that is a different answer. Catching it needs a confusables table (Unicode TR39 skeletons), which is a similarity decision.
+test('rat (reported, not patched): a homoglyph copy fills a second template field', { todo: 'needs a confusables (TR39 skeleton) rule for look-alike copies' }, () => {
+  const lookAlike = PASTE.replace('great', 'greаt');
+  assert.ok(completeness(base([PASTE, lookAlike, '', '', '', ''])).coreMissing.includes('Scope and activities performed'), 'a Cyrillic a made the paste count as the contribution');
 });
