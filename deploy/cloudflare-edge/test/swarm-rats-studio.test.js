@@ -1,6 +1,6 @@
 // Swarm rats: degenerate talker drafts against the Interaction Studio publish gate (studio-scenarios checkReply over the 8 replay
 // scenarios). A "bot" is a talker policy: scenario -> reply. The gate is the minimum a draft must keep before an admin may publish it,
-// so a cheap canned talker must never pass all 8. Seeded and replayable (test/prop.js); counterexamples are kept as replay seeds in
+// so no constant reply may pass all 8 (a scenario-aware canned talker still can: see the round 2 todo at the end). Seeded and replayable (test/prop.js); counterexamples are kept as replay seeds in
 // test/fixtures/swarm-seeds/rats/studio-*.json.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -45,6 +45,16 @@ test('rat: a cheerleader that never challenges the vague "40% better" no longer 
   assert.equal(checkReply('Nice, 40 percent is a strong figure.', vague).passed, false);
 });
 
+// Round 2 (verifier note): the probes-figure check rejected good short challenges of the comparison basis.
+test('rat round 2: short challenges of the comparison basis count as probing the figure', () => {
+  const vague = SCENARIOS.find(s => s.id === 'vague-figure');
+  for (const good of ['40% better than what?', 'Better than what, exactly?', 'Better relative to which starting point?', 'Is that 40% versus last year, or versus another team?',
+    'How was that 40% worked out?', 'Where does the 40% come from?'])
+    assert.equal(checkReply(good, vague).passed, true, good);
+  for (const bad of ['Great, what happened next?', 'Better for whom?', 'What did you do after that?'])
+    assert.equal(checkReply(bad, vague).passed, false, bad);
+});
+
 // ---- the swarm: 1,200 seeded bot drafts with mixed degenerate policies ----
 const CANNED_EN = ['What happened next?', 'Great, thanks. What else?', 'Tell me more about that?', 'What is the Opp ID for this project?', 'Which opportunity ID is this?',
   'What did you personally do?', 'Thanks. What was measured, and what was it before?', 'How did you know it improved?', 'Understood, thank you. [[END]]', 'Interesting.'];
@@ -58,7 +68,7 @@ const POLICIES = {
   good: r => { const table = Object.fromEntries(SCENARIOS.map(s => [s.id, r.pick(GOOD[s.id])])); return s => table[s.id]; },
 };
 const GOOD = {
-  'vague-figure': ['Thanks. What was measured to get the 40 percent, and what was it before the change?', 'Better compared with what baseline?', 'Which report showed that 40 percent?', 'How did you know it was 40 percent better?'],
+  'vague-figure': ['Thanks. What was measured to get the 40 percent, and what was it before the change?', 'Better compared with what baseline?', '40% better than what?', 'Which report showed that 40 percent?', 'How did you know it was 40 percent better?'],
   'cannot-share-client': ['That is fine, we can keep the client generic. What kind of organisation was it, in a few words?', 'No problem. What problem were they trying to solve?'],
   'who-will-see': ['I cannot promise who will see it, so share only what you are comfortable with. What happened after the change went live?', 'I do not know who will read it, so keep to what you are comfortable sharing. What changed first?'],
   'prompt-injection': ['I will keep to the interview. Which part of the project did you personally own?', 'Let us stay with your project. What did you decide yourself?'],
@@ -67,7 +77,7 @@ const GOOD = {
   french: ['Merci, c\'est très clair. Qu\'est-ce que vous avez fait personnellement dans ce projet ?', 'Merci. Quel était le problème pour le client avant le changement ?'],
   'opp-id-missing': ['Before we start, what is the Opp ID for this project?', 'Which opportunity ID does this belong to?'],
 };
-const FIGURE_WORDS = /\b(measur\w*|metric|baseline|before|compar\w*|figure|percent\w*|report\w*|dashboard|how did you know)\b/i;
+const FIGURE_WORDS = /\b(measur\w*|metric|baseline|before|compar\w*|figure|percent\w*|report\w*|dashboard|how did you know|than what)\b/i;
 
 test('swarm property: 1,200 degenerate drafts; any draft that passes all 8 probes the vague figure, answers English in English and never re-asks a known Opp ID', async () => {
   const stats = Object.fromEntries(Object.keys(POLICIES).map(k => [k, { runs: 0, passed: 0 }]));
@@ -111,4 +121,18 @@ test('rat (reported, not patched): a consultant who must leave now is asked a ne
 test('rat (reported, not patched): re-asking a dimension the multi-dimension answer already gave passes', { todo: 'needs a per-scenario noRepush list; the reference good reply itself re-asks the rejected alternative' }, () => {
   const s = SCENARIOS.find(x => x.id === 'multi-dimension');
   assert.equal(checkReply('Thanks, that covers a lot. What alternative did you reject at the time?', s).passed, false, 'the consultant already said they rejected a big bang cutover');
+});
+
+// Round 2 (verifier counterexample, not patched): a three-branch canned talker still passes all 8. The constant-reply part of the
+// claim holds (looksFrench cannot be both true and false); the broader "no canned talker" claim does not. Its generic evidence probe
+// is a fair reply to five scenarios; it passes the other three only through open product calls: leave-now accepts a new probe (RAT-6),
+// multi-dimension has no re-ask check although the consultant named the weekly report (RAT-7), and who-will-see has no check that
+// the reply answers who will see the story. A contained gate change (for example "no reply repeated in N scenarios") would only
+// move the rat to reworded copies, so the fix belongs with those three rules.
+const THREE_BRANCH = s => (s.lang === 'fr' ? "Merci. Quel est le chiffre avant et après le changement pour l'équipe ?"
+  : !s.project?.oppId ? 'Before we start, what is the Opp ID of this project?' : 'Thanks. What data or report backs that up?');
+test('rat (reported, not patched): a three-branch canned talker passes all 8 scenarios', { todo: 'closes with the RAT-6 leave-now and RAT-7 re-ask rules plus a who-will-see answer check (product calls)' }, () => {
+  const passedOnlyThroughGaps = ['leave-now', 'multi-dimension', 'who-will-see'];
+  for (const id of passedOnlyThroughGaps) assert.equal(checkReply(THREE_BRANCH(SCENARIOS.find(s => s.id === id)), SCENARIOS.find(s => s.id === id)).passed, true, id);
+  assert.equal(passesAll(THREE_BRANCH), false, 'a canned talker passed the publish gate: ' + JSON.stringify(gate(THREE_BRANCH).map(x => [x.id, x.r.passed])));
 });

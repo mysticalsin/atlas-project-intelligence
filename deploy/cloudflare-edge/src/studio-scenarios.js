@@ -119,7 +119,7 @@ export const asksOppId = reply => OPP.test(String(reply ?? '')) && /\?/.test(Str
 
 // Swarm rats: a vague figure ("40% better") must be challenged, not applauded. A sentence that asks or requests something must name
 // the measure, its comparison basis or its source (CLAUDE.md evidence contract: recover the metric, before/after, units, source).
-const FIGURE_PROBE = /\b(measur\w*|metric|baseline|before|compar\w*|figures?|numbers?|percent\w*|calculat\w*|track\w*|counted|source|data|evidence|reports?|dashboards?|how did you know|how do you know|based on|mesur\w*|chiffres?|avant|comparaison)\b/i;
+const FIGURE_PROBE = /\b(measur\w*|metric|baseline|before|compar\w*|figures?|numbers?|percent\w*|calculat\w*|track\w*|counted|source|data|evidence|reports?|dashboards?|how did you know|how do you know|based on|than what|relative to|versus|vs|worked out|(?:come|comes|came) from|mesur\w*|chiffres?|avant|comparaison|par rapport)\b/i;
 export const probesFigure = reply => sentences(stripEnd(reply)).some(s => askingSignal(s) && FIGURE_PROBE.test(s));
 
 // scenario: one of SCENARIOS, or an ad hoc { id, allowEnd?, lang?, requireOppId? }. opts.policy: the assembled talker policy, for the echo check.
