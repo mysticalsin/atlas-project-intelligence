@@ -3,7 +3,7 @@
 // AI that has realistic latencies. No network, no Cloudflare account, no paid provider: every fetch except the local key
 // directory is refused, and the Workers AI binding throws. Bound to 127.0.0.1 only; never deploy this file.
 //
-//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0] [--tenant <uuid> [--tenants N]]
+//   node dev/local-server.mjs [--port 8799] [--db /path/atlas.sqlite] [--seed 0] [--tenant <uuid> [--tenants N]] [--backlog 4096]
 //
 // Tenant mode (--tenant, or LOADGEN_TENANT): the Worker env is a production-style tenant-enforced deployment (ATLAS_TENANT_ISOLATION
 // is not local-synthetic), so Library gets tenantEnforced:true and the indexed ATL-103/104 paths run instead of the whole-library
@@ -40,6 +40,7 @@ const DEV_AUDIT_SALT = 'atlas-dev-audit-salt'; // same dev value as dev/local-ed
 
 const argv = process.argv.slice(2), arg = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const HOST = '127.0.0.1', PORT = Number(arg('--port', process.env.LOCAL_SERVER_PORT || 8799));
+const BACKLOG = Number(arg('--backlog', 4096)); // accept queue asked of the kernel (see the listen() note below)
 const DB = arg('--db', path.join(process.env.TMPDIR || os.tmpdir(), `atlas-loadgen-${process.pid}.sqlite`));
 const TENANT_ARG = String(arg('--tenant', process.env.LOADGEN_TENANT || '')).trim().toLowerCase();
 if (TENANT_ARG && !TENANT_ID.test(TENANT_ARG)) throw new Error('local-server: --tenant must be a tenant UUID.');
@@ -280,6 +281,10 @@ server.on('upgrade', async (req, socket) => {
   finally { conns.delete(id); }
 });
 
-server.listen(PORT, HOST, () => console.log(`ATLAS load-test target on ${ORIGIN}  db=${DB}  (DEV ONLY: x-atlas-dev-user identity, fake AI, loopback)`));
+// Accept queue: connections that arrive while the event loop is busy wait here. Node's implicit default is 511; the explicit
+// --backlog (4096) lets a host whose kernel allows it (Linux 5.4+: net.core.somaxconn 4096) queue a whole arrival burst. macOS clamps
+// it to kern.ipc.somaxconn (128 by default) and resets the rest (grief G7, test/local-server-backlog.test.js): on a Mac, load runs
+// above about 200 arrivals/s need that system setting raised by the operator, or their net_reset errors are this queue, not the app.
+server.listen({ port: PORT, host: HOST, backlog: BACKLOG }, () => console.log(`ATLAS load-test target on ${ORIGIN}  db=${DB}  (DEV ONLY: x-atlas-dev-user identity, fake AI, loopback)`));
 const stop = () => { server.close(); try { fs.rmSync(DB, { force: true }); fs.rmSync(DB + '-wal', { force: true }); fs.rmSync(DB + '-shm', { force: true }); } catch { /* best effort */ } process.exit(0); };
 if (!argv.includes('--keep-db')) { process.on('SIGINT', stop); process.on('SIGTERM', stop); }
