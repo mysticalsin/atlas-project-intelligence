@@ -1,4 +1,4 @@
-"""A trailing dot or space after ::$INDEX_ALLOCATION is still git metadata.
+"""A trailing dot or space after ::$INDEX_ALLOCATION, or the default ::$DATA stream, is still git metadata.
 
 Windows drops those characters. The checker refuses the name either way.
 Synthetic path names only.
@@ -15,6 +15,10 @@ from scripts.check_handoff import is_git_metadata_component, is_git_metadata_pat
     '.git::$INDEX_ALLOCATION::$INDEX_ALLOCATION.',
     'git~1::$INDEX_ALLOCATION.',
     '.git::$INDEX_ALLOCATION .',
+    '.git::$DATA',
+    '.GIT::$data',
+    '.git::$DATA.',
+    'git~1::$DATA',
 ])
 def test_trailing_dot_or_space_after_index_allocation_is_git_metadata(name):
     assert is_git_metadata_component(name) is True
@@ -26,7 +30,7 @@ def test_trailing_dot_or_space_after_index_allocation_is_git_metadata(name):
     '.github',
     'something.git',
     '.git.bak',
-    '.git::$DATA',
+    '.gitignore::$DATA',
     '.git::$INDEX_ALLOCATION.txt',
 ])
 def test_ordinary_names_are_not_git_metadata(name):

@@ -54,12 +54,12 @@ def safe_relative(value: str) -> bool:
     return bool(value) and not p.is_absolute() and '..' not in p.parts and '\\' not in value and ':' not in value
 
 
-_ADS_SUFFIX = '::$index_allocation'
+_ADS_SUFFIXES = ('::$index_allocation', '::$data')  # the second is the default NTFS stream
 _GIT_SHORT = re.compile(r'^git~[0-9]+(\..*)?$')
 
 
 def _strip_ads(part: str) -> str:
-    """Drop trailing dots, spaces, and ::$INDEX_ALLOCATION, in either order.
+    """Drop trailing dots, spaces, ::$INDEX_ALLOCATION and ::$DATA, in any order.
 
     Windows strips a trailing dot or space from the component, so
     ``.git::$INDEX_ALLOCATION.`` is the same metadata name as
@@ -68,8 +68,9 @@ def _strip_ads(part: str) -> str:
     """
     text = part
     while text:
-        if text.casefold().endswith(_ADS_SUFFIX):
-            text = text[:-len(_ADS_SUFFIX)]
+        suffix = next((x for x in _ADS_SUFFIXES if text.casefold().endswith(x)), None)
+        if suffix:
+            text = text[:-len(suffix)]
             continue
         if text.endswith('.') or text.endswith(' '):
             text = text[:-1]
