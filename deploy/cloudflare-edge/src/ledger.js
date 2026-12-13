@@ -8,7 +8,13 @@ const NUMERIC = new RegExp(NUMERIC_SRC, 'i');
 const UNCERTAIN = new RegExp(UNCERTAIN_SRC, 'i');
 const UNKNOWN = new RegExp(UNKNOWN_SRC, 'i');
 const ws = s => s.split(/\s+/).filter(Boolean).join(' ');
-const alnum = ch => /[\p{L}\p{N}]/u.test(ch);
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+// Code point before / at index i, as Python indexes str: an astral letter is one character, not two UTF-16 units.
+const prevChar = (s, i) => {
+  const lo = s.charCodeAt(i - 1);
+  return lo >= 0xDC00 && lo <= 0xDFFF && i >= 2 && (s.charCodeAt(i - 2) & 0xFC00) === 0xD800 ? s.slice(i - 2, i) : s[i - 1];
+};
+const charAt = (s, i) => String.fromCodePoint(s.codePointAt(i));
 // Same rule as atlas_voice/quality.py verbatim_excerpt: a quote must be its own span.
 function verbatimExcerpt(quote, source) {
   if (!quote || !source) return false;
@@ -16,9 +22,9 @@ function verbatimExcerpt(quote, source) {
   while (start <= source.length) {
     const i = source.indexOf(quote, start);
     if (i < 0) return false;
-    const before = i === 0 || !alnum(source[i - 1]);
+    const before = i === 0 || !WORD_CHAR.test(prevChar(source, i));
     const end = i + quote.length;
-    const after = end === source.length || !alnum(source[end]);
+    const after = end === source.length || !WORD_CHAR.test(charAt(source, end));
     if (before && after) return true;
     start = i + 1;
   }
