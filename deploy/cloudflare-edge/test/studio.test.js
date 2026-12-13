@@ -277,6 +277,19 @@ test('the draft runtime route returns the saved draft to an admin only', async (
   assert.equal((await call(lib, 'GET', `studio/drafts/${'c'.repeat(32)}/runtime`, who())).status, 404);
 });
 
+// ATL-68 review: only an open draft can be tested live; a discarded or already published one is not a test target.
+test('the draft runtime route refuses a discarded or published draft (409)', async () => {
+  const lib = fresh(), gone = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once.'; }), live = await draft(lib, who(), c => { c.persona.challenge = 'Ask once.'; });
+  passEval(lib, live);
+  assert.equal((await call(lib, 'POST', `admin/studio/drafts/${gone.id}/discard`, who(), {})).status, 200);
+  assert.equal((await publish(lib, live)).status, 200);
+  for (const d of [gone, live]) {
+    const r = await call(lib, 'GET', `studio/drafts/${d.id}/runtime`, who());
+    assert.equal(r.status, 409); assert.match(r.body.error, /discarded|published/);
+    assert.equal((await call(lib, 'GET', `admin/studio/drafts/${d.id}/runtime`, who())).status, 200, 'the editor can still read it');
+  }
+});
+
 test('discard closes a draft: it cannot be saved or published, and a published one cannot be discarded', async () => {
   const lib = fresh(), d = await draft(lib, who(), c => { c.persona.challenge = 'Push gently, once.'; }); passEval(lib, d);
   const r = await call(lib, 'POST', `admin/studio/drafts/${d.id}/discard`, who(), {});
@@ -574,7 +587,7 @@ test('ATL-61: an audio-path change publishes after three clean sandbox runs of t
   const lib = fresh(), v = await draft(lib, who(), c => { c.voice.en = 'thalia'; });
   passEval(lib, v);
   const run = extra => voiceRuns.insertRun(lib, { email: 'tid:oid', role: 'system', tenant: TENANT, tenantEnforced: true },
-    { config_version: 0, config_source: 'draft', config_hash: v.hash, sandbox: 1, mode: 'full', duration_s: 60, end_reason: 'client_end', counters: {}, ...extra });
+    { config_version: 0, config_source: 'draft', config_hash: v.hash, sandbox: 1, mode: 'full', duration_s: 60, end_reason: 'client_end', counters: { turns: 3, replies: 4 }, ...extra });
   run(); run({ end_reason: 'mic_silence' }); run({ config_hash: 'e'.repeat(64) }); run({ sandbox: 0 });
   const refused = await publish(lib, v);
   assert.equal(refused.status, 409); assert.match(refused.body.error, /found 1\)/);

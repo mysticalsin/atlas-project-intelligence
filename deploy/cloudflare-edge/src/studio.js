@@ -333,7 +333,7 @@ export async function studioRoutes(ctx, rest = [], scope = 'admin') {
     if (method === 'GET' && a === 'runtime' && !b) { if (user.role !== 'system') throw fail(403, 'The runtime read is for the interview service.'); return runtime(lib); }
     if (method === 'GET' && a === 'drafts' && b && c === 'runtime' && rest.length === 3) {
       if (user.role !== 'admin') throw fail(403, 'Only a verified admin can read a draft.');
-      return draftRuntime(lib, user, b);
+      return draftRuntime(lib, user, b, true); // the sandbox read: an open draft only
     }
     throw fail(404, 'Not found.');
   }
@@ -354,7 +354,8 @@ export async function studioRoutes(ctx, rest = [], scope = 'admin') {
   if (method === 'POST' && a === 'rollback' && !b) return rollback(lib, user, body);
   throw fail(404, 'Not found.');
 }
-function draftRuntime(lib, user, id) {
+function draftRuntime(lib, user, id, openOnly = false) {
   const row = draftRow(lib, user, id);
+  if (openOnly && row.status !== 'open') throw fail(409, 'This draft is ' + row.status + ' and cannot be tested live.');
   return { body: { version: 'draft', hash: row.hash, data: parse(row.data) } };
 }

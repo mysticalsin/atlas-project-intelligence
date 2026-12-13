@@ -36,7 +36,7 @@ function router(cfg) {
     const req = route.request(), u = new URL(req.url()), p = u.pathname, m = req.method();
     if (u.origin !== 'https://atlas.test') return route.abort();
     if (p === '/') return route.fulfill({ body: H, contentType: 'text/html' });
-    if (p === '/api/bootstrap') return route.fulfill({ json: boot('admin') });
+    if (p === '/api/bootstrap') return route.fulfill({ json: { ...boot('admin'), ...(cfg.sandbox ? { studioSandbox: true } : {}) } });
     if (!p.startsWith('/api/')) return route.fulfill({ status: 404, body: '' });
     CALLS.push({ m, p, q: u.search, csrf: req.headers()['x-atlas-csrf'], body: req.postData() });
     if (p === '/api/admin/ai/providers' && m === 'GET') {
@@ -229,6 +229,15 @@ const noStorage = pg => pg.evaluate(k => { const all = []; for (const s of [loca
     await pg.context().close();
 
     const L = { state: () => providers() };
+    // ATL-68 review: with the draft sandbox flag the Try live button belongs to the draft sandbox, so the provider panel has its own control.
+    const S = { state: () => providers(), sandbox: true };
+    pg = await open(S, '#admin/studio'); await pg.locator('#aiLive').waitFor(); await pg.locator('#studioTryProvider:not([disabled])').waitFor({ state: 'attached', timeout: 4000 }).catch(() => {});
+    check('draft sandbox flag: the provider panel has its own button, Try live stays the draft sandbox', await pg.locator('#studioTryProvider').isVisible() && !(await pg.locator('#studioTryProvider').isDisabled()) && await pg.locator('#studioTry').textContent() === 'Try live ▶');
+    await pg.locator('#studioTryProvider').evaluate(b => b.click());
+    await pg.waitForFunction(() => document.activeElement && document.activeElement.id === 'aiLiveStart', null, { timeout: 2000 }).catch(() => {});
+    check('the provider button opens the panel and focuses Start', await pg.locator('#aiLive').evaluate(d => d.open) && await pg.evaluate(() => document.activeElement.id) === 'aiLiveStart');
+    await pg.context().close();
+    check('no flag: the provider button is hidden (Try live opens the panel as before)', await (async () => { const q = await open(L, '#admin/studio'); await q.locator('#aiLive').waitFor(); const hidden = !(await q.locator('#studioTryProvider').isVisible()); await q.context().close(); return hidden; })());
     pg = await open(L, '#admin/studio'); await pg.locator('#studioTry:not([disabled])').waitFor({ state: 'attached' });
     check('usable provider: the Studio Try live button is enabled and opens the panel', await pg.locator('#studioTry').textContent() === 'Try live ▶');
     await pg.locator('#studioTry').evaluate(b => b.click());

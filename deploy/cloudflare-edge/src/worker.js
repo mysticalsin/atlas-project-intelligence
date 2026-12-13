@@ -18,7 +18,7 @@ import { limitRoute } from './ratelimit.js';
 import { loadState, memoryAllowed, recordConsent } from './privacy.js';
 import { auditKey } from './audit-chain.js';
 import { postRun } from './voice-runs.js';
-import { resolveInteraction } from './interaction-runtime.js';
+import { resolveInteraction, resolveSandbox } from './interaction-runtime.js';
 import { HEARTBEAT_MS } from './voice-gate-core.js';
 import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.js';
 import { routeTemplate } from './security-log.js';
@@ -84,7 +84,11 @@ export class Interview extends DurableObject {
     const identity = { user: request.headers.get('x-atlas-user') || '', role: request.headers.get('x-atlas-role') || 'user', mail: request.headers.get('x-atlas-email') || '', tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: request.headers.get('x-atlas-tenant-enforced') === '1' };
     // ATL-66: the interaction config is resolved once, here, before the socket is accepted (so no client message can arrive before the listener
     // exists), within 1,500 ms and never failing: published, else this object's last-known-good copy, else compiled v0. The Session pins it.
-    const interaction = await resolveInteraction({ env: this.env, identity, storage: this.ctx.storage });
+    // ATL-68: a Studio sandbox start (the Worker set the draft header for a verified admin only; the role is checked again here) loads that one draft
+    // instead, as the verified admin, never touching last-known-good. A draft that cannot be loaded refuses the session below: it never runs the
+    // published config or v0, because the run would then be recorded as a test of something it was not.
+    const studioDraft = request.headers.get('x-atlas-studio-draft') || '';
+    const interaction = studioDraft ? await resolveSandbox({ env: this.env, identity, draft: studioDraft }) : await resolveInteraction({ env: this.env, identity, storage: this.ctx.storage });
     const pair = new WebSocketPair(), [client, server] = Object.values(pair);
     server.accept();
     // Still one live interview per signed-in person, but the newest window wins: a forgotten tab or a stale session must never block
@@ -100,13 +104,19 @@ export class Interview extends DurableObject {
     // it is refused, never installed over the window that holds the lease (that window's close would give the lease back while this one
     // ran uncounted). A gate that cannot be reached does not refuse it: the Worker admitted it a moment ago.
     const current = lease && this.env.VOICE_GATE ? () => gateCall('heartbeat').then(r => r.json()).then(b => b?.ok !== false, () => true) : null;
+    if (studioDraft && !interaction.ok) { // refused before the slot: a live interview of this person is untouched
+      giveBack();
+      try { server.send(JSON.stringify({ type: 'error', message: interaction.message, code: 'voice-contract' })); server.close(1000, 'ended'); } catch { /* closed */ }
+      return new Response(null, { status: 101, webSocket: client });
+    }
     const session = await this.slot.install(() => new Session({
       io: { send: e => { try { server.send(JSON.stringify(e)); } catch { /* closed */ } }, sendBytes: b => { try { server.send(b); } catch { /* closed */ } },
         close: () => { try { server.close(1000, 'ended'); } catch { /* closed */ } } },
-      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: request.headers.get('x-atlas-admin') === '1', memory, interaction,
+      ai: Object.assign(workersAI(this.env), jevRanker(this.env) ? { rankProbe: jevRanker(this.env) } : {}), csrf: request.headers.get('x-atlas-csrf') || '', voice: 'atlas', captureRequired: true, model: this.env.TALKER_MODEL, admin: studioDraft ? request.headers.get('x-atlas-studio-consultant') !== '1' : request.headers.get('x-atlas-admin') === '1', memory: studioDraft ? null : memory, interaction, sandbox: !!studioDraft,
       metric: (name, values) => console.log(JSON.stringify({ atlas_metric: name, ...values })),
-      gaps: this.env.LIBRARY ? id => resolveForInterview(this.env, identity, id) : null,
-      winHint: this.env.LIBRARY ? () => fetchWinHint(this.env, identity) : null,
+      // A Studio sandbox interview is about a synthetic project: it never reads the tenant's real win-loop library (gaps, win hint).
+      gaps: this.env.LIBRARY && !studioDraft ? id => resolveForInterview(this.env, identity, id) : null,
+      winHint: this.env.LIBRARY && !studioDraft ? () => fetchWinHint(this.env, identity) : null,
       // One numbers-only summary per session to the library as the system role: best effort after the end, never blocking or failing it.
       sttModel: this.env.STT_MODEL || '', onRun: this.env.LIBRARY ? summary => this.ctx.waitUntil(postRun(this.env, identity, summary)) : null,
     }), REPLACED, current);

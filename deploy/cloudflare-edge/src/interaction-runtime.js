@@ -6,7 +6,7 @@
 //   last-known-good  the copy this Durable Object kept from its last successful resolve (own storage, tagged with the tenant it came from).
 //   v0          the compiled default, which is what production did before the Studio existed.
 // The caller pins the result for the whole session: a publish or rollback only reaches the next interview.
-import { DEFAULT_V0, validate, hashConfig } from './interaction.js';
+import { DEFAULT_V0, VOICE_ALLOWLIST, validate, hashConfig, sandboxTalker } from './interaction.js';
 import { libraryStub } from './library-stub.js';
 
 export const RESOLVE_TIMEOUT_MS = 1500;
@@ -76,3 +76,41 @@ export async function resolveInteraction({ env, identity, storage, timeoutMs = R
 
 // The one metric line of a resolve: numbers and enum labels only. No tenant, no person, no text.
 export const interactionMetric = r => ({ version: r.version, hash8: String(r.hash).slice(0, 8), source: r.source, ms: r.ms });
+
+// ATL-68: the Studio sandbox. One draft's runtime, read as the verified admin (the library's draft route is admin-only and tenant-scoped),
+// checked as a SANDBOX config (forPublish false: sandbox-only voices and talkers are allowed here and nowhere else) and against its own hash.
+// It never touches last-known-good and never falls back: a draft that cannot be loaded refuses the session, because running the published
+// config or v0 would record a test of something that was not the draft. -> { ok: true, version: 0, hash, data, source: 'draft', draft, ms } | { ok: false, message }.
+export const SANDBOX_REFUSED = 'This Studio test cannot start: the draft could not be loaded for you. Nothing was run and no published setting was used. Reload the Studio and try again.';
+const DRAFT_ID = /^[0-9a-f]{32}$/;
+// What a draft names that the Session cannot actually run. validate(forPublish:false) also accepts the ATL-74 provider voices, but until
+// ATL-74 is wired the Session runs only the Workers AI voices and the allowlisted talkers; swapping in the environment voice would record
+// a test of this draft hash that the admin never heard. Returns a message or ''.
+export function unrunnable(data) {
+  for (const lang of ['en', 'es']) {
+    const v = data.voice?.[lang];
+    if (v !== undefined && !VOICE_ALLOWLIST[lang].includes(v)) return `This draft names the voice "${String(v).slice(0, 60)}", which a Studio test cannot run yet (provider voices wait for ATL-74). Nothing was run. Pick a Workers AI voice to test it live.`;
+  }
+  if (data.talker !== undefined && !sandboxTalker(data.talker)) return 'This draft names a talker model the Studio test cannot run. Nothing was run.';
+  return '';
+}
+export async function resolveSandbox({ env, identity, draft, timeoutMs = RESOLVE_TIMEOUT_MS, now = () => Date.now() } = {}) {
+  const t0 = now(), refused = { ok: false, message: SANDBOX_REFUSED };
+  if (!env?.LIBRARY || identity?.role !== 'admin' || !DRAFT_ID.test(String(draft))) return refused;
+  let timer; const ctl = new AbortController();
+  try {
+    const request = new Request(`https://atlas.internal/api/library/studio/drafts/${draft}/runtime`, { method: 'GET', signal: ctl.signal, headers: {
+      'x-atlas-user': String(identity.user || ''), 'x-atlas-role': 'admin', 'x-atlas-email': String(identity.mail || ''),
+      'x-atlas-tenant': String(identity.tenant || ''), 'x-atlas-tenant-enforced': identity.tenantEnforced ? '1' : '0' } });
+    const timeout = new Promise((_, reject) => { timer = setTimeout(() => { ctl.abort(); reject(new Error('timeout')); }, timeoutMs); });
+    const res = await Promise.race([libraryStub(env, identity.tenant).fetch(request), timeout]);
+    if (!res?.ok) return refused;
+    const body = await Promise.race([res.json(), timeout]);
+    if (!body || typeof body !== 'object' || Array.isArray(body) || body.version !== 'draft' || typeof body.hash !== 'string' || !HASH.test(body.hash)) return refused;
+    const { hash, data } = body;
+    if (!data || typeof data !== 'object' || Array.isArray(data) || validate(data, { forPublish: false }).errors.length || await hashConfig(data) !== hash) return refused;
+    const why = unrunnable(data);
+    if (why) return { ok: false, message: why };
+    return { ok: true, version: 0, hash, data, source: 'draft', draft, ms: Math.max(0, Math.round(now() - t0)) };
+  } catch { return refused; } finally { clearTimeout(timer); }
+}

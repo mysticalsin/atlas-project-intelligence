@@ -472,7 +472,12 @@ function voiceSnapshot(){
  const gap=pendingGap&&pendingGap.projectId===p.id?{gap:pendingGap.requestId,gapAlias:pendingGap.alias}:{};
  return {workspaceId:profile().id,project:data,display:{consultant:p.consultant,role:p.role},revision:E.simpleHash(JSON.stringify([p.answers,p.deferred])),...gap}; // voice notes only append to answers: other edits during a call must not block saving
 }
-function autoSave(snapshot,sections,transcript,report,{mode='full',requestId,results}={}){
+// ATL-68: a Studio sandbox run saves nothing. Whether a run was a sandbox run is decided from the run itself (the voice client's own flag for the
+// run it started, and the server-set notes.sandbox), never from the live Studio key: a real interview whose notes arrive after the admin clicks
+// Try live is still saved. The voice client skips these paths for a sandbox run, and the bridge refuses them as well when it is told so.
+const SANDBOX_NOTE='Studio test: not saved to any project';
+function autoSave(snapshot,sections,transcript,report,{mode='full',requestId,results,sandbox=false}={}){
+ if(sandbox===true)throw Error(SANDBOX_NOTE);
  // Seamless end of interview: create the project when needed, attach notes, report, story draft and transcript. No click.
  // All or nothing: a failure removes a project created here, so a retry starts clean.
  if(blocked)throw Error('Editing is paused. Recover this workspace before saving the interview.');
@@ -512,7 +517,8 @@ function adoptProfileName(id){const p=state.profiles.flatMap(u=>u.projects).find
  if(p.consultant==='Consultant'||String(p.consultant).includes('@')){p.consultant=n;E.log(p,'Consultant name confirmed from your profile');save();render();}return syncToLibrary(p.id,{quiet:true});}
 const REPORT_KEYS=['context','contribution','approach','outcome','evidence','customer_relevance'];
 $('reportDialog').addEventListener('close',()=>{autoReport++;});
-window.ATLAS_VOICE_BRIDGE={context:voiceSnapshot,renderReport,autoSave,memoryState:()=>({on:memoryOn}),loadMemory,setMemory,restored:()=>rebuildP||Promise.resolve(0),gapConsumed:()=>{pendingGap=null;},scheduleAutoReport,showReport:id=>{switchView('projects');showReport(id);},enableSave:()=>{if(!persisted)enableStorage();},apply:(snapshot,sections,transcript,report=null)=>{
+window.ATLAS_VOICE_BRIDGE={context:voiceSnapshot,renderReport,autoSave,memoryState:()=>({on:memoryOn}),loadMemory,setMemory,restored:()=>rebuildP||Promise.resolve(0),gapConsumed:()=>{pendingGap=null;},scheduleAutoReport,showReport:id=>{switchView('projects');showReport(id);},enableSave:()=>{if(!persisted)enableStorage();},apply:(snapshot,sections,transcript,report=null,{sandbox=false}={})=>{
+ if(sandbox===true)throw Error(SANDBOX_NOTE);
  if(snapshot?.isNew){autoSave(snapshot,sections,transcript,report);return true;}
  applyNotes(snapshot,sections,report);save();render();return true;
 }};

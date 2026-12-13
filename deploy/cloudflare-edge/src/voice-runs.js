@@ -74,11 +74,13 @@ export async function postRun(env, identity, summary) {
   } catch { return false; }
 }
 
-// The sandbox publish gate: runs of exactly this draft hash, in the sandbox, that ended without a failure.
+// The sandbox publish gate: runs of exactly this draft hash, in the sandbox, that ended without a failure and actually ran an interview:
+// it lasted, the consultant spoke at least one turn and ATLAS spoke at least one reply. A tab opened and closed ends 'cleanly' but is no test.
 export function sandboxRunCount(lib, hash) {
   ensure(lib);
   if (typeof hash !== 'string' || !HASH.test(hash)) return 0;
-  return Number(lib.rows('SELECT COUNT(*) AS n FROM voice_runs WHERE sandbox = 1 AND config_hash = ? AND end_reason IN (?, ?, ?, ?, ?, ?)', hash, ...CLEAN_REASONS)[0].n) || 0;
+  return Number(lib.rows(`SELECT COUNT(*) AS n FROM voice_runs WHERE sandbox = 1 AND config_hash = ? AND duration_s > 0
+    AND COALESCE(json_extract(counters, '$.turns'), 0) >= 1 AND COALESCE(json_extract(counters, '$.replies'), 0) >= 1 AND end_reason IN (?, ?, ?, ?, ?, ?)`, hash, ...CLEAN_REASONS)[0].n) || 0;
 }
 
 export function purgeVoiceRuns(lib, days = 180, user = {}) {

@@ -24,7 +24,7 @@ import { limitOf } from './ratelimit.js';
 import { graphTestPlan } from './graph.js'; // ATL-125b
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
-import { VOICE_ALLOWLIST, productionTalker } from './interaction.js';
+import { VOICE_ALLOWLIST, productionTalker, sandboxTalker } from './interaction.js';
 import { announceFlags, ipHash, requestLog, secEvent, errorReason, errorFingerprint } from './security-log.js';
 import { boundedBytes, boundedText } from './bounded.js';
 import { cspReport } from './csp-report.js';
@@ -419,7 +419,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
     if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
       // One voice for everyone, advertised only as 'atlas': the real voice and provider stay server-side.
       return json(env, { provider: 'workers', providerLabel: 'ATLAS voice', protocol: 'atlas-personaplex-pcm-v1', csrf,
-        identity, model: 'ATLAS conversational voice', admin,
+        identity, model: 'ATLAS conversational voice', admin, ...(admin && env.LIBRARY ? { studioSandbox: true } : {}), // ATL-68: the page may open a Studio sandbox interview (the route re-checks the role); it needs the library for the draft
         voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: MAX_SECONDS, speakingSeconds: SPEAKING_LIMIT_S,
         memory: memoryConfigured(env), wiki: false, jev: scoringConfigured(env), jevClassify: scoringConfigured(env), library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
         ...(readOnly(env) ? { readOnly: true } : {}), ...(aiOff(env) ? { aiOff: true } : {}),
@@ -534,6 +534,15 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (request.headers.get('Origin') !== env.ORIGIN) return new Response('Invalid voice origin', { status: 403 });
       const forward = new Request(request, { headers: new Headers(request.headers) });
       forward.headers.set('x-atlas-admin', admin ? '1' : '0'); // always overwritten: a browser can never claim admin
+      // ATL-68: a Studio sandbox interview. Only a verified admin may name a draft, and the two headers the Interview object trusts are set here
+      // alone: copies a browser sent are always removed first. The id is not a secret (admin-only, tenant-scoped in the library) and is shape-checked.
+      forward.headers.delete('x-atlas-studio-draft'); forward.headers.delete('x-atlas-studio-consultant');
+      if (url.searchParams.has('studio')) {
+        if (!admin) { slog.log('access_denied', 'STUDIO_SANDBOX:ROLE', 403); return json(env, { error: 'The Studio sandbox is for administrators only.', code: 'STUDIO_ADMIN_ONLY' }, 403); }
+        const draft = url.searchParams.get('studio'), as = url.searchParams.get('as') || 'admin';
+        if (!/^[0-9a-f]{32}$/.test(draft) || !['consultant', 'admin'].includes(as)) return json(env, { error: 'The sandbox request is not valid.', code: 'STUDIO_BAD_REQUEST' }, 400);
+        forward.headers.set('x-atlas-studio-draft', draft); forward.headers.set('x-atlas-studio-consultant', as === 'consultant' ? '1' : '0');
+      }
       forward.headers.set('x-atlas-user', libraryUser); forward.headers.set('x-atlas-role', role); forward.headers.set('x-atlas-email', mail); forward.headers.set('x-atlas-tenant', tenant); forward.headers.set('x-atlas-tenant-enforced', tenantFlag);
       const scope = continuityScope(env, who.sub, tenant);
       if (!scope.ok) return json(env, { error: 'A verified tenant is required before this interview can open. The subject-only object was not read.' }, 403);
@@ -1099,7 +1108,7 @@ export function workersAI(env) {
       assertAiOn(env);
       // ATL-64: a stored interaction version may name the model and its options, but only allowlisted, non-sandbox values count (productionTalker);
       // anything else keeps the environment model and the defaults below.
-      const pick = productionTalker(talker), model = pick?.model || env.TALKER_MODEL;
+      const pick = talker?.sandbox === true ? sandboxTalker(talker) : productionTalker(talker), model = pick?.model || env.TALKER_MODEL; // ATL-68: a sandbox session may name a sandbox-only model
       // The call itself can hang before it returns the stream: race it against the signal, and cancel a stream that arrives late.
       const options = { ...(affinity ? { extraHeaders: { 'x-session-affinity': affinity } } : {}), ...(signal ? { signal } : {}) };
       // After a rate limit the Session's one retry must not hammer the provider: wait out what is left of a short backoff first.
