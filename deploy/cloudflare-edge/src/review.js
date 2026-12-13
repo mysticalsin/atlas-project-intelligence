@@ -12,8 +12,9 @@ export const ISSUE_KINDS = ['vague', 'too_technical', 'unsupported_claim', 'valu
 
 const has = v => Array.isArray(v) ? v.length > 0 : v !== null && v !== undefined && String(v).trim() !== '';
 const long = (v, n) => typeof v === 'string' && v.trim().length >= n;
-// Swarm rats: an answer that repeats an earlier answer (case and spacing ignored) fills no second template field.
-const key = v => typeof v === 'string' ? v.split(/\s+/).filter(Boolean).join(' ').toLowerCase() : '';
+// Swarm rats: an answer that repeats an earlier answer fills no second template field. Two answers are the same when their words
+// are: case, accents, punctuation, symbols, spacing and invisible format characters (zero-width space) are ignored.
+const key = v => typeof v === 'string' ? (v.normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ') : '';
 const answer = (r, i, n) => { const a = r.answers?.[i]; return long(a, n) && !(r.answers || []).slice(0, i).some(b => key(b) === key(a)) ? a : ''; };
 
 // The brief's template. core=true fields count double and block 'ready' when missing.

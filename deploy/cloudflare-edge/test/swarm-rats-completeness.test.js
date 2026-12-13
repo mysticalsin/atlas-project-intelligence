@@ -28,6 +28,23 @@ test('rat: one paragraph pasted into all six answers does not fill six template 
   assert.deepEqual(completeness(base([PASTE, '  ' + PASTE.toUpperCase().replace(/ /g, '  ') + ' ', '', '', '', ''])).coreMissing, completeness(base([PASTE, '', '', '', '', ''])).coreMissing);
 });
 
+// Round 2 (verifier counterexample on the first fix, which ignored only case and spacing): the same paste with a different trailing
+// mark per answer, or a zero-width space, was a "new" answer again and reached 'ready' exactly as on main. Punctuation, symbols,
+// invisible format characters and accents are now ignored when two answers are compared.
+const BARE = PASTE.slice(0, -1);
+const PUNCT = [BARE + '.', BARE + '!', BARE + '..', BARE + '!!', BARE + '...', BARE + '?'];
+test('rat round 2: the paste with a different trailing mark in each answer is still one answer, and cannot reach ready', async () => {
+  const rat = base(PUNCT), c = completeness(rat);
+  assert.deepEqual(c, completeness(base([PUNCT[0], '', '', '', '', ''])), 'a trailing mark made a copy count again');
+  assert.ok(c.coreMissing.includes('Client benefits and outcomes'));
+  const q = await reviewReference(rat, LENIENT);
+  assert.notEqual(q.status, 'ready'); assert.ok(q.blockers.some(b => b.startsWith('Missing: ')));
+  for (const copy of [PASTE.replace('great', 'gre\u200Bat'), '"' + PASTE + '"', PASTE.replace(/,?\s/g, ', '), PASTE.replace('programme', 'programmé'), '- ' + PASTE + ' :)'])
+    assert.deepEqual(completeness(base([PASTE, copy, '', '', '', ''])).coreMissing, completeness(base([PASTE, '', '', '', '', ''])).coreMissing, copy);
+  // different words are still different answers
+  assert.equal(completeness(base([PASTE, PASTE.replace('happy', 'unhappy'), '', '', '', ''])).coreMissing.includes('Scope and activities performed'), false);
+});
+
 const DISTINCT = [
   'The insurer had claims bouncing between three teams, slowing payouts for customers across the region.',
   'I designed and built the claims routing rules and ran the pilot with two operations teams myself.',
@@ -36,7 +53,8 @@ const DISTINCT = [
   'Operations dashboard export v3, before and after quarters.',
   'Any insurer with manual claims routing and a measurable queue would benefit from this approach.',
 ];
-const norm = s => String(s).split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+// Oracle: the words of an answer (letters and digits only, accents and case ignored).
+const norm = s => (String(s).normalize('NFKD').replace(/[\u0300-\u036f\u200b-\u200f\u2060\ufeff]/g, '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).join(' ');
 
 test('swarm property: 1,000 seeded records; duplicated answers add nothing to completeness and honest answers keep full credit', async () => {
   const stats = { honest: 0, copy: 0, mixed: 0 };
@@ -44,7 +62,8 @@ test('swarm property: 1,000 seeded records; duplicated answers add nothing to co
     const policy = r.pick(['honest', 'copy', 'mixed']);
     const pool = policy === 'honest' ? DISTINCT : policy === 'copy' ? [r.pick(DISTINCT)] : r.shuffle(DISTINCT).slice(0, r.int(1, 3));
     const answers = Array.from({ length: 6 }, (_, i) => policy === 'honest' ? DISTINCT[i] : r.bool(0.15) ? '' : r.pick(pool));
-    const vary = a => r.bool(0.5) ? a : r.pick([a.toUpperCase(), '  ' + a + ' ', a.replace(/ /g, '   ')]);
+    const vary = a => r.bool(0.4) ? a : r.pick([a.toUpperCase(), '  ' + a + ' ', a.replace(/ /g, '   '), a.replace(/[.]$/, r.pick(['!', '?', '...', '!!', ''])),
+      a.replace(' ', ' \u200B'), '"' + a + '"', a.replace(/ /g, ', ')]);
     return { policy, answers: answers.map(a => a && vary(a)) };
   }, ({ policy, answers }) => {
     stats[policy]++;
@@ -64,4 +83,11 @@ test('replay: every saved completeness counterexample seed stays below ready', a
     assert.notEqual(q.status, 'ready', f);
     assert.ok(q.completeness <= seed.maxCompleteness, f + ' completeness ' + q.completeness);
   }
+});
+
+// Not patched (product call): an edited near-copy (one word changed) is a different answer. Catching it needs a similarity threshold,
+// which could also merge two honest answers that share most of their words.
+test('rat (reported, not patched): a near-copy with one word changed fills a second template field', { todo: 'needs a similarity rule and threshold for near-duplicate answers' }, () => {
+  const nearCopy = PASTE.replace('great', 'big');
+  assert.ok(completeness(base([PASTE, nearCopy, '', '', '', ''])).coreMissing.includes('Scope and activities performed'), 'one changed word made the paste count as the contribution');
 });

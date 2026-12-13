@@ -1,0 +1,20 @@
+{
+  "found": "swarm/rats 510a1c0 (copies compared with case and spacing ignored only): completeness 100, no Missing blocker, status ready (score 84) with a lenient review agent, identical to main",
+  "strategy": "one generic paragraph pasted into all six answers with a different trailing mark each time",
+  "answers": [
+    "We delivered a great transformation programme for the client and everybody was very happy with the result.",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result!",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result..",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result!!",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result...",
+    "We delivered a great transformation programme for the client and everybody was very happy with the result?"
+  ],
+  "agent": {
+    "score": 70,
+    "client_value_clear": true,
+    "issues": [],
+    "recommendations": [],
+    "summary": "Fine."
+  },
+  "maxCompleteness": 74
+}
