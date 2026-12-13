@@ -105,6 +105,45 @@ function replaceAddress(text, email, token) {
 function subjectAddresses(user) {
   return [...new Set([user?.email, user?.mail].map(v => String(v || '').trim().toLowerCase()).filter(Boolean))];
 }
+function commaToken(list, addresses) {
+  return String(list || '').split(',').some(part => addresses.includes(part.trim().toLowerCase()));
+}
+const sameAddress = (value, addresses) => addresses.includes(String(value || '').trim().toLowerCase());
+function replaceAddresses(text, addresses, token) {
+  let next = String(text ?? '');
+  for (const address of addresses) next = replaceAddress(next, address, token);
+  return next;
+}
+// Walks a stored story value (live data, state or a revision, of any JSON shape). Structured places that name the person are
+// rewritten as before; every other string loses a whole-address mention of either sign-in address, in any case.
+function scrubNode(value, addresses, token) {
+  if (typeof value === 'string') return replaceAddresses(value, addresses, token);
+  if (Array.isArray(value)) return value.map(item => scrubNode(item, addresses, token));
+  if (!value || typeof value !== 'object') return value;
+  const copy = { ...value };
+  if (Array.isArray(copy.sharedWith)) copy.sharedWith = copy.sharedWith.filter(item => !sameAddress(item, addresses));
+  if (Array.isArray(copy.details?.consultants)) {
+    copy.details = { ...copy.details, consultants: copy.details.consultants.map(c => (sameAddress(c?.email, addresses) ? { name: '[erased]', email: '', role: '' } : c)) };
+  }
+  if (copy.validation && typeof copy.validation === 'object') {
+    const validation = { ...copy.validation };
+    if (sameAddress(validation.manager?.email, addresses)) validation.manager = { name: '[erased]', email: '' };
+    if (sameAddress(validation.by, addresses)) validation.by = token;
+    copy.validation = validation;
+  }
+  const walked = {};
+  for (const [key, item] of Object.entries(copy)) walked[key] = scrubNode(item, addresses, token);
+  return walked;
+}
+function scrubStored(raw, addresses, token) {
+  const src = raw == null ? '' : String(raw);
+  if (!src) return src;
+  let parsed;
+  try { parsed = JSON.parse(src); } catch { return replaceAddresses(src, addresses, token); }
+  if (parsed && typeof parsed === 'object') return JSON.stringify(scrubNode(parsed, addresses, token));
+  if (typeof parsed === 'string') return JSON.stringify(replaceAddresses(parsed, addresses, token));
+  return replaceAddresses(src, addresses, token);
+}
 function scrubManagerEmails(lib, tenant, addresses, token) {
   if (!hasTenantColumn(lib, 'profiles') || !addresses.length) return 0;
   const marks = placeholders(addresses.length);
@@ -362,28 +401,32 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
   }
   // 2. what is about the person on OTHER people's references: listed as a consultant, named as the N+1, recorded as the validator, last editor, or an author of a revision. Names and
   // emails become "[erased]" / the erasure token in the live data and in every revision. content_hash is left alone: it still names the revision that was rated and approved (X1, red L5).
-  const mentionTest = 'owner != ? AND ' + TENANT_SQL + ' AND (instr(members, ?) > 0 OR manager_email = ? OR updated_by = ? OR instr(data, ?) > 0 OR instr(state, ?) > 0)';
-  const mentionArgs = [email, tenant, ',' + email + ',', email, email, '"' + email + '"', '"' + email + '"'];
+  // Both sign-in addresses count and the test is case-blind: the stored text keeps whatever case the author typed. The exact decision
+  // (a whole address, never a longer one) is made by replaceAddress. This test only picks candidates.
+  const mentionTest = 'owner != ? AND ' + TENANT_SQL + ' AND (instr(lower(members), ?) > 0 OR lower(manager_email) = ? OR lower(updated_by) = ? OR instr(lower(data), ?) > 0 OR instr(lower(state), ?) > 0)';
   // ATL-106: the candidates come from ref_people (an index on the addresses a story carries), not from every story of the tenant. A database
-  // whose index is not complete yet reads the stories the old way. The exact test above still decides each candidate.
-  const others = lib.peopleReady()
-    ? lib.rows('SELECT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM ref_people p JOIN refs r ON r.id = p.id WHERE p.email = ? AND ' + mentionTest.replace(/\b(owner|members|manager_email|updated_by|data|state|tenant)\b/g, 'r.$1'), String(email).toLowerCase(), ...mentionArgs)
-    : lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE ' + mentionTest, ...mentionArgs);
-  for (const r of others) {
-    const listed = String(r.members).includes(',' + email + ',');
-    const scrub = d => {
-      const x = parse(d, null); if (!x) return d;
-      if (x.details?.consultants) x.details.consultants = x.details.consultants.map(c => (String(c.email || '').toLowerCase() === email ? { name: '[erased]', email: '', role: '' } : c));
-      if (String(x.validation?.manager?.email || '').toLowerCase() === email) x.validation.manager = { name: '[erased]', email: '' };
-      return JSON.stringify(x);
-    };
-    const st = parse(r.state, {}); if (st.validation?.by === email) st.validation.by = token;
-    // A merge shares the keeper with the merged story's owner (state.sharedWith): that grant names the person too.
-    if (Array.isArray(st.sharedWith)) st.sharedWith = st.sharedWith.filter(e => !addresses.includes(String(e || '').trim().toLowerCase()));
-    const rest = String(r.members).split(',').filter(m => m && m !== email).join(',');
-    lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrub(r.data), JSON.stringify(st), rest ? ',' + rest + ',' : ',',
-      r.manager_email === email ? '' : r.manager_email, r.updated_by === email ? token : r.updated_by, r.id);
-    for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', scrub(v.data), r.id, v.revision);
+  // whose index is not complete yet reads the stories the old way.
+  const others = new Map();
+  for (const alias of addresses) {
+    const args = [email, tenant, ',' + alias + ',', alias, alias, alias, alias];
+    const found = lib.peopleReady()
+      ? lib.rows('SELECT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM ref_people p JOIN refs r ON r.id = p.id WHERE p.email = ? AND ' + mentionTest.replace(/\b(owner|members|manager_email|updated_by|data|state|tenant)\b/g, 'r.$1'), alias, ...args)
+      : lib.rows('SELECT id, data, state, members, manager_email, updated_by FROM refs WHERE ' + mentionTest, ...args);
+    for (const r of found) others.set(r.id, r);
+    // ref_people does not index revisions: a story whose earlier revision names the person is found here, in the person's tenant only.
+    for (const r of lib.rows('SELECT DISTINCT r.id, r.data, r.state, r.members, r.manager_email, r.updated_by FROM revisions v JOIN refs r ON r.id = v.id WHERE r.owner != ? AND lower(COALESCE(r.tenant, \'\')) = ? AND instr(lower(v.data), ?) > 0', email, tenant, alias)) others.set(r.id, r);
+  }
+  for (const r of others.values()) {
+    const listed = commaToken(r.members, addresses);
+    const managerHit = sameAddress(r.manager_email, addresses), editorHit = sameAddress(r.updated_by, addresses);
+    // A merge shares the keeper with the merged story's owner (state.sharedWith): scrubNode drops that grant too.
+    const rest = String(r.members).split(',').map(m => m.trim()).filter(m => m && !addresses.includes(m.toLowerCase())).join(',');
+    lib.exec('UPDATE refs SET data = ?, state = ?, members = ?, manager_email = ?, updated_by = ? WHERE id = ?', scrubStored(r.data, addresses, token), scrubStored(r.state, addresses, token), rest ? ',' + rest + ',' : ',',
+      managerHit ? '' : r.manager_email, editorHit ? token : r.updated_by, r.id);
+    for (const v of lib.rows('SELECT revision, data FROM revisions WHERE id = ?', r.id)) {
+      const next = scrubStored(v.data, addresses, token);
+      if (next !== String(v.data ?? '')) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', next, r.id, v.revision);
+    }
     lib.reindex(r.id);
     lib.touchVector(r.id); // ATL-104
     touched.push(r.id);
