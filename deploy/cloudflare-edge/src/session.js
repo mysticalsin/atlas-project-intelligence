@@ -357,7 +357,7 @@ export class Session {
     // A click or a breath is over once quiet longer than a comma pause follows it: close it, so ATLAS is held for half a
     // second at most, and anything said next starts a fresh utterance (which picks the sound up again, see above).
     if (this.voiced < MIN_VOICED && d.quiet >= BLIP_QUIET) { this.closeBlip(); return; }
-    if (this.flux) return; // ATL-73: Flux ends the turn (onFlux); no turn model and no silence timer
+    if (this.flux) return this.fluxWatch(); // ATL-73: Flux ends the turn (onFlux); no turn model and no silence timer
     // Semantic end of turn: at a pause, ask the turn model once; transcribe only once the turn has ended
     // (a speculative transcript at every mid-answer pause would bill the same audio several times).
     if (this.ai.turnComplete && !this.pause && d.quiet >= this.timing.earlyPause && d.spoken - d.quiet >= 0.6) this.checkTurn();
@@ -541,6 +541,16 @@ export class Session {
     const endedAt = this.now() - d.quiet, pcm = d.flush();
     this.pause = '';
     this.queueTranscription(pcm, { ...this.takeUtterance(), endedBy: 'flux', endedAt, said: text });
+  }
+
+  // The safety net: a turn quiet for eot_timeout_ms plus a margin with no EndOfTurn is transcribed by nova-3 from the buffered audio, as classic would.
+  // Two of these in a session and the whole session goes to classic.
+  fluxWatch() {
+    const d = this.turnDetector;
+    if (d.quiet < FLUX_EOT_TIMEOUT_MS / 1000 + FLUX_STALL_MARGIN_S || d.spoken < d.minSpeech) return;
+    this.metric('flux_stall', { quiet_ms: Math.round(d.quiet * 1000) });
+    if (++this.fluxStalls >= FLUX_STALLS_TO_CLASSIC) this.switchEngine('stalls');
+    this.endTurn('silence');
   }
 
   // The socket ended on its own (not by us): classic for the rest of the session.

@@ -2,7 +2,7 @@
 // keeps onset, echo, barge-in and held-onset. Fakes only: a controllable openFlux, no network.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clearPcmCache } from '../src/session.js';
+import { clearPcmCache, FLUX_EOT_TIMEOUT_MS } from '../src/session.js';
 import { TALKER_ALLOWLIST, hashConfig, DEFAULT_V0 } from '../src/interaction.js';
 import { PROJECT, clone, until, harness, frames } from './interaction-harness.js';
 
@@ -157,4 +157,77 @@ test('barge-in stays on the energy path: sustained speech over her audible reply
   assert.equal(named(h, 'barge_in').length, 1);
   assert.ok(h.events.some(e => e.type === 'clear_audio'));
   assert.equal(named(h, 'flux_turn').length + named(h, 'flux_ignored').length, 0, 'Flux was not involved');
+});
+
+// ---- step 5: fallbacks ------------------------------------------------------------------------------------------------------------
+const switches = h => named(h, 'turn_engine_switch').map(m => m.reason);
+
+test('stall: a turn quiet for eot_timeout_ms + 1.5 s with no EndOfTurn is transcribed by nova-3 and counted; the engine stays Flux after one', async () => {
+  const h = await make({ opts: { said: ['Our baseline was forty minutes per ticket, measured over March.'] } }); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [FLUX_EOT_TIMEOUT_MS / 1000 + 1.0, 0.001]]);
+  await settle(); assert.equal(h.calls.stt, 0, 'not yet: inside the margin');
+  feed(h, [[0.7, 0.001]]);
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.equal(h.calls.stt, 1, 'the buffered audio went to the classic transcriber');
+  assert.deepEqual(userTexts(h), ['Our baseline was forty minutes per ticket, measured over March.']);
+  assert.equal(named(h, 'flux_stall').length, 1);
+  assert.deepEqual(switches(h), []); assert.equal(f.closed, false); assert.equal(h.s.engine, 'flux-en');
+});
+
+test('two stalls in a session switch the whole session to classic: one switch metric, the socket closed, silence timers back', async () => {
+  const h = await make({ opts: { said: ['First answer about the rollout plan.', 'Second answer about the baseline measure.', 'Third answer, now on the silence rule.'] } }); await READY(h);
+  const f = h.flux.opened[0];
+  for (let i = 0; i < 2; i++) { feed(h, [[0.6, 0.001], [1.2, 0.2], [FLUX_EOT_TIMEOUT_MS / 1000 + 1.7, 0.001]]); await until(() => h.calls.stt === i + 1); await until(() => !h.s.busy() && userTexts(h).length === i + 1); }
+  assert.equal(named(h, 'flux_stall').length, 2);
+  assert.deepEqual(switches(h), ['stalls']); assert.equal(f.closed, true); assert.equal(h.s.engine, 'flux-en>classic');
+  const sent = f.sent.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [1.6, 0.001]]); // classic: the silence rule ends this turn
+  await until(() => userTexts(h).length === 3);
+  assert.equal(f.sent.length, sent, 'nothing more is sent to a closed socket');
+  assert.deepEqual(switches(h), ['stalls'], 'still one');
+});
+
+test('a socket error mid-session: classic for the rest, one switch metric; the turn in flight finishes through the classic rules', async () => {
+  const h = await make({ opts: { said: ['We rolled it out to three regional teams.'] } }); await READY(h);
+  const f = h.flux.opened[0];
+  feed(h, [[0.6, 0.001], [1.2, 0.2]]); // a turn is open
+  f.drop('error');
+  assert.deepEqual(switches(h), ['socket_error']); assert.equal(f.closed, true);
+  feed(h, [[1.6, 0.001]]);
+  await until(() => userTexts(h).length === 1);
+  assert.equal(h.calls.stt, 1, 'the in-flight turn was transcribed by nova-3');
+  f.drop('closed'); f.emit(EOT('ignored late words here')); await settle();
+  assert.deepEqual(switches(h), ['socket_error']); assert.equal(userTexts(h).length, 1);
+});
+
+test('a socket that closes by itself is socket_closed, once', async () => {
+  const h = await make(); await READY(h);
+  h.flux.opened[0].drop('closed'); h.flux.opened[0].drop('error');
+  assert.deepEqual(switches(h), ['socket_closed']);
+});
+
+test('opening fails: classic from the start, one switch metric open_failed, the interview goes on', async () => {
+  const h = await make({ flux: fakeFlux({ fail: new Error('no flux today') }) }); await begin(h);
+  assert.deepEqual(switches(h), ['open_failed']);
+  assert.deepEqual(named(h, 'turn_engine').map(m => m.engine), ['classic']);
+  assert.equal(h.s.engine, 'classic');
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [1.6, 0.001]]);
+  await until(() => userTexts(h).length === 1); // classic works
+});
+
+test('opening hangs: open_timeout after fluxTimeout; a socket that opens late is closed', async () => {
+  let late; const flux = { opened: [], openFlux: () => new Promise(r => { late = r; }) };
+  const h = await make({ flux, session: { fluxTimeout: 20 } }); await begin(h);
+  assert.deepEqual(switches(h), ['open_timeout']);
+  const f = { closed: false, send() {}, close() { f.closed = true; }, onEvent() {}, onClose() {} };
+  late(f); await settle(); await settle();
+  assert.equal(f.closed, true);
+});
+
+test('the session end closes the Flux socket', async () => {
+  const h = await make(); await READY(h);
+  await h.s.end(false);
+  assert.equal(h.flux.opened[0].closed, true);
+  assert.deepEqual(switches(h), []);
 });
