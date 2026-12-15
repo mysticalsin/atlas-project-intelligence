@@ -1117,7 +1117,7 @@ export function workersAI(env) {
         for (;;) {
           const { done, value } = await abortable(reader.read(), signal);
           if (done) { finished = true; return; } // a carried odd byte is dropped
-          let chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+          let chunk = value instanceof Uint8Array ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value); // any typed view keeps its bytes
           if (carry >= 0) { const joined = new Uint8Array(chunk.length + 1); joined[0] = carry; joined.set(chunk, 1); chunk = joined; carry = -1; }
           if (chunk.length % 2) { carry = chunk[chunk.length - 1]; chunk = chunk.subarray(0, chunk.length - 1); }
           if (chunk.length) yield chunk;

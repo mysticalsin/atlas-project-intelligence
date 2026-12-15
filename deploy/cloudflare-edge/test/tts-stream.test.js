@@ -81,3 +81,9 @@ test('aborting before the binding answers rejects, and a stream that arrives lat
   give(new ReadableStream({ cancel() { cancelled = true; } })); await new Promise(r => setImmediate(r));
   assert.equal(cancelled, true);
 });
+
+test('a chunk that is a view of another type (Int16Array) keeps all its bytes, not one per element', async () => {
+  const ai = workersAI(ENV(async () => streamOf([Int16Array.of(0x0201, 0x0403), new DataView(Uint8Array.of(5, 6).buffer)])));
+  const chunks = await collect(ai.synthesizeStream('Hi.', 'atlas', 'en'));
+  assert.deepEqual(chunks.flatMap(c => [...c]), [1, 2, 3, 4, 5, 6]);
+});
