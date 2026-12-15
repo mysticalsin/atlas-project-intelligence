@@ -186,3 +186,17 @@ test('run summary: counters.streamed is the session\'s own flag; a tally of the 
   h.s.tallies.streamed = 99; await h.s.end(true, 'client_end');
   assert.equal(h.runs[0].counters.streamed, 0);
 });
+
+test('a retried piece is timed from its successful attempt, and its tts metric says retry:1', async () => {
+  const clock = { t: 1000 };
+  const h = await make({ session: { now: () => clock.t, sleep: async ms => { if (ms === 250) clock.t += 0.5; else await settle(); } } }); await begin(h); // only the retry backoff moves the clock
+  clock.t += 3; h.streams[0].fail(); // the failed attempt took 3 s, the backoff 0.5 s
+  await until(() => h.streams.filter(s => s.text === 'Thanks.').length === 2);
+  const again = h.streams.filter(s => s.text === 'Thanks.')[1];
+  clock.t += 0.25; again.push(960, 3); await settle(); await settle(); clock.t += 0.25; again.end(); h.streams.find(s => s.text.startsWith('What')).end();
+  await until(() => !h.s.busy());
+  const m = named(h, 'tts').find(x => x.chars === 7 && x.streamed === 1);
+  assert.equal(m.retry, 1);
+  assert.equal(m.first_ms, 250); assert.equal(m.ms, 500);
+  assert.equal(named(h, 'tts').filter(x => x.retry).length, 1, 'only the retried piece carries it');
+});

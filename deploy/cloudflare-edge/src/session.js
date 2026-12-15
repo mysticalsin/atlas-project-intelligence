@@ -825,8 +825,9 @@ export class Session {
     h.cancel = () => { h.ctl?.abort(); };
     this.streamedAny = true;
     const run = async () => {
-      let first = 0;
+      let first = 0, tAttempt = t0, retried = 0; // timed from the start of the attempt that succeeded, not the failed one and its backoff
       for (let attempt = 1; ; attempt++) {
+        tAttempt = this.now(); retried = attempt > 1 ? 1 : 0;
         const ctl = h.ctl = this.track(gen); let timedOut = false, timer; const staged = gen === this.gen;
         const arm = ms => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; if (!this.ending) this.metric('reply_timeout', { phase: 'tts' }); ctl.abort(); }, ms); };
         if (staged) { this.synthing++; this.setStage('synthesizing'); }
@@ -854,7 +855,7 @@ export class Session {
       h.ended = true; poke(); this.ttsFails = 0; // a real provider success ends the run of failures
       const total = parts.reduce((n, c) => n + c.length, 0);
       if (total && text.length <= 220) { const all = new Uint8Array(total); let at = 0; for (const c of parts) { all.set(c, at); at += c.length; } cacheSet(key, all); }
-      this.metric('tts', { ms: Math.round((this.now() - t0) * 1000), first_ms: first ? Math.round((first - t0) * 1000) : 0, audio_ms: Math.round(total / 48), chars: text.length, cached: 0, streamed: 1 });
+      this.metric('tts', { ms: Math.round((this.now() - tAttempt) * 1000), first_ms: first ? Math.round((first - tAttempt) * 1000) : 0, audio_ms: Math.round(total / 48), chars: text.length, cached: 0, streamed: 1, ...(retried ? { retry: 1 } : {}) });
     };
     run().catch(e => { h.err = e; poke(); });
     return h;
