@@ -42,6 +42,8 @@ export const MUTE_REPLIES = 3; // this many replies in a row with no composed so
 export const TTS_FAIL_LIMIT = 3; // this many phrases in a row failed or timed out in synthesis, across replies, is unrecoverable (any uncached success resets it)
 // A number only, never message text: AiError code, else an HTTP status, else 0.
 export const errorCode = e => [e?.code, e?.status, e?.cause?.status].find(Number.isFinite) ?? 0;
+// ATL-73 (sandbox only): the Flux turn engine. Opening its socket is bounded; eot_timeout_ms is sent to Flux, and a turn quiet for that plus the margin is a stall.
+export const FLUX_OPEN_TIMEOUT_MS = 2500, FLUX_EOT_TIMEOUT_MS = 5000, FLUX_STALL_MARGIN_S = 1.5, FLUX_STALLS_TO_CLASSIC = 2;
 export const STT_TIMEOUT_MS = 15000; // a transcription that never returns counts as no words
 export const SYNTH_AHEAD = 2; // pieces of one reply being synthesised (or waiting to be sent) at once
 export const STALL_S = 8; // a stage (anything but listening) unchanged this long is a stall metric
@@ -158,7 +160,7 @@ export class Session {
   /** io: {send(obj), sendBytes(u8), close()}; ai: {transcribe(pcm), synthesize(text), chatStream(messages), analyst(messages)} */
   // gaps: async id => {asks, bidAlias, referenceId, projectId} | null (the verified assignee's open gap request);
   // winHint: async () => ({hint: 'quantified'|'confirmed'|null}) | null (aggregate win-loop guidance, never awaited).
-  constructor({ io, ai, csrf, voice, voices = null, captureRequired = false, model, maxSeconds = MAX_SECONDS, admin = false, memory = null, speakingLimit = SPEAKING_LIMIT_S, now = () => Date.now() / 1000, sleep = ms => new Promise(r => setTimeout(r, ms)), metric = () => {}, sttTimeout = STT_TIMEOUT_MS,
+  constructor({ io, ai, csrf, voice, voices = null, captureRequired = false, model, maxSeconds = MAX_SECONDS, admin = false, memory = null, speakingLimit = SPEAKING_LIMIT_S, now = () => Date.now() / 1000, sleep = ms => new Promise(r => setTimeout(r, ms)), metric = () => {}, sttTimeout = STT_TIMEOUT_MS, fluxTimeout = FLUX_OPEN_TIMEOUT_MS,
     ttsTimeout = TTS_TIMEOUT_MS, ttsGapTimeout = TTS_GAP_TIMEOUT_MS, llmFirstTimeout = LLM_FIRST_TIMEOUT_MS, llmGapTimeout = LLM_GAP_TIMEOUT_MS,
     gaps = null, winHint = null, gapTimeout = GAP_RESOLVE_MS, configVersion = 0, configSource = 'default', configHash = '', interaction = null, sandbox = false, sttModel = '', onRun = null }) {
     // ATL-66: the config the Interview Durable Object resolved at the upgrade ({version, hash, source, ms, data}), pinned for this whole session.
@@ -172,6 +174,7 @@ export class Session {
     }
     // metric(name, numbers): timings and counts only, never transcript or project content.
     Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, ttsGapTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
+    this.fluxTimeout = fluxTimeout; this.flux = null; this.engine = 'classic'; this.engineSwitched = false; this.fluxStalls = 0; this.fluxTurns = 0; // ATL-73
     if (sandbox) this.memory = null; // a sandbox never recalls private memory (the browser writes none either: it skips rememberInterview)
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
     this.streamedAny = false; // ATL-71: set once a piece of this run is synthesised through the stream
@@ -209,7 +212,7 @@ export class Session {
     const draft = this.configSource === 'draft' && this.sandbox, eff = draft ? 1 : version, stored = !!cfg && eff >= 1;
     Object.assign(this, { talkerPolicy: TALKER_POLICY, opening: OPENING, greetings: GREETINGS, welcomeBack: WELCOME_BACK, fillers: { enabled: true, words: FILLERS },
       timing: { earlyPause: EARLY_PAUSE, turnProbability: TURN_PROBABILITY, endSilence: END_SILENCE, thinkingPause: THINKING_PAUSE, fillerWords: FILLER_WORDS },
-      plan: TIME_PLAN, questions: null, languageMode: 'follow', voiceNames: null, talkerOpts: null, streaming: false });
+      plan: TIME_PLAN, questions: null, languageMode: 'follow', voiceNames: null, talkerOpts: null, streaming: false, fluxWanted: false });
     if (!cfg) return;
     const a = assemble(cfg, { version: eff });
     Object.assign(this, { talkerPolicy: a.talkerPolicy, opening: a.opening, greetings: a.greetings, welcomeBack: a.welcomeBack, fillers: a.fillers, questions: a.questions, languageMode: a.languageMode,
@@ -219,6 +222,7 @@ export class Session {
     this.turnDetector = new EnergyTurns(this.timing.thinkingPause);
     if (stored) {
       this.voiceNames = a.voice;
+      this.fluxWanted = this.sandbox && a.turnEngine === 'flux-en'; // ATL-73: a sandbox draft only; a consultant's config cannot carry it (validate refuses it)
       this.streaming = a.voice.streaming === true; // ATL-71: stream speech as it is synthesised (a stored version or a sandbox draft only; v0 never)
       this.talkerOpts = draft ? sandboxTalker(a.talker) : productionTalker(a.talker);
       if (this.talkerOpts) this.model = this.talkerOpts.model;
@@ -491,6 +495,7 @@ export class Session {
       if (this.phase !== 'resolving') return; // closed while recalling: no timer, no opening
       this.event('memory', { status: this.memoryNote ? 'recalled' : 'empty', message: this.memoryNote ? 'ATLAS remembers your earlier conversations (private to you).' : 'No earlier conversations to recall.' });
     }
+    if (this.sandbox) { await this.chooseEngine(); if (this.phase !== 'resolving') return; } // ATL-73
     this.go('open'); // from here the microphone is heard, and the opening is the first reply
     this.timer = setInterval(() => this.watch(), 1000);
     this.pace();
@@ -500,6 +505,33 @@ export class Session {
       this.startReply(GAP_OPENING, { prefix: this.greetings[lang] || '' });
     } else this.startReply(this.opening, { prefix: (this.memoryNote ? this.welcomeBack[lang] : this.greetings[lang]) || '' });
     this.prewarm();
+  }
+
+  // ATL-73: which turn engine this sandbox session runs. Flux only for a sandbox draft that asks for it, in English, with an adapter that can open it;
+  // anything else, and any failure to open, is classic with one switch metric. Nothing here runs outside the sandbox.
+  async chooseEngine() {
+    if (!this.fluxWanted) { this.metric('turn_engine', { engine: 'classic' }); return; }
+    const why = this.language !== 'en' ? 'language' : typeof this.ai.openFlux !== 'function' ? 'unavailable' : '';
+    if (why) { this.metric('turn_engine', { engine: 'classic' }); this.switchEngine(why); return; }
+    let timer, f = null, reason = '';
+    const opening = Promise.resolve().then(() => this.ai.openFlux({ eotTimeoutMs: FLUX_EOT_TIMEOUT_MS }));
+    try { f = await Promise.race([opening, new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error('timeout'), { name: 'Timeout' })), this.fluxTimeout); })]); }
+    catch (e) { reason = e?.name === 'Timeout' ? 'open_timeout' : 'open_failed'; opening.then(x => x?.close?.(), () => {}); } // a socket that opens late is closed
+    finally { clearTimeout(timer); }
+    if (!f) { this.metric('turn_engine', { engine: 'classic' }); this.switchEngine(reason); return; }
+    if (this.phase !== 'resolving') { f.close?.(); return; } // closed while opening
+    this.flux = f; this.engine = 'flux-en';
+    this.turnDetector.endSilence = Infinity; // Flux, not the silence timer, ends a turn (the detector still finds onsets and keeps the buffer)
+    this.metric('turn_engine', { engine: 'flux-en' });
+  }
+
+  // Back to classic for the rest of the session: one metric, the socket closed. A user turn in flight finishes through the classic rules.
+  switchEngine(reason) {
+    const f = this.flux; this.flux = null; f?.close?.();
+    this.turnDetector.endSilence = this.timing.thinkingPause;
+    if (this.engineSwitched) return;
+    this.engineSwitched = true; this.engine = this.engine === 'flux-en' ? 'flux-en>classic' : 'classic';
+    this.metric('turn_engine_switch', { from: 'flux-en', to: 'classic', reason });
   }
 
   // Gap mode: the status of every ask from the session's own answer windows and attempt counts, plus the ledger's active
@@ -1153,6 +1185,7 @@ export class Session {
     // One end per session: every later call (watch() at the wall cap, a socket close, a second End) shares this one.
     if (this.ending) return this.ending;
     this.go('end');
+    if (this.flux) { const f = this.flux; this.flux = null; f.close?.(); } // ATL-73
     // One metric for every way a session can end: an enum label and numbers, never text from the conversation.
     this.metric('session_end', { reason, elapsed_s: this.startedAt ? Math.round(this.now() - this.startedAt) : 0, replies: this.replies,
       played_ms: Math.round(Object.values(this.playedMs).reduce((n, v) => n + v, 0)) });
