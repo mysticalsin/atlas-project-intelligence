@@ -220,3 +220,51 @@ test('partial failures (audio was heard) do not count toward the voice-unavailab
   assert.equal(h.s.finished, false);
   assert.equal(h.s.ttsFails, 0, 'a clipped piece is not a failed one');
 });
+
+test('order is strict when a later piece finishes streaming before the earlier one', async () => {
+  const h = await make(); await begin(h); await until(() => h.streams.length === 2);
+  const greeting = h.sent.length;
+  h.streams[1].push(1920, 2); h.streams[1].end(); await settle(); await settle();
+  assert.equal(h.sent.length, greeting, 'nothing of the later piece is sent first');
+  h.streams[0].push(960, 1); await until(() => h.sent.length === greeting + 1);
+  h.streams[0].push(960, 1); h.streams[0].end(); await until(() => !h.s.busy());
+  assert.deepEqual(h.sent.slice(greeting).map(x => x[1]), [1, 1, 2, 2], 'the whole earlier piece, then the whole later one');
+  assert.deepEqual(texts(h), [GREETINGS.en, ' Thanks.', ' What was the baseline?']);
+});
+
+test('after streamed pieces the stage has left synthesizing and no synthesis is counted as in flight', async () => {
+  const h = await make(); await begin(h); await until(() => h.streams.length === 2);
+  assert.ok(h.s.synthing > 0);
+  h.streams[0].push(960, 1); h.streams[0].end(); h.streams[1].push(960, 2); h.streams[1].end();
+  await until(() => !h.s.busy());
+  assert.equal(h.s.synthing, 0);
+  assert.notEqual(h.s.replyStage, 'synthesizing');
+  assert.ok(!['synthesizing'].includes(h.s.stage), h.s.stage);
+});
+
+test('an interruption during the retry backoff sends nothing, does not retry, and leaves no unhandled rejection', async () => {
+  const rejections = []; const onRej = e => rejections.push(e); process.on('unhandledRejection', onRej);
+  try {
+    let release; const gate = new Promise(r => { release = r; }); let backoff = 0;
+    const h = await make({ session: { sleep: async ms => { if (ms === 250) { backoff++; await gate; } else await settle(); } } }); await begin(h);
+    const greeting = h.sent.length;
+    h.streams[0].fail(); await until(() => backoff === 1);
+    h.s.interrupt(); release();
+    await until(() => !h.s.speaking);
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(h.sent.length, greeting, 'nothing pushed');
+    assert.equal(h.streams.filter(s => s.text === 'Thanks.').length, 1, 'no second attempt for a withdrawn reply');
+    assert.deepEqual(rejections, []);
+  } finally { process.off('unhandledRejection', onRej); }
+});
+
+test('ttsFails after a partial failure: neither counted as a failure nor reset by it', async () => {
+  const h = await make(); await begin(h); await until(() => h.streams.length === 2);
+  h.streams[0].fail(); await until(() => h.streams.filter(s => s.text === 'Thanks.').length === 2);
+  h.streams.filter(s => s.text === 'Thanks.')[1].fail(); // a whole failure: one counted
+  await until(() => h.s.ttsFails === 1);
+  h.streams[1].push(960, 2); h.streams[1].fail();
+  await until(() => named(h, 'reply_error').some(m => m.partial === 1));
+  await until(() => !h.s.busy());
+  assert.equal(h.s.ttsFails, 1);
+});
