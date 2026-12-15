@@ -111,3 +111,5 @@ Valid server story audiences are `internal` and `customer-anonymized`. Local aut
 ## Added 2026-12-15 (ATL-71 streaming speech)
 - `deploy/cloudflare-edge/src/app.js` `workersAI(env).synthesizeStream` yields the speech as it arrives; `session.js` `streamSynth` and the streaming branch of `deliver`/`say` use it only when `voice.streaming` is on (`interaction.js`, `studio.js` `audioPathChanged`); `voice-runs.js` stores `counters.streamed`. Tests: `deploy/cloudflare-edge/test/tts-stream.test.js`, `session-streaming.test.js`.
 
+## Added 2026-12-15 (ATL-73 flux-en turn engine, sandbox only)
+- `deploy/cloudflare-edge/src/app.js` `workersAI(env).openFlux` opens the Flux socket; `session.js` `chooseEngine`, `onFlux`, `fluxWatch`, `switchEngine`, `fluxLost` run it only for a sandbox draft with `turnEngine: 'flux-en'` (English, adapter present); `interaction.js` `validate` refuses it for publish; `voice-runs.js` stores `turn_engine` and `counters.flux_turns`. Tests: `deploy/cloudflare-edge/test/flux-adapter.test.js`, `flux-config.test.js`, `session-flux.test.js`.
