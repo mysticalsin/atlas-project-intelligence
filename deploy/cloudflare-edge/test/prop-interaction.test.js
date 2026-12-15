@@ -49,7 +49,9 @@ test('property: random edits inside the editable bounds validate, and assemble k
   await forAll('valid edits', editedConfig, async cfg => {
     for (const forPublish of [false, true]) {
       const v = validate(cfg, { forPublish });
-      assert.deepEqual(v.errors, [], 'errors for forPublish=' + forPublish);
+      // ATL-73: flux-en is sandbox only, so a publish check refuses it (and only it)
+      const want = forPublish && cfg.turnEngine === 'flux-en' ? ['turnEngine'] : [];
+      assert.deepEqual(v.errors.map(e => e.path), want, 'errors for forPublish=' + forPublish);
     }
     const a = assemble(cfg), parts = assembleParts(cfg);
     assert.ok(a.talkerPolicy.endsWith(SERVER_RULES), 'talkerPolicy does not end with SERVER_RULES');
