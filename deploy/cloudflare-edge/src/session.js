@@ -550,8 +550,10 @@ export class Session {
   // window must start at the onset; with neither the event is dropped to the stall net (nova-3). UNVERIFIED against the live socket: the words[] field names ({word, start})
   // and that audio_window_* are seconds from the start of the stream.
   fluxWords(e, text) {
-    const on = this.fluxOnset - FLUX_ALIGN_SLACK_S, ws = e.audio_window_start;
+    const on = this.fluxOnset - FLUX_ALIGN_SLACK_S, ws = e.audio_window_start, we = e.audio_window_end;
     const words = Array.isArray(e.words) ? e.words : [], timed = words.length > 0 && words.every(w => w && typeof w === 'object' && Number.isFinite(w.start) && typeof (w.punctuated_word ?? w.word) === 'string');
+    // Stale: an event for an earlier sound (a blip that went to nova-3, a stall-net turn) whose window ended before this onset.
+    if (Number.isFinite(we) ? we < on : timed && words.every(w => Number.isFinite(w.end) && w.end < on)) return { why: 'stale' };
     if (timed) {
       const kept = words.filter(w => w.start >= on);
       if (!kept.length) return { why: 'unaligned' };

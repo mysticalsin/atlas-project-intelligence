@@ -292,3 +292,28 @@ test('review 1: with no word times, a turn whose window began before the onset i
   g.flux.opened[0].emit(EOT('Some words here now.', { audio_window_start: null, audio_window_end: null })); await settle();
   assert.deepEqual(named(g, 'flux_ignored').map(m => m.reason), ['unaligned']);
 });
+test('review 2: an EndOfTurn for an earlier sound (its window ended before this onset) is stale: ignored, and it does not end the turn in progress', async () => {
+  const h = await make(); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  const on = h.s.fluxOnset;
+  f.emit(EOT('Yes.', { audio_window_start: on - 6, audio_window_end: on - 4 })); await settle();
+  assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['stale']);
+  assert.equal(h.calls.talker.length, talker0); assert.deepEqual(userTexts(h), []);
+  f.emit(EOT('The real answer about the baseline.', { audio_window_start: on, audio_window_end: on + 1.5 }));
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.deepEqual(userTexts(h), ['The real answer about the baseline.']);
+});
+
+test('review 2: a late EndOfTurn for a blip that went to nova-3 does not end the next turn early or duplicate its words', async () => {
+  const h = await make({ opts: { said: ['No.'] } }); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [0.1, 0.2], [1.0, 0.001]]); // a short sound: closed as a blip, later transcribed by nova-3
+  const blipAt = h.s.fluxOnset;
+  feed(h, [[2.0, 0.001], [0.6, 0.001], [1.2, 0.2], [0.4, 0.001]]); // the next turn begins
+  assert.ok(h.s.fluxOnset > blipAt + 1);
+  f.emit(EOT('No.', { audio_window_start: blipAt, audio_window_end: blipAt + 0.8 })); // Flux's late answer for the blip
+  await settle();
+  assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['stale']);
+  assert.equal(h.s.turnDetector.active, true, 'the turn in progress is still open');
+});
