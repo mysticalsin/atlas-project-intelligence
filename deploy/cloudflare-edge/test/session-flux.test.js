@@ -143,6 +143,8 @@ test('EndOfTurn with no open turn, or an empty transcript, is ignored with a flu
   f.emit(EOT('   ')); await settle();
   assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['no_turn', 'empty']);
   assert.equal(h.calls.talker.length, talker0);
+  assert.equal(h.s.turnDetector.active, false, 'review 5: an empty end of turn closes the turn as a blip');
+  feed(h, [[1.0, 0.001], [0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]); // the next turn
   f.emit(EOT('The baseline was forty minutes per ticket.'));
   await until(() => h.calls.talker.length === talker0 + 1);
   assert.deepEqual(userTexts(h), ['The baseline was forty minutes per ticket.']);
@@ -338,4 +340,21 @@ test('review 4: an active stored version with turnEngine flux-en runs classic fo
   await until(() => h.calls.talker.length >= 1);
   assert.ok(h.calls.talker[0][0].content.includes('Push gently, once, on the baseline.'), 'the stored version\'s other settings apply');
   assert.equal(flux.opened.length, 0); assert.equal(h.s.engine, 'classic'); assert.equal(named(h, 'turn_engine').length, 0);
+});
+
+test('review 5: an empty EndOfTurn closes the open turn as a blip: no transcription, no stall count, the session carries on', async () => {
+  const h = await make({ opts: { said: ['should never be used'] } }); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  f.emit(EOT('')); await settle();
+  assert.equal(h.s.turnDetector.active, false);
+  feed(h, [[FLUX_EOT_TIMEOUT_MS / 1000 + 2.0, 0.001]]); await settle(); await settle();
+  assert.equal(named(h, 'flux_stall').length, 0, 'no stall');
+  assert.equal(h.calls.stt, 0, 'nova-3 was not called'); assert.equal(h.calls.talker.length, talker0);
+  assert.equal(h.s.fluxStalls, 0); assert.ok(named(h, 'blip').length >= 1);
+  // a stale empty event must not close the turn in progress
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.4, 0.001]]);
+  f.emit(EOT('', { audio_window_start: h.s.fluxOnset - 8, audio_window_end: h.s.fluxOnset - 6 })); await settle();
+  assert.equal(h.s.turnDetector.active, true);
+  assert.equal(named(h, 'flux_ignored').at(-1).reason, 'stale');
 });

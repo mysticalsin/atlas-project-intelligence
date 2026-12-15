@@ -535,10 +535,17 @@ export class Session {
   onFlux(e) {
     if (!this.flux || this.finished || this.ending || e?.event !== 'EndOfTurn') return;
     const d = this.turnDetector, text = typeof e.transcript === 'string' ? e.transcript.trim() : '';
-    const why = !d.active ? 'no_turn' : !text ? 'empty' : this.voiced < MIN_VOICED ? 'blip' : '';
-    if (why) { this.metric('flux_ignored', { reason: why }); return; }
+    if (!d.active) { this.metric('flux_ignored', { reason: 'no_turn' }); return; }
     const got = this.fluxWords(e, text);
-    if (got.why) { this.metric('flux_ignored', { reason: got.why }); return; }
+    if (got.why === 'stale') { this.metric('flux_ignored', { reason: 'stale' }); return; }
+    if (!text) { // Flux heard no words: close the turn as a blip (no transcription, no stall), as the classic rules treat a sound with no words
+      this.metric('flux_ignored', { reason: 'empty' });
+      const endedAt = this.now() - d.quiet, pcm = d.flush();
+      this.pause = ''; this.queueTranscription(pcm, { ...this.takeUtterance(), endedBy: 'flux', endedAt, blip: true });
+      return;
+    }
+    const why = this.voiced < MIN_VOICED ? 'blip' : got.why || '';
+    if (why) { this.metric('flux_ignored', { reason: why }); return; }
     const conf = Number(e.end_of_turn_confidence);
     this.metric('flux_turn', { ms_since_quiet: Math.round(d.quiet * 1000), eot_conf: Number.isFinite(conf) ? Math.round(conf * 100) / 100 : -1, words: got.text.split(/\s+/).length, trimmed: got.trimmed });
     this.fluxTurns += 1;
