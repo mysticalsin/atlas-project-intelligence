@@ -34,6 +34,7 @@ export const BLIP_QUIET = 0.45; // such a sound is closed after this much quiet 
 const HELD_BARGE_IN_S = 0.45; // sustained speech that takes the floor while she is audible (the EnergyTurns onset rule, speech.js)
 export const BLIP_JOIN = 1.0; // ...but kept this long: speech starting again joins it (nothing lost); if none, it is transcribed when idle
 export const TTS_TIMEOUT_MS = 4000; // one phrase of synthesis; a hung provider call is a failed one (retried once, then the phrase is skipped)
+export const TTS_GAP_TIMEOUT_MS = 2500; // ATL-71: streamed speech: silence between two chunks of a piece already started (the first chunk gets TTS_TIMEOUT_MS)
 export const LLM_FIRST_TIMEOUT_MS = 10000; // no first token from the talker
 export const LLM_GAP_TIMEOUT_MS = 10000; // silence between tokens of a reply already started
 export const RETRY_BACKOFF_MS = 250;
@@ -158,7 +159,7 @@ export class Session {
   // gaps: async id => {asks, bidAlias, referenceId, projectId} | null (the verified assignee's open gap request);
   // winHint: async () => ({hint: 'quantified'|'confirmed'|null}) | null (aggregate win-loop guidance, never awaited).
   constructor({ io, ai, csrf, voice, voices = null, captureRequired = false, model, maxSeconds = MAX_SECONDS, admin = false, memory = null, speakingLimit = SPEAKING_LIMIT_S, now = () => Date.now() / 1000, sleep = ms => new Promise(r => setTimeout(r, ms)), metric = () => {}, sttTimeout = STT_TIMEOUT_MS,
-    ttsTimeout = TTS_TIMEOUT_MS, llmFirstTimeout = LLM_FIRST_TIMEOUT_MS, llmGapTimeout = LLM_GAP_TIMEOUT_MS,
+    ttsTimeout = TTS_TIMEOUT_MS, ttsGapTimeout = TTS_GAP_TIMEOUT_MS, llmFirstTimeout = LLM_FIRST_TIMEOUT_MS, llmGapTimeout = LLM_GAP_TIMEOUT_MS,
     gaps = null, winHint = null, gapTimeout = GAP_RESOLVE_MS, configVersion = 0, configSource = 'default', configHash = '', interaction = null, sandbox = false, sttModel = '', onRun = null }) {
     // ATL-66: the config the Interview Durable Object resolved at the upgrade ({version, hash, source, ms, data}), pinned for this whole session.
     // ATL-64: it is checked again here (a consultant's session accepts only what could be published: no reserved server marker, no sandbox-only
@@ -170,7 +171,7 @@ export class Session {
       else { refused = interaction; cfg = DEFAULT_V0; configVersion = 0; configSource = 'v0'; configHash = ''; }
     }
     // metric(name, numbers): timings and counts only, never transcript or project content.
-    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
+    Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, ttsGapTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
     if (sandbox) this.memory = null; // a sandbox never recalls private memory (the browser writes none either: it skips rememberInterview)
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
     this.replyStage = 'listening'; this.stageSeen = 'listening'; this.stageSince = 0; this.transcribing = 0; this.stalled = new Set(); this.synthing = 0; this.stopCode = ''; this.runDone = false;
@@ -811,6 +812,53 @@ export class Session {
     return pcm;
   }
 
+  // ATL-71: the streaming form of synth() for one piece of a reply (the switch is on and the adapter has synthesizeStream). The provider stream is
+  // consumed at once into a buffer, so a later piece synthesises ahead while an earlier one is still being sent; deliver() takes the chunks in order.
+  // ttsTimeout bounds the first chunk, ttsGapTimeout the silence between chunks. One retry, and only before the first byte: after audio has started
+  // a failure ends the piece (h.err) and the audio is never repeated. A piece that completed and is short goes into the cache like a whole one.
+  streamSynth(text, lang, gen) {
+    const voice = this.voiceFor(lang), key = lang + '|' + voice + '|' + text, t0 = this.now(), parts = [];
+    const h = { stream: true, chunks: [], ended: false, err: null, got: false, wake: null, ctl: null };
+    const poke = () => { const w = h.wake; h.wake = null; w?.(); };
+    h.next = async () => { for (;;) { if (h.chunks.length) return h.chunks.shift(); if (h.err) throw h.err; if (h.ended) return null; await new Promise(r => { h.wake = r; }); } };
+    h.cancel = () => { h.ctl?.abort(); };
+    this.streamedAny = true;
+    const run = async () => {
+      let first = 0;
+      for (let attempt = 1; ; attempt++) {
+        const ctl = h.ctl = this.track(gen); let timedOut = false, timer; const staged = gen === this.gen;
+        const arm = ms => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; if (!this.ending) this.metric('reply_timeout', { phase: 'tts' }); ctl.abort(); }, ms); };
+        if (staged) { this.synthing++; this.setStage('synthesizing'); }
+        try {
+          arm(this.ttsTimeout);
+          for await (const c of this.ai.synthesizeStream(text, voice, lang, { signal: ctl.signal })) {
+            if (!h.got) { h.got = true; first = this.now(); }
+            parts.push(c); h.chunks.push(c); poke(); arm(this.ttsGapTimeout);
+          }
+          if (timedOut) throw Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+          break;
+        } catch (e) {
+          const stale = gen !== this.gen || this.finished, failed = timedOut || !stale; // a cancel by an interruption is not the provider's failure
+          if (h.got) { if (!stale) this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', partial: 1 }); }
+          else if (attempt === 1 && !stale) {
+            this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', retry: 1 });
+            await this.sleep(RETRY_BACKOFF_MS);
+            if (gen === this.gen && !this.finished) continue;
+            this.synthFailed(); h.err = e; poke(); return;
+          }
+          if (failed) this.synthFailed();
+          h.err = e; poke(); return;
+        } finally { clearTimeout(timer); this.ctls.delete(ctl); if (staged && --this.synthing === 0 && this.replyStage === 'synthesizing') this.setStage('composing'); }
+      }
+      h.ended = true; poke(); this.ttsFails = 0; // a real provider success ends the run of failures
+      const total = parts.reduce((n, c) => n + c.length, 0);
+      if (total && text.length <= 220) { const all = new Uint8Array(total); let at = 0; for (const c of parts) { all.set(c, at); at += c.length; } cacheSet(key, all); }
+      this.metric('tts', { ms: Math.round((this.now() - t0) * 1000), first_ms: first ? Math.round((first - t0) * 1000) : 0, audio_ms: Math.round(total / 48), chars: text.length, cached: 0, streamed: 1 });
+    };
+    run().catch(e => { h.err = e; poke(); });
+    return h;
+  }
+
   // The talker's text deltas for one reply. A failure or a stall (no first token in llmFirstTimeout, or none for
   // llmGapTimeout between tokens) before any text is retried once; after some text it ends the stream quietly (st.failed) so
   // the reply finishes with what it has. A stall aborts the provider stream (the adapter cancels its reader); closing this
@@ -885,7 +933,7 @@ export class Session {
     };
     const deliver = async (sentence, synthesis, filler = false, lead = false) => {
       let pcm;
-      try { pcm = await synthesis; }
+      try { pcm = synthesis.stream ? (await synthesis.next()) ?? new Uint8Array(0) : await synthesis; } // a streamed piece: its first chunk (ATL-71)
       catch (e) { // already retried: skip this phrase. Its words go to the screen in order, marked as not voiced (never heard, never recorded as said)
         if (gen !== this.gen || this.finished) return;
         this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error' }); warn();
@@ -905,13 +953,22 @@ export class Session {
         // The measure of "answers too quick": the consultant's last sound to ATLAS's first sound (numbers only).
         if (endedAt && gen === this.gen) this.metric('reply_gap', { ms: Math.round((this.now() - endedAt) * 1000), filler: isFiller ? 1 : 0, thinking: thinking ? 1 : 0 });
       }
-      if (gen !== this.gen || this.finished) return;
+      if (gen !== this.gen || this.finished) { synthesis.cancel?.(); return; }
       // The text of exactly this piece (and any separator before it), not the next sentence's first words already streamed.
       const at = pending.indexOf(sentence), cut = at >= 0 ? at + sentence.length : pending.length, piece = pending.slice(0, cut);
       pending = pending.slice(cut);
       this.setStage('playing', true);
       if (!lead) composed++; // her composed speech, not the cached greeting or acknowledgement
-      for (let i = 0; i < pcm.length; i += CHUNK) this.push({ gen, item, bytes: pcm.subarray(i, Math.min(pcm.length, i + CHUNK)), text: i ? '' : piece, lead });
+      const send = (bytes, text) => { for (let i = 0; i < bytes.length; i += CHUNK) this.push({ gen, item, bytes: bytes.subarray(i, Math.min(bytes.length, i + CHUNK)), text: i ? '' : text, lead }); };
+      send(pcm, piece);
+      if (synthesis.stream && pcm.length) { // the rest of a streamed piece, as it arrives; a failure here (already measured) ends the piece quietly
+        for (;;) {
+          let more; try { more = await synthesis.next(); } catch { break; }
+          if (gen !== this.gen || this.finished) { synthesis.cancel(); return; }
+          if (!more) break;
+          send(more, '');
+        }
+      }
       if (filler) this.fillerMs[item] = (this.fillerMs[item] || 0) + pcm.length / 48; // the acknowledgement's own audio, not counted as her reply
     };
     // Pipelined: a piece is synthesised as soon as its text is complete, while the piece before it is still being
@@ -921,7 +978,9 @@ export class Session {
     const say = async piece => {
       const text = speakable(piece); // markup is never voiced; the screen keeps it
       if (!text) return; // nothing to say: its text goes out with the next piece (or release())
-      const synthesis = this.synth(text, lang, true, gen); synthesis.catch(() => {}); // a failure surfaces where it is delivered
+      const streamIt = this.streaming && typeof this.ai.synthesizeStream === 'function' && !(text.length <= 220 && PCM_CACHE.has(lang + '|' + this.voiceFor(lang) + '|' + text)); // ATL-71: a cached piece plays as today
+      const synthesis = streamIt ? this.streamSynth(text, lang, gen) : this.synth(text, lang, true, gen);
+      if (!streamIt) synthesis.catch(() => {}); // a failure surfaces where it is delivered
       chain = chain.then(() => deliver(piece, synthesis)); chain.catch(() => {});
       inflight.push(chain);
       while (inflight.length >= SYNTH_AHEAD) await inflight.shift();
