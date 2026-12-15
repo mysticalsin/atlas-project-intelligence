@@ -174,6 +174,7 @@ export class Session {
     Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, ttsGapTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
     if (sandbox) this.memory = null; // a sandbox never recalls private memory (the browser writes none either: it skips rememberInterview)
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
+    this.streamedAny = false; // ATL-71: set once a piece of this run is synthesised through the stream
     this.replyStage = 'listening'; this.stageSeen = 'listening'; this.stageSince = 0; this.transcribing = 0; this.stalled = new Set(); this.synthing = 0; this.stopCode = ''; this.runDone = false;
     this.tallies = { barge_ins: 0, withdrawals: 0, echo_ignored: 0, stt_error: 0, reply_error: 0, reply_timeout: 0, underruns: 0, ack_timeout: 0, language_switches: 0, rate_limited: 0, stalls: {} };
     this.gapMs = []; this.firstAudioMs = [];
@@ -579,7 +580,7 @@ export class Session {
       const summary = { sid: this.affinity, config_version: this.configVersion, config_source: this.configSource, config_hash: this.configHash, sandbox: this.sandbox ? 1 : 0, mode: this.mode,
         stt_model: this.sttModel, tts_voice: this.voiceFor(this.spoken()), talker_model: this.model, duration_s: this.startedAt ? Math.max(0, Math.round(this.now() - this.startedAt)) : 0,
         end_reason: reason, stop_code: this.stopCode, p50_gap_ms: pct(this.gapMs, 0.5), p95_gap_ms: pct(this.gapMs, 0.95), p50_first_audio_ms: pct(this.firstAudioMs, 0.5),
-        counters: { turns: this.turns, replies: this.replies, ...this.tallies, stalls: { ...this.tallies.stalls } } };
+        counters: { turns: this.turns, replies: this.replies, streamed: this.streamedAny ? 1 : 0, ...this.tallies, stalls: { ...this.tallies.stalls } } };
       Promise.resolve(this.onRun(summary)).catch(() => {});
     } catch { /* observability never breaks an end */ }
   }

@@ -173,3 +173,10 @@ test('metrics: a streamed piece reports first_ms and streamed:1 on its tts metri
   for (const m of streamed) { assert.ok(Number.isFinite(m.first_ms) && m.first_ms <= m.ms, JSON.stringify(m)); assert.equal(m.cached, 0); }
   assert.equal(streamed[0].audio_ms, 100);
 });
+test('run summary: counters.streamed is 1 when a piece was streamed, 0 when the run did not stream', async () => {
+  const on = await make(); await begin(on); on.streams[0].end(); on.streams[1].end(); await until(() => !on.s.busy()); await on.s.end(true, 'client_end');
+  assert.equal(on.runs[0].counters.streamed, 1);
+  clearPcmCache();
+  const off = await make({ on: false }); await off.s.onText(START()); await until(() => !off.s.busy()); await off.s.end(true, 'client_end');
+  assert.equal(off.runs[0].counters.streamed, 0);
+});

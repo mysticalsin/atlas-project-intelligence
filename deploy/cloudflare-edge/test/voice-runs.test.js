@@ -152,3 +152,9 @@ test('ATL-66: the sources the resolver reports (published, last-known-good, v0) 
   for (const src of ['published', 'last-known-good', 'v0', 'draft', 'hacker']) runs.insertRun(lib, system(), summary({ config_source: src }));
   assert.deepEqual(lib.rows('SELECT config_source FROM voice_runs ORDER BY rowid').map(r => r.config_source), ['published', 'last-known-good', 'v0', 'draft', 'default']);
 });
+
+test('ATL-71: counters.streamed is stored as 0 or 1 (did the run stream its speech), so Voice health can compare first-audio times', () => {
+  const lib = fresh();
+  for (const streamed of [1, 0, 7, 'yes', undefined]) runs.insertRun(lib, system(), summary({ counters: { turns: 1, replies: 1, ...(streamed === undefined ? {} : { streamed }) } }));
+  assert.deepEqual(lib.rows('SELECT counters FROM voice_runs ORDER BY rowid').map(r => JSON.parse(r.counters).streamed), [1, 0, 0, 0, 0]);
+});
