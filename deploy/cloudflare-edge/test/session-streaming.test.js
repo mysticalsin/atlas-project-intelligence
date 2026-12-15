@@ -180,3 +180,9 @@ test('run summary: counters.streamed is 1 when a piece was streamed, 0 when the 
   const off = await make({ on: false }); await off.s.onText(START()); await until(() => !off.s.busy()); await off.s.end(true, 'client_end');
   assert.equal(off.runs[0].counters.streamed, 0);
 });
+
+test('run summary: counters.streamed is the session\'s own flag; a tally of the same name cannot overwrite it', async () => {
+  const h = await make({ on: false }); await h.s.onText(START()); await until(() => !h.s.busy());
+  h.s.tallies.streamed = 99; await h.s.end(true, 'client_end');
+  assert.equal(h.runs[0].counters.streamed, 0);
+});
