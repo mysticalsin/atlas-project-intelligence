@@ -848,7 +848,7 @@ export class Session {
             if (gen === this.gen && !this.finished) continue;
             this.synthFailed(); h.err = e; poke(); return;
           }
-          if (failed) this.synthFailed();
+          if (failed && !h.got) this.synthFailed(); // a clipped piece (audio was heard) is not a failed one; it already reports reply_error partial:1
           h.err = e; poke(); return;
         } finally { clearTimeout(timer); this.ctls.delete(ctl); if (staged && --this.synthing === 0 && this.replyStage === 'synthesizing') this.setStage('composing'); }
       }

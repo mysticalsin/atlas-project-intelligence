@@ -8,6 +8,7 @@ import { GREETINGS, FILLERS } from '../src/languages.js';
 const spoken = calls => calls.tts.filter(t => !FILLERS.en.includes(t));
 import { START, interaction, until, harness } from './interaction-harness.js';
 
+const waitFor = async (cond, ms = 3000) => { const end = Date.now() + ms; while (!cond() && Date.now() < end) await new Promise(r => setTimeout(r, 5)); assert.ok(cond(), 'condition not reached'); }; // real time, for the gap timeout
 const settle = () => new Promise(r => setImmediate(r));
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const ON = () => interaction(c => { c.voice.streaming = true; });
@@ -199,4 +200,19 @@ test('a retried piece is timed from its successful attempt, and its tts metric s
   assert.equal(m.retry, 1);
   assert.equal(m.first_ms, 250); assert.equal(m.ms, 500);
   assert.equal(named(h, 'tts').filter(x => x.retry).length, 1, 'only the retried piece carries it');
+});
+
+test('partial failures (audio was heard) do not count toward the voice-unavailable limit, however many in a row', async () => {
+  const talk = async function* () { for (const d of ['Thanks. ', 'What was the baseline for triage time before the rollout began in the three regions? ', 'And how did you measure the same thing again once the new process was in place?']) yield d; };
+  const h = await make({ session: { ttsTimeout: 5000, ttsGapTimeout: 20 }, ai: { chatStream: talk } }); await h.s.onText(START());
+  for (let i = 0; i < 3; i++) { // each piece: some audio, then silence past the gap timeout
+    await waitFor(() => h.streams.length > i); const st = h.streams[i];
+    st.push(960, i + 1); await waitFor(() => st.signal.aborted);
+  }
+  await waitFor(() => named(h, 'reply_error').filter(m => m.partial === 1).length === 3);
+  await waitFor(() => !h.s.busy());
+  assert.equal(h.streams.length, 3);
+  assert.ok(h.events.every(e => !(e.type === 'error' || e.code === 'voice-unavailable')), JSON.stringify(h.events.filter(e => e.type === 'error')));
+  assert.equal(h.s.finished, false);
+  assert.equal(h.s.ttsFails, 0, 'a clipped piece is not a failed one');
 });
