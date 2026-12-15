@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { clearPcmCache, FLUX_EOT_TIMEOUT_MS } from '../src/session.js';
 import { TALKER_ALLOWLIST, hashConfig, DEFAULT_V0 } from '../src/interaction.js';
+import { to16k } from '../src/speech.js';
 import { PROJECT, clone, until, harness, frames } from './interaction-harness.js';
 
 const START_SB = (extra = {}) => JSON.stringify({ type: 'start', consent: true, csrf: 'tok', voice: 'atlas', capture: true, memory: false, ...extra });
@@ -97,14 +98,23 @@ const EOT = (transcript, extra = {}) => ({ event: 'EndOfTurn', turn_index: 0, tr
 const userTexts = h => h.events.filter(e => e.type === 'user_text').map(e => e.text);
 const feed = (h, segs) => { for (const f of frames(segs)) { h.tick(); h.s.onBinary(f); } };
 
-test('every accepted frame goes to Flux resampled to 16 kHz (2/3 the bytes), the agent speaking or not', async () => {
+test('every accepted frame goes to Flux resampled to 16 kHz (about 2/3 the bytes), the agent speaking or not', async () => {
   const h = await make(); await begin(h);
-  const f = h.flux.opened[0];
-  feed(h, [[0.2, 0.001]]); // frames of 960 bytes at 24 kHz
-  assert.equal(f.sent.length, 10);
-  assert.ok(f.sent.every(b => b instanceof Uint8Array && b.length === 640), '16 kHz: 640 bytes per 960');
-  feed(h, [[0.6, 0.2]]); // speech while the greeting may still be playing
-  assert.equal(f.sent.length, 40);
+  const f = h.flux.opened[0], total = () => f.sent.reduce((n, b) => n + b.length, 0);
+  feed(h, [[0.2, 0.001]]); // 10 frames of 960 bytes at 24 kHz = 9600 bytes
+  assert.ok(f.sent.every(b => b instanceof Uint8Array && b.length % 2 === 0));
+  assert.ok(total() <= 6400 && total() >= 6400 - 100, 'about 2/3 of 9600, less the filter lead: ' + total());
+  feed(h, [[0.6, 0.2]]);
+  assert.ok(total() <= 25600 && total() >= 25600 - 100, 'and on through speech: ' + total());
+});
+
+test('review 3: the resampled stream is continuous across frames (one downsampler per socket): equal to resampling the whole microphone stream at once', async () => {
+  const h = await make(); await begin(h);
+  const f = h.flux.opened[0], input = frames([[0.5, 0.3]]); // one continuous 180 Hz sine, cut into 20 ms frames
+  for (const fr of input) { h.tick(); h.s.onBinary(fr); }
+  const whole = new Uint8Array(input.length * 960); input.forEach((fr, i) => whole.set(fr, i * 960));
+  const sent = new Uint8Array(f.sent.reduce((n, b) => n + b.length, 0)); let at = 0; for (const b of f.sent) { sent.set(b, at); at += b.length; }
+  assert.deepEqual([...sent], [...to16k(whole).subarray(0, sent.length)], 'no click at a 20 ms join');
 });
 
 test('EndOfTurn ends an open turn: its transcript is the turn (no nova-3 call) and the reply follows', async () => {

@@ -5,7 +5,8 @@ import { TALKER_POLICY, OPENING, HISTORY, TOPICS, ADMIN_NOTE, SPEAKING_LIMIT_S, 
   GAP_LIMIT_S, GAP_SPEAKING_S, GAP_WRAP_S, GAP_MAX, GAP_OPENING, WIN_HINTS } from './policy.generated.js';
 import { gapSystemBlock, gapNotes, gapStatus, gapGuidance, timePlan } from './gap-policy.js';
 import { Analyst, InterviewLedger } from './ledger.js';
-import { EnergyTurns, isEcho, Phrases, speakable, to16k } from './speech.js';
+import { EnergyTurns, isEcho, Phrases, speakable } from './speech.js';
+import { makeDownsampler } from './s2s-engines.js';
 import { EndMarker, parseReport, reportMessages } from './report.js';
 import { initialPlayback, playbackTransition, echoable, isPlaying, ECHO_WINDOW } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
@@ -175,7 +176,7 @@ export class Session {
     }
     // metric(name, numbers): timings and counts only, never transcript or project content.
     Object.assign(this, { io, ai, csrf, voice, voices: voices || [voice], captureRequired, model, maxSeconds, admin, speakingLimit, now, sleep, metric, memory, sttTimeout, ttsTimeout, ttsGapTimeout, llmFirstTimeout, llmGapTimeout, gaps, winHint, gapTimeout, configVersion, configSource, configHash, sandbox: !!sandbox, sandboxDraft: sandbox && cfg && configSource === 'draft' ? String(interaction.draft || '') : '', sttModel, onRun });
-    this.fluxTimeout = fluxTimeout; this.flux = null; this.engine = 'classic'; this.engineSwitched = false; this.fluxStalls = 0; this.fluxTurns = 0; this.fluxBytes = 0; this.fluxOnset = 0; // ATL-73
+    this.fluxTimeout = fluxTimeout; this.flux = null; this.engine = 'classic'; this.engineSwitched = false; this.fluxStalls = 0; this.fluxTurns = 0; this.fluxBytes = 0; this.fluxOnset = 0; this.fluxDown = null; // ATL-73
     if (sandbox) this.memory = null; // a sandbox never recalls private memory (the browser writes none either: it skips rememberInterview)
     // Every metric line carries sid (the random affinity id, not an identity) and cv (the interaction config version); the same calls feed the run summary.
     this.streamedAny = false; // ATL-71: set once a piece of this run is synthesised through the stream
@@ -297,7 +298,7 @@ export class Session {
     if (!bytes.length || bytes.length % 2 || bytes.length > 3840) return this.fail('Invalid PCM frame', 'voice-contract', 'invalid_frame');
     this.bytesIn += bytes.length; this.lastInput = this.now();
     if (this.bytesIn > (this.lastInput - this.startedAt + 3) * 48000) return this.fail('Audio exceeds realtime input budget', 'voice-contract', 'frame_budget');
-    if (this.flux) { this.fluxBytes += bytes.length; this.flux.send(to16k(bytes)); } // ATL-73: Flux needs the continuous stream, the agent speaking or not (fluxBytes: its audio clock)
+    if (this.flux) { this.fluxBytes += bytes.length; const out = this.fluxDown(bytes); if (out.length) this.flux.send(out); } // ATL-73: Flux needs the continuous stream, the agent speaking or not (fluxBytes: its audio clock)
     const audible = this.audible();
     const [started, utterance] = this.turnDetector.feed(bytes, audible);
     const d = this.turnDetector;
@@ -523,7 +524,8 @@ export class Session {
     finally { clearTimeout(timer); }
     if (!f) { this.metric('turn_engine', { engine: 'classic' }); this.switchEngine(reason); return; }
     if (this.phase !== 'resolving') { f.close?.(); return; } // closed while opening
-    this.flux = f; this.engine = 'flux-en'; f.onEvent(e => this.onFlux(e)); f.onClose(r => this.fluxLost(r));
+    this.flux = f; this.engine = 'flux-en'; this.fluxDown = makeDownsampler(); // one per socket: it keeps the filter history across frames (no click at a seam)
+    f.onEvent(e => this.onFlux(e)); f.onClose(r => this.fluxLost(r));
     this.turnDetector.endSilence = Infinity; // Flux, not the silence timer, ends a turn (the detector still finds onsets and keeps the buffer)
     this.metric('turn_engine', { engine: 'flux-en' });
   }
