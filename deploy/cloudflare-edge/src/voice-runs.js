@@ -40,8 +40,8 @@ const tenantOf = user => String(user.tenant || '').trim().toLowerCase();
 function countersOf(raw, engine) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, out = {};
   for (const k of COUNTERS) out[k] = int(src[k], 1e9) ?? 0;
-  out.flux_turns = int(src.flux_turns, 1e9) ?? 0; // ATL-73: turns the Flux engine ended
-  out.turn_engine = pick(engine, TURN_ENGINES, 'classic'); // ATL-73: kept with the counters (no new column)
+  const turnEngine = pick(engine, TURN_ENGINES, 'classic');
+  if (turnEngine !== 'classic') { out.turn_engine = turnEngine; out.flux_turns = int(src.flux_turns, 1e9) ?? 0; } // ATL-73: only a run that wanted Flux (kept with the counters, no new column); production rows are as before
   out.streamed = src.streamed === 1 ? 1 : 0; // ATL-71: did this run stream its speech (0 or 1)
   out.stalls = {};
   const stalls = src.stalls && typeof src.stalls === 'object' && !Array.isArray(src.stalls) ? src.stalls : {};

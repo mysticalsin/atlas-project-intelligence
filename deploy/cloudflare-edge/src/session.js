@@ -590,7 +590,7 @@ export class Session {
     const f = this.flux; this.flux = null; f?.close?.();
     this.turnDetector.endSilence = this.timing.thinkingPause;
     if (this.engineSwitched) return;
-    this.engineSwitched = true; this.engine = this.engine === 'flux-en' ? 'flux-en>classic' : 'classic';
+    this.engineSwitched = true; this.engine = 'flux-en>classic'; // Flux was wanted (it ran, or it never opened): the reason stays in the switch metric
     this.metric('turn_engine_switch', { from: 'flux-en', to: 'classic', reason });
   }
 

@@ -226,7 +226,7 @@ test('opening fails: classic from the start, one switch metric open_failed, the 
   const h = await make({ flux: fakeFlux({ fail: new Error('no flux today') }) }); await begin(h);
   assert.deepEqual(switches(h), ['open_failed']);
   assert.deepEqual(named(h, 'turn_engine').map(m => m.engine), ['classic']);
-  assert.equal(h.s.engine, 'classic');
+  assert.equal(h.s.engine, 'flux-en>classic');
   feed(h, [[0.6, 0.001], [1.2, 0.2], [1.6, 0.001]]);
   await until(() => userTexts(h).length === 1); // classic works
 });
@@ -262,8 +262,11 @@ test('run summary: turn_engine and counters.flux_turns for a Flux run, a Flux ru
   const classic = await make({ edit: null }); await READY(classic); await classic.s.end(false, 'client_end');
   assert.equal(classic.runs[0].turn_engine, 'classic'); assert.equal(classic.runs[0].counters.flux_turns, 0);
 
+  // Flux requested but never ran (open failed, not English, no adapter): the summary says so, the switch metric keeps the reason
   const failed = await make({ flux: fakeFlux({ fail: new Error('x') }) }); await begin(failed); await failed.s.end(false, 'client_end');
-  assert.equal(failed.runs[0].turn_engine, 'classic');
+  assert.equal(failed.runs[0].turn_engine, 'flux-en>classic');
+  const es = await make(); await begin(es, { language: 'es' }); await es.s.end(false, 'client_end');
+  assert.equal(es.runs[0].turn_engine, 'flux-en>classic'); assert.deepEqual(switches(es), ['language']);
 });
 
 test('run summary: flux_turns is the session\'s own count, not a tally a metric name could bump', async () => {
