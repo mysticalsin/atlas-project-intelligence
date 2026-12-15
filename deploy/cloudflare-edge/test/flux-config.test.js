@@ -5,8 +5,8 @@ import { validate, DEFAULT_V0 } from '../src/interaction.js';
 
 const flux = () => { const c = JSON.parse(JSON.stringify(DEFAULT_V0)); c.turnEngine = 'flux-en'; return c; };
 
-test('publish refuses turnEngine flux-en and names why', () => {
-  const r = validate(flux(), { forPublish: true });
+test('publishing refuses turnEngine flux-en and names why', () => {
+  const r = validate(flux(), { forPublish: true, publishing: true });
   const e = r.errors.find(x => x.path === 'turnEngine');
   assert.ok(e, 'an error on turnEngine');
   assert.match(e.msg, /sandbox only until the ATL-61 numbers decide production/);
@@ -20,4 +20,10 @@ test('a draft with flux-en validates: no error, the existing warning stays', () 
 
 test('classic publishes as before', () => {
   assert.deepEqual(validate(DEFAULT_V0, { forPublish: true }).errors, []);
+});
+
+test('review 4: the runtime check (forPublish without publishing) accepts a stored flux-en config with a warning; only the publish act refuses it', () => {
+  const r = validate(flux(), { forPublish: true });
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some(w => w.path === 'turnEngine'));
 });

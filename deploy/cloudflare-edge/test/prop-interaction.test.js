@@ -48,7 +48,7 @@ test('baseline: the shipped default is valid for publishing', () => {
 test('property: random edits inside the editable bounds validate, and assemble keeps SERVER RULES last and byte-identical', async () => {
   await forAll('valid edits', editedConfig, async cfg => {
     for (const forPublish of [false, true]) {
-      const v = validate(cfg, { forPublish });
+      const v = validate(cfg, { forPublish, publishing: forPublish });
       // ATL-73: flux-en is sandbox only, so a publish check refuses it (and only it)
       const want = forPublish && cfg.turnEngine === 'flux-en' ? ['turnEngine'] : [];
       assert.deepEqual(v.errors.map(e => e.path), want, 'errors for forPublish=' + forPublish);

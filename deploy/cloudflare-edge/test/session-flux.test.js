@@ -327,3 +327,15 @@ test('review 2: a late EndOfTurn for a blip that went to nova-3 does not end the
   assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['stale']);
   assert.equal(h.s.turnDetector.active, true, 'the turn in progress is still open');
 });
+
+test('review 4: an active stored version with turnEngine flux-en runs classic for a consultant with the config\'s other settings applied (not v0)', async () => {
+  const flux = fakeFlux();
+  const ix = await draftIx(c => { c.turnEngine = 'flux-en'; c.persona.challenge = 'Push gently, once, on the baseline.'; }, 'published'); ix.version = 3; delete ix.draft;
+  const h = harness({ session: { interaction: ix, sandbox: false, admin: false } }, { openFlux: flux.openFlux });
+  assert.equal(h.s.configSource, 'published'); assert.equal(h.s.configVersion, 3);
+  assert.equal(named(h, 'interaction_rejected').length, 0);
+  await h.s.onText(JSON.stringify({ type: 'start', consent: true, csrf: 'tok', project: PROJECT, voice: 'atlas', capture: true, memory: false }));
+  await until(() => h.calls.talker.length >= 1);
+  assert.ok(h.calls.talker[0][0].content.includes('Push gently, once, on the baseline.'), 'the stored version\'s other settings apply');
+  assert.equal(flux.opened.length, 0); assert.equal(h.s.engine, 'classic'); assert.equal(named(h, 'turn_engine').length, 0);
+});

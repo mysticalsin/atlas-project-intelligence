@@ -175,7 +175,7 @@ test('voices, talker and modes must be on the allowlists; forPublish refuses san
   assert.ok(paths(validate(c, { forPublish: true })).includes('talker.model'));
   const llama = edit(x => { x.talker.model = '@cf/meta/llama-3.3-70b-instruct-fp8-fast'; });
   assert.deepEqual(validate(llama, { forPublish: true }).errors, []);
-  assert.deepEqual(paths(validate(edit(x => { x.turnEngine = 'flux-en'; }), { forPublish: true })), ['turnEngine'], 'ATL-73: flux-en is sandbox only'); // paths() is the error paths
+  assert.deepEqual(paths(validate(edit(x => { x.turnEngine = 'flux-en'; }), { forPublish: true, publishing: true })), ['turnEngine'], 'ATL-73: flux-en is sandbox only'); // paths() is the error paths
   const deepseek = edit(x => { x.talker.model = '@cf/deepseek-ai/deepseek-v4.1-flash-1017'; });
   assert.deepEqual(validate(deepseek).errors, []); assert.ok(paths(validate(deepseek, { forPublish: true })).includes('talker.model'));
 });
