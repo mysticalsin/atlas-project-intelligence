@@ -86,7 +86,7 @@ test('a second failure before any audio skips the piece: its words are shown unv
   h.streams.find(s => s.text.startsWith('What')).end();
 });
 
-test('a failure after audio started ends the piece quietly: no repeat, a partial metric, the reply goes on', async () => {
+test('a failure after audio started ends the piece: no repeat, a partial metric, a cut-short warning, the piece marked cut off in history, the reply goes on', async () => {
   const h = await make(); await begin(h);
   const greeting = h.sent.length;
   h.streams[0].push(960, 1); await until(() => h.sent.length === greeting + 1);
@@ -97,7 +97,11 @@ test('a failure after audio started ends the piece quietly: no repeat, a partial
   await until(() => !h.s.busy());
   assert.equal(h.streams.filter(s => s.text === 'Thanks.').length, 1, 'never synthesised again');
   assert.deepEqual(h.sent.slice(greeting), [[960, 1], [960, 2]]);
-    assert.ok(h.events.every(e => e.type !== 'quality_warning'), 'quiet: no warning for the consultant');
+  assert.equal(h.events.filter(e => e.type === 'quality_warning').length, 1, 'the consultant is told the reply was cut short');
+  assert.match(h.events.find(e => e.type === 'quality_warning').message, /cut short/);
+  const said = h.s.history.filter(m => m.role === 'assistant').at(-1).content; // never recorded as said: the clipped piece carries the cut marker, the whole piece is not history
+  assert.ok(said.includes('Thanks. [cut off]'), said);
+  assert.ok(!said.includes('Thanks. What'), 'no unmarked run-on of the cut piece into the next');
 });
 
 test('a gap between chunks longer than the gap timeout ends the piece quietly and aborts the provider stream', async () => {

@@ -819,7 +819,7 @@ export class Session {
   // a failure ends the piece (h.err) and the audio is never repeated. A piece that completed and is short goes into the cache like a whole one.
   streamSynth(text, lang, gen) {
     const voice = this.voiceFor(lang), key = lang + '|' + voice + '|' + text, t0 = this.now(), parts = [];
-    const h = { stream: true, chunks: [], ended: false, err: null, got: false, wake: null, ctl: null };
+    const h = { stream: true, chunks: [], ended: false, err: null, partial: false, got: false, wake: null, ctl: null };
     const poke = () => { const w = h.wake; h.wake = null; w?.(); };
     h.next = async () => { for (;;) { if (h.chunks.length) return h.chunks.shift(); if (h.err) throw h.err; if (h.ended) return null; await new Promise(r => { h.wake = r; }); } };
     h.cancel = () => { h.ctl?.abort(); };
@@ -841,7 +841,7 @@ export class Session {
           break;
         } catch (e) {
           const stale = gen !== this.gen || this.finished, failed = timedOut || !stale; // a cancel by an interruption is not the provider's failure
-          if (h.got) { if (!stale) this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', partial: 1 }); }
+          if (h.got) { if (!stale) { h.partial = true; this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', partial: 1 }); } } // deliver() marks the unvoiced rest as cut off
           else if (attempt === 1 && !stale) {
             this.metric('reply_error', { phase: 'tts', code: errorCode(e), name: e?.name || 'Error', retry: 1 });
             await this.sleep(RETRY_BACKOFF_MS);
@@ -912,7 +912,7 @@ export class Session {
 
   async speak(item, gen, instruction, prefix = '', isFiller = false, notBefore = 0, endedAt = 0, thinking = false) {
     let said = '', interrupted = true, firstText = 0, firstAudio = 0, voiceFailed = false, warned = false, composed = 0;
-    const skipped = []; // phrases that were shown but never voiced (their synthesis failed)
+    const skipped = [], clipped = []; // phrases that were shown but never voiced (their synthesis failed); streamed phrases whose audio broke off after it began
     const lang = this.spoken(); // one voice per reply, even if the consultant switches mid-reply
     const marker = new EndMarker(); // the talker's end-of-interview token is never spoken or shown
     const t0 = this.now();
@@ -965,7 +965,7 @@ export class Session {
       send(pcm, piece);
       if (synthesis.stream && pcm.length) { // the rest of a streamed piece, as it arrives; a failure here (already measured) ends the piece quietly
         for (;;) {
-          let more; try { more = await synthesis.next(); } catch { break; }
+          let more; try { more = await synthesis.next(); } catch { if (synthesis.partial && gen === this.gen && !this.finished) { warn('cut'); clipped.push(sentence); } break; } // the words were shown with the first chunk, the rest was never voiced: say so
           if (gen !== this.gen || this.finished) { synthesis.cancel(); return; }
           if (!more) break;
           send(more, '');
@@ -1040,6 +1040,7 @@ export class Session {
       if (gen === this.gen && ['composing', 'synthesizing', 'waiting_floor', 'playing'].includes(this.replyStage)) this.setStage('listening');
       let text = said.trim();
       for (const sk of skipped) { const w = sk.trim(), i = w ? text.indexOf(w) : -1; if (i >= 0) text = text.slice(0, i + w.length) + ' [shown on screen, not voiced]' + text.slice(i + w.length); }
+      for (const sk of clipped) { const w = sk.trim(), i = w ? text.indexOf(w) : -1; if (i >= 0) text = text.slice(0, i + w.length) + ' [cut off]' + text.slice(i + w.length); }
       if (text && !this.discarded.has(item) && !this.recorded.has(item)) {
         // Stopped by anything other than interrupt()/withdraw()/end() (e.g. a voice failure): only what was voiced counts.
         const content = interrupted ? (this.live?.item === item ? this.live.text.trim() : '') && this.live.text.trim() + ' [cut off]' : text;
