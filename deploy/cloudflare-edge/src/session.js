@@ -641,9 +641,9 @@ export class Session {
     try {
       const pct = (list, q) => { if (!list.length) return null; const a = [...list].sort((x, y) => x - y); return Math.round(a[Math.max(0, Math.ceil(q * a.length) - 1)]); };
       const summary = { sid: this.affinity, config_version: this.configVersion, config_source: this.configSource, config_hash: this.configHash, sandbox: this.sandbox ? 1 : 0, mode: this.mode,
-        stt_model: this.sttModel, tts_voice: this.voiceFor(this.spoken()), talker_model: this.model, duration_s: this.startedAt ? Math.max(0, Math.round(this.now() - this.startedAt)) : 0,
+        stt_model: this.sttModel, turn_engine: this.engine, tts_voice: this.voiceFor(this.spoken()), talker_model: this.model, duration_s: this.startedAt ? Math.max(0, Math.round(this.now() - this.startedAt)) : 0,
         end_reason: reason, stop_code: this.stopCode, p50_gap_ms: pct(this.gapMs, 0.5), p95_gap_ms: pct(this.gapMs, 0.95), p50_first_audio_ms: pct(this.firstAudioMs, 0.5),
-        counters: { turns: this.turns, replies: this.replies, ...this.tallies, streamed: this.streamedAny ? 1 : 0, stalls: { ...this.tallies.stalls } } };
+        counters: { turns: this.turns, replies: this.replies, ...this.tallies, streamed: this.streamedAny ? 1 : 0, flux_turns: this.fluxTurns, stalls: { ...this.tallies.stalls } } };
       Promise.resolve(this.onRun(summary)).catch(() => {});
     } catch { /* observability never breaks an end */ }
   }

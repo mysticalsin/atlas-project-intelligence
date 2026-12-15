@@ -26,6 +26,7 @@ function fakeFlux({ fail = null, hang = false } = {}) {
   return { openFlux, opened };
 }
 async function make({ edit = FLUX, sandbox = true, flux = fakeFlux(), noAdapter = false, source = 'draft', session = {}, opts = {} } = {}) {
+  clearPcmCache(); // a second session in one test must synthesise its own greeting
   const ix = await draftIx(edit, source);
   const h = harness({ ...opts, session: { interaction: ix, sandbox, admin: false, ...session } }, noAdapter ? {} : { openFlux: flux.openFlux });
   return { ...h, flux };
@@ -230,4 +231,29 @@ test('the session end closes the Flux socket', async () => {
   await h.s.end(false);
   assert.equal(h.flux.opened[0].closed, true);
   assert.deepEqual(switches(h), []);
+});
+
+// ---- step 6: the run summary -------------------------------------------------------------------------------------------------------
+test('run summary: turn_engine and counters.flux_turns for a Flux run, a Flux run that fell back, and a classic run', async () => {
+  const on = await make(); await READY(on);
+  feed(on, [[0.6, 0.001], [1.2, 0.2], [0.4, 0.001]]); on.flux.opened[0].emit(EOT('We cut triage time by about 40% after the rollout.'));
+  await until(() => userTexts(on).length === 1);
+  await on.s.end(true, 'client_end');
+  assert.equal(on.runs[0].turn_engine, 'flux-en'); assert.equal(on.runs[0].counters.flux_turns, 1);
+
+  const fell = await make(); await READY(fell);
+  fell.flux.opened[0].drop('error'); await fell.s.end(false, 'client_end');
+  assert.equal(fell.runs[0].turn_engine, 'flux-en>classic'); assert.equal(fell.runs[0].counters.flux_turns, 0);
+
+  const classic = await make({ edit: null }); await READY(classic); await classic.s.end(false, 'client_end');
+  assert.equal(classic.runs[0].turn_engine, 'classic'); assert.equal(classic.runs[0].counters.flux_turns, 0);
+
+  const failed = await make({ flux: fakeFlux({ fail: new Error('x') }) }); await begin(failed); await failed.s.end(false, 'client_end');
+  assert.equal(failed.runs[0].turn_engine, 'classic');
+});
+
+test('run summary: flux_turns is the session\'s own count, not a tally a metric name could bump', async () => {
+  const h = await make({ edit: null }); await READY(h);
+  h.s.tallies.flux_turns = 99; await h.s.end(false, 'client_end');
+  assert.equal(h.runs[0].counters.flux_turns, 0);
 });

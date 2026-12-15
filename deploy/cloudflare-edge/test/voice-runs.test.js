@@ -158,3 +158,11 @@ test('ATL-71: counters.streamed is stored as 0 or 1 (did the run stream its spee
   for (const streamed of [1, 0, 7, 'yes', undefined]) runs.insertRun(lib, system(), summary({ counters: { turns: 1, replies: 1, ...(streamed === undefined ? {} : { streamed }) } }));
   assert.deepEqual(lib.rows('SELECT counters FROM voice_runs ORDER BY rowid').map(r => JSON.parse(r.counters).streamed), [1, 0, 0, 0, 0]);
 });
+
+test('ATL-73: turn_engine (one of three labels, else classic) and counters.flux_turns are stored for the run', () => {
+  const lib = fresh();
+  for (const [turn_engine, flux_turns] of [['flux-en', 4], ['flux-en>classic', 2], ['classic', 0], ['hacker', 9], [undefined, undefined]]) runs.insertRun(lib, system(), summary({ turn_engine, counters: { turns: 1, replies: 1, ...(flux_turns === undefined ? {} : { flux_turns }) } }));
+  const rows = lib.rows('SELECT counters FROM voice_runs ORDER BY rowid').map(r => JSON.parse(r.counters));
+  assert.deepEqual(rows.map(r => r.turn_engine), ['flux-en', 'flux-en>classic', 'classic', 'classic', 'classic']);
+  assert.deepEqual(rows.map(r => r.flux_turns), [4, 2, 0, 9, 0]);
+});

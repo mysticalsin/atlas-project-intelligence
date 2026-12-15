@@ -15,6 +15,7 @@ export const CLEAN_REASONS = Object.freeze(['client_end', 'client_discard', 'wra
 const STOP_CODES = ['voice-contract', 'voice-unavailable', 'voice-failed'], SOURCES = ['default', 'published', 'last-known-good', 'v0', 'draft'], MODES = ['full', 'gap'];
 const STAGES = ['listening', 'transcribing', 'composing', 'synthesizing', 'waiting_floor', 'playing', 'wrapping'];
 const COUNTERS = ['turns', 'replies', 'barge_ins', 'withdrawals', 'echo_ignored', 'stt_error', 'reply_error', 'reply_timeout', 'underruns', 'ack_timeout', 'language_switches', 'rate_limited'];
+const TURN_ENGINES = ['classic', 'flux-en', 'flux-en>classic'];
 const LABEL = /^[A-Za-z0-9@._:\/-]{1,80}$/, HASH = /^[0-9a-f]{64}$/;
 
 const ensured = new WeakSet();
@@ -36,9 +37,11 @@ const pick = (v, list, fallback) => (list.includes(v) ? v : fallback);
 const label = v => (typeof v === 'string' && LABEL.test(v) ? v : '');
 const tenantOf = user => String(user.tenant || '').trim().toLowerCase();
 
-function countersOf(raw) {
+function countersOf(raw, engine) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, out = {};
   for (const k of COUNTERS) out[k] = int(src[k], 1e9) ?? 0;
+  out.flux_turns = int(src.flux_turns, 1e9) ?? 0; // ATL-73: turns the Flux engine ended
+  out.turn_engine = pick(engine, TURN_ENGINES, 'classic'); // ATL-73: kept with the counters (no new column)
   out.streamed = src.streamed === 1 ? 1 : 0; // ATL-71: did this run stream its speech (0 or 1)
   out.stalls = {};
   const stalls = src.stalls && typeof src.stalls === 'object' && !Array.isArray(src.stalls) ? src.stalls : {};
@@ -57,7 +60,7 @@ export function insertRun(lib, user, body) {
     lib.newId(), lib.now(), tenantOf(user), personaKeySync({ tenant: user.tenant, email: user.email }),
     int(b.config_version, 1e6) ?? 0, pick(b.config_source, SOURCES, 'default'), HASH.test(b.config_hash) ? b.config_hash : '', b.sandbox === 1 || b.sandbox === true ? 1 : 0,
     pick(b.mode, MODES, 'full'), label(b.stt_model), label(b.tts_voice), label(b.talker_model), int(b.duration_s, 172800) ?? 0,
-    pick(b.end_reason, END_REASONS, 'other'), pick(b.stop_code, STOP_CODES, ''), int(b.p50_gap_ms, 6e5), int(b.p95_gap_ms, 6e5), int(b.p50_first_audio_ms, 6e5), countersOf(b.counters),
+    pick(b.end_reason, END_REASONS, 'other'), pick(b.stop_code, STOP_CODES, ''), int(b.p50_gap_ms, 6e5), int(b.p95_gap_ms, 6e5), int(b.p50_first_audio_ms, 6e5), countersOf(b.counters, b.turn_engine),
   ];
   lib.housekeeping('voice-runs', () => lib.exec('INSERT INTO voice_runs (id, at, tenant, persona, config_version, config_source, config_hash, sandbox, mode, stt_model, tts_voice, talker_model, duration_s, end_reason, stop_code, p50_gap_ms, p95_gap_ms, p50_first_audio_ms, counters) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', ...row));
   return { stored: true };
