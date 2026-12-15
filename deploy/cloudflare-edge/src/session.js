@@ -207,7 +207,7 @@ export class Session {
     const draft = this.configSource === 'draft' && this.sandbox, eff = draft ? 1 : version, stored = !!cfg && eff >= 1;
     Object.assign(this, { talkerPolicy: TALKER_POLICY, opening: OPENING, greetings: GREETINGS, welcomeBack: WELCOME_BACK, fillers: { enabled: true, words: FILLERS },
       timing: { earlyPause: EARLY_PAUSE, turnProbability: TURN_PROBABILITY, endSilence: END_SILENCE, thinkingPause: THINKING_PAUSE, fillerWords: FILLER_WORDS },
-      plan: TIME_PLAN, questions: null, languageMode: 'follow', voiceNames: null, talkerOpts: null });
+      plan: TIME_PLAN, questions: null, languageMode: 'follow', voiceNames: null, talkerOpts: null, streaming: false });
     if (!cfg) return;
     const a = assemble(cfg, { version: eff });
     Object.assign(this, { talkerPolicy: a.talkerPolicy, opening: a.opening, greetings: a.greetings, welcomeBack: a.welcomeBack, fillers: a.fillers, questions: a.questions, languageMode: a.languageMode,
@@ -217,6 +217,7 @@ export class Session {
     this.turnDetector = new EnergyTurns(this.timing.thinkingPause);
     if (stored) {
       this.voiceNames = a.voice;
+      this.streaming = a.voice.streaming === true; // ATL-71: stream speech as it is synthesised (a stored version or a sandbox draft only; v0 never)
       this.talkerOpts = draft ? sandboxTalker(a.talker) : productionTalker(a.talker);
       if (this.talkerOpts) this.model = this.talkerOpts.model;
     }

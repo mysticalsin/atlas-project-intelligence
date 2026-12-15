@@ -291,3 +291,15 @@ test('a provider voice validates for a sandbox run, with a warning, and is refus
   bad(x => { x.voice.en = 'elevenlabs:rachel'; }, 'voice.en');
   assert.deepEqual(validate(DEFAULT_V0, { forPublish: true }).errors, []);
 });
+
+// ATL-71: voice.streaming is an optional boolean. Absent means false, so the compiled v0 (and its hash) are untouched and stored configs stay valid.
+test('ATL-71: voice.streaming is optional, boolean only; v0 does not carry it (absent = off) and its hash is unchanged', async () => {
+  assert.ok(!Object.hasOwn(DEFAULT_V0.voice, 'streaming'), 'absent in v0: the v0 hash does not move');
+  assert.equal(await hashConfig(DEFAULT_V0), 'd9a7703ae78f9d2f4fa63ce791b5acfe471baf937f0021a00a88461603cdc5e2');
+  assert.deepEqual(validate(DEFAULT_V0, { forPublish: true }).errors, []);
+  for (const v of [true, false]) assert.deepEqual(validate(edit(c => { c.voice.streaming = v; }), { forPublish: true }).errors, [], String(v));
+  for (const v of ['true', 1, 0, null, {}, []]) bad(c => { c.voice.streaming = v; }, 'voice.streaming');
+  assert.ok(paths(validate(edit(c => { c.voice.stream = true; }))).includes('voice.stream'), 'an unknown voice key is still refused');
+  assert.equal(assemble(edit(c => { c.voice.streaming = true; }), { version: 1 }).voice.streaming, true);
+  assert.notEqual(await hashConfig(edit(c => { c.voice.streaming = true; })), await hashConfig(DEFAULT_V0));
+});

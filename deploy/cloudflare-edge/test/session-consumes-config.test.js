@@ -269,3 +269,18 @@ test('talker, adapter: options reach the model call; a sandbox-only model in the
   await drain({}); await drain({ talker: { model: '@cf/google/gemma-4-26b-a4b-it', temperature: 0.4, maxTokens: 150 } }); await drain({ talker: { model: DEEPSEEK, temperature: 0.4, maxTokens: 150 } });
   assert.deepEqual(calls, [[LLAMA, 0.7, 300, undefined], ['@cf/google/gemma-4-26b-a4b-it', 0.4, 150, undefined], [LLAMA, 0.7, 300, undefined]]);
 });
+
+test('ATL-71: the Session reads voice.streaming once from a stored config or a sandbox draft; v0, no config and a config without it are off', async () => {
+  const on = await interaction(c => { c.voice.streaming = true; });
+  for (const [label, session, want] of [
+    ['stored on', { interaction: on }, true],
+    ['stored off', { interaction: await interaction(c => { c.voice.streaming = false; }) }, false],
+    ['stored, key absent', { interaction: await interaction(null) }, false],
+    ['v0 never streams, whatever the data says', { interaction: { ...on, version: 0, source: 'v0' } }, false],
+    ['no config', {}, false],
+    ['sandbox draft on', { interaction: { ...on, version: 0, source: 'draft' }, sandbox: true, configSource: 'draft' }, true],
+  ]) {
+    const h = harness({ session });
+    assert.equal(h.s.streaming, want, label);
+  }
+});

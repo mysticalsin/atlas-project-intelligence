@@ -248,6 +248,14 @@ with sync_playwright() as pw:
           and 'Sample, synthetic text' in a.locator('#studioVoices').inner_text())
     a.locator('#audition-es').click(); a.wait_for_function("() => document.querySelector('#audition-es-status').textContent.length > 0")
     check('a Spanish voice is auditioned with the Spanish sample', len(AUDITIONS) == 2 and AUDITIONS[1][4]['voice'] == 'celeste' and AUDITIONS[1][4]['text'] != AUDITIONS[0][4]['text'])
+    # 8b. speech streaming (ATL-71): a switch in the voice section, off in v0, sent as a boolean the real validate accepts
+    tg = a.locator('#voice-streaming')
+    check('the voice section has the streaming switch, labelled "sandbox first", off for v0',
+          tg.count() == 1 and not tg.is_checked() and 'Stream speech as it is synthesised (sandbox first)' in a.locator('#studioVoices').inner_text())
+    tg.check(); a.locator('#studioValidate').click(); a.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    check('switching it on saves voice.streaming as true (the real validate accepts the boolean)', STATE['draft']['voice'].get('streaming') is True)
+    tg.uncheck(); a.locator('#studioValidate').click(); a.wait_for_function("() => document.querySelector('#studioGate').textContent.includes('Valid')")
+    check('switching it off saves false', STATE['draft']['voice'].get('streaming') is False)
     # 9. disabled states
     off = new_page(b, aiOff=True); off.goto(ORIGIN + '/#admin/studio'); off.locator('#studioBanner').wait_for()
     check('AI off: the Studio is disabled with a banner and offers no mutation', 'AI is paused' in off.locator('#admin').inner_text() and off.locator('#studioNew').is_disabled())

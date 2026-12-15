@@ -110,3 +110,13 @@ test('ATL-68 review: a run with a turn and a spoken reply still counts, and a ze
   insertRun(l, { role: 'system', tenant: TENANT, email: '' }, { ...row, duration_s: 41 });
   assert.equal((await publish(l, d)).status, 200);
 });
+
+test('ATL-71: turning speech streaming on is an audio-path change: it needs three clean sandbox runs of the draft before it can be published', async () => {
+  const l = lib(), d = await draft(l, c => { c.voice.streaming = true; });
+  const none = await publish(l, d);
+  assert.equal(none.status, 409); assert.match(none.body.error, /found 0/);
+  await sandboxRun(l, d); await sandboxRun(l, d);
+  assert.match((await publish(l, d)).body.error, /found 2/);
+  await sandboxRun(l, d);
+  assert.equal((await publish(l, d)).status, 200);
+});

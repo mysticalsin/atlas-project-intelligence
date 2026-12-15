@@ -156,6 +156,9 @@ function createStudio(){
    const btn=h('button',{type:'button',class:'btn',id:'audition-'+lang,text:'Audition'}),status=h('span',{class:'tiny',id:'audition-'+lang+'-status',role:'status'});
    btn.addEventListener('click',audition(lang,btn,status));wrap.append(h('div',{class:'studio-voice-row'},[box,btn,status]));
   }
+  const sOn=h('input',{type:'checkbox',id:'voice-streaming','data-path':'voice.streaming'});sOn.checked=getp(draft.data,'voice.streaming')===true;
+  sOn.addEventListener('change',()=>{setp(draft.data,'voice.streaming',sOn.checked);edited();});const sErr=h('div',{class:'studio-issue'});slots.set('voice.streaming',sErr);
+  wrap.append(h('div',{class:'field'},[h('label',{class:'studio-radio'},[sOn,h('span',{text:' Stream speech as it is synthesised (sandbox first)'})]),h('span',{class:'tiny muted',text:'Changing this needs the sandbox runs before it can be published. Off: each phrase plays once it is fully made.'}),sErr]));
   return wrap;
  }
  function buildForm(){
