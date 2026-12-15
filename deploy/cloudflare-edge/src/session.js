@@ -5,7 +5,7 @@ import { TALKER_POLICY, OPENING, HISTORY, TOPICS, ADMIN_NOTE, SPEAKING_LIMIT_S, 
   GAP_LIMIT_S, GAP_SPEAKING_S, GAP_WRAP_S, GAP_MAX, GAP_OPENING, WIN_HINTS } from './policy.generated.js';
 import { gapSystemBlock, gapNotes, gapStatus, gapGuidance, timePlan } from './gap-policy.js';
 import { Analyst, InterviewLedger } from './ledger.js';
-import { EnergyTurns, isEcho, Phrases, speakable } from './speech.js';
+import { EnergyTurns, isEcho, Phrases, speakable, to16k } from './speech.js';
 import { EndMarker, parseReport, reportMessages } from './report.js';
 import { initialPlayback, playbackTransition, echoable, isPlaying, ECHO_WINDOW } from './playback-machine.js';
 import { phaseTransition, acceptsAudio, isLive } from './session-phase.js';
@@ -43,7 +43,8 @@ export const TTS_FAIL_LIMIT = 3; // this many phrases in a row failed or timed o
 // A number only, never message text: AiError code, else an HTTP status, else 0.
 export const errorCode = e => [e?.code, e?.status, e?.cause?.status].find(Number.isFinite) ?? 0;
 // ATL-73 (sandbox only): the Flux turn engine. Opening its socket is bounded; eot_timeout_ms is sent to Flux, and a turn quiet for that plus the margin is a stall.
-export const FLUX_OPEN_TIMEOUT_MS = 2500, FLUX_EOT_TIMEOUT_MS = 5000, FLUX_STALL_MARGIN_S = 1.5, FLUX_STALLS_TO_CLASSIC = 2;
+const FLUX_OPEN_TIMEOUT_MS = 2500, FLUX_STALL_MARGIN_S = 1.5, FLUX_STALLS_TO_CLASSIC = 2;
+export const FLUX_EOT_TIMEOUT_MS = 5000;
 export const STT_TIMEOUT_MS = 15000; // a transcription that never returns counts as no words
 export const SYNTH_AHEAD = 2; // pieces of one reply being synthesised (or waiting to be sent) at once
 export const STALL_S = 8; // a stage (anything but listening) unchanged this long is a stall metric
@@ -296,6 +297,7 @@ export class Session {
     if (!bytes.length || bytes.length % 2 || bytes.length > 3840) return this.fail('Invalid PCM frame', 'voice-contract', 'invalid_frame');
     this.bytesIn += bytes.length; this.lastInput = this.now();
     if (this.bytesIn > (this.lastInput - this.startedAt + 3) * 48000) return this.fail('Audio exceeds realtime input budget', 'voice-contract', 'frame_budget');
+    if (this.flux) this.flux.send(to16k(bytes)); // ATL-73: Flux needs the continuous stream, the agent speaking or not
     const audible = this.audible();
     const [started, utterance] = this.turnDetector.feed(bytes, audible);
     const d = this.turnDetector;
@@ -355,6 +357,7 @@ export class Session {
     // A click or a breath is over once quiet longer than a comma pause follows it: close it, so ATLAS is held for half a
     // second at most, and anything said next starts a fresh utterance (which picks the sound up again, see above).
     if (this.voiced < MIN_VOICED && d.quiet >= BLIP_QUIET) { this.closeBlip(); return; }
+    if (this.flux) return; // ATL-73: Flux ends the turn (onFlux); no turn model and no silence timer
     // Semantic end of turn: at a pause, ask the turn model once; transcribe only once the turn has ended
     // (a speculative transcript at every mid-answer pause would bill the same audio several times).
     if (this.ai.turnComplete && !this.pause && d.quiet >= this.timing.earlyPause && d.spoken - d.quiet >= 0.6) this.checkTurn();
@@ -520,10 +523,28 @@ export class Session {
     finally { clearTimeout(timer); }
     if (!f) { this.metric('turn_engine', { engine: 'classic' }); this.switchEngine(reason); return; }
     if (this.phase !== 'resolving') { f.close?.(); return; } // closed while opening
-    this.flux = f; this.engine = 'flux-en';
+    this.flux = f; this.engine = 'flux-en'; f.onEvent(e => this.onFlux(e)); f.onClose(r => this.fluxLost(r));
     this.turnDetector.endSilence = Infinity; // Flux, not the silence timer, ends a turn (the detector still finds onsets and keeps the buffer)
     this.metric('turn_engine', { engine: 'flux-en' });
   }
+
+  // ATL-73: a Flux event. Only EndOfTurn is used (v1): it ends the open user turn (the energy detector saw its onset) and its transcript is the turn, taken through
+  // the same path as a transcribed one (echo check, finishTurn). No open turn, no words, or a sound too short to be speech: ignored and counted.
+  onFlux(e) {
+    if (!this.flux || this.finished || this.ending || e?.event !== 'EndOfTurn') return;
+    const d = this.turnDetector, text = typeof e.transcript === 'string' ? e.transcript.trim() : '';
+    const why = !d.active ? 'no_turn' : !text ? 'empty' : this.voiced < MIN_VOICED ? 'blip' : '';
+    if (why) { this.metric('flux_ignored', { reason: why }); return; }
+    const conf = Number(e.end_of_turn_confidence);
+    this.metric('flux_turn', { ms_since_quiet: Math.round(d.quiet * 1000), eot_conf: Number.isFinite(conf) ? Math.round(conf * 100) / 100 : -1, words: text.split(/\s+/).length });
+    this.fluxTurns += 1;
+    const endedAt = this.now() - d.quiet, pcm = d.flush();
+    this.pause = '';
+    this.queueTranscription(pcm, { ...this.takeUtterance(), endedBy: 'flux', endedAt, said: text });
+  }
+
+  // The socket ended on its own (not by us): classic for the rest of the session.
+  fluxLost(reason) { if (this.flux && !this.finished) this.switchEngine(reason === 'error' ? 'socket_error' : 'socket_closed'); }
 
   // Back to classic for the rest of the session: one metric, the socket closed. A user turn in flight finishes through the classic rules.
   switchEngine(reason) {
@@ -678,12 +699,13 @@ export class Session {
     if (++this.ttsFails >= TTS_FAIL_LIMIT && !this.ending) this.fail('The voice service is not responding. No fallback voice was used.', 'voice-unavailable', 'voice_unavailable');
   }
 
-  async transcribe(pcm, { continuing = false, echoable = true, endedBy = '', endedAt = this.now(), blip = false } = {}) {
+  async transcribe(pcm, { continuing = false, echoable = true, endedBy = '', endedAt = this.now(), blip = false, said = null } = {}) {
     if (this.finished) return;
     let text = '';
     const t0 = this.now();
     let heardIn = null, timer;
-    if (blip) this.metric('blip', {}); // a click or a breath: no words to transcribe
+    if (said !== null) text = said; // ATL-73: Flux already supplied this turn's words (English); the rest of the path is shared
+    else if (blip) this.metric('blip', {}); // a click or a breath: no words to transcribe
     else try {
       this.transcribing += 1; this.syncStage();
       const heard = await Promise.race([this.ai.transcribe(pcm), new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { name: 'Timeout' })), this.sttTimeout); })]);

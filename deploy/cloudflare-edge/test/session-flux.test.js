@@ -87,3 +87,74 @@ test('golden: classic config, with or without a Flux adapter, and flux-en outsid
   assert.equal(refused.opened, 0);
   assert.deepEqual(refused.bytes, refusedNo.bytes); assert.deepEqual(refused.events, refusedNo.events);
 });
+
+// ---- step 4: frames out, EndOfTurn in ---------------------------------------------------------------------------------------------
+const READY = async h => { await begin(h); await until(() => !h.s.busy()); };
+const EOT = (transcript, extra = {}) => ({ event: 'EndOfTurn', turn_index: 0, transcript, end_of_turn_confidence: 0.9, words: [], ...extra });
+const userTexts = h => h.events.filter(e => e.type === 'user_text').map(e => e.text);
+const feed = (h, segs) => { for (const f of frames(segs)) { h.tick(); h.s.onBinary(f); } };
+
+test('every accepted frame goes to Flux resampled to 16 kHz (2/3 the bytes), the agent speaking or not', async () => {
+  const h = await make(); await begin(h);
+  const f = h.flux.opened[0];
+  feed(h, [[0.2, 0.001]]); // frames of 960 bytes at 24 kHz
+  assert.equal(f.sent.length, 10);
+  assert.ok(f.sent.every(b => b instanceof Uint8Array && b.length === 640), '16 kHz: 640 bytes per 960');
+  feed(h, [[0.6, 0.2]]); // speech while the greeting may still be playing
+  assert.equal(f.sent.length, 40);
+});
+
+test('EndOfTurn ends an open turn: its transcript is the turn (no nova-3 call) and the reply follows', async () => {
+  const h = await make(); await READY(h);
+  const stt0 = h.calls.stt, talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [2.0, 0.001]]);
+  await settle(); await settle();
+  assert.equal(h.calls.talker.length, talker0, 'the silence timers do not end a turn in Flux mode');
+  assert.deepEqual(userTexts(h), []);
+  h.flux.opened[0].emit(EOT('We cut triage time by about 40% after the rollout.', { end_of_turn_confidence: 0.93, words: [{}, {}, {}] }));
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.deepEqual(userTexts(h), ['We cut triage time by about 40% after the rollout.']);
+  assert.equal(h.calls.stt, stt0, 'nova-3 was never called');
+  const m = named(h, 'flux_turn');
+  assert.equal(m.length, 1); assert.equal(m[0].eot_conf, 0.93); assert.equal(m[0].words, 10);
+  assert.ok(m[0].ms_since_quiet >= 1900 && m[0].ms_since_quiet <= 2100, 'quiet since the last sound: ' + m[0].ms_since_quiet);
+});
+
+test('EndOfTurn with no open turn, or an empty transcript, is ignored with a flux_ignored metric; the open turn waits for a real one', async () => {
+  const h = await make(); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  f.emit(EOT('Hello there from nowhere.')); // nobody is speaking
+  await settle();
+  assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['no_turn']);
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  f.emit(EOT('   ')); await settle();
+  assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['no_turn', 'empty']);
+  assert.equal(h.calls.talker.length, talker0);
+  f.emit(EOT('The baseline was forty minutes per ticket.'));
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.deepEqual(userTexts(h), ['The baseline was forty minutes per ticket.']);
+  for (const ev of ['Update', 'StartOfTurn', 'EagerEndOfTurn', 'TurnResumed']) f.emit({ event: ev, transcript: 'x y z' }); // not used in v1
+  await settle(); assert.equal(userTexts(h).length, 1);
+});
+
+test('the shared echo check still applies: a turn whose onset may be her echo and whose words are hers is dropped', async () => {
+  const h = await make(); await READY(h);
+  const f = h.flux.opened[0], greeting = h.calls.tts[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  h.s.echoable = true; // set at onset by the energy path when the sound began over her audio
+  h.s.live = { item: 'agent-x', text: 'Thanks. What was the baseline for the ticket triage time before the change?' };
+  f.emit(EOT('what was the baseline for the ticket triage time before the change'));
+  await until(() => named(h, 'echo_ignored').length === 1);
+  assert.deepEqual(userTexts(h), []); assert.equal(h.calls.talker.length, talker0);
+  assert.ok(greeting);
+});
+
+test('barge-in stays on the energy path: sustained speech over her audible reply cuts it, with no Flux event at all', async () => {
+  const h = await make(); await READY(h);
+  h.s.playedMs[h.s.protectedItem] = 1e9; // the greeting has played
+  h.s.queue.push({ gen: h.s.gen, item: 'agent-1', bytes: new Uint8Array(960) }); // her reply is audible
+  feed(h, [[0.1, 0.001], [0.6, 0.5]]);
+  assert.equal(named(h, 'barge_in').length, 1);
+  assert.ok(h.events.some(e => e.type === 'clear_audio'));
+  assert.equal(named(h, 'flux_turn').length + named(h, 'flux_ignored').length, 0, 'Flux was not involved');
+});
