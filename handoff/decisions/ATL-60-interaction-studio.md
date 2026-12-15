@@ -184,6 +184,24 @@ Limits, stated plainly:
 - Provider voices and hearing models (ATL-74) are not wired in this ticket. A draft's `voice` still goes through the Workers AI allowlist.
 - The page forgets a test on reload (the Studio clears the key until the bootstrap has answered), which is the safe direction: the next interview is then a normal one.
 
+### ATL-71 build notes (2026-12-15)
+
+Tony approved shipping streaming synthesis as a Studio config switch, default off, published only through the ATL-68 three-run sandbox gate (2026-12-13). Nothing is deployed.
+
+What was built:
+
+- Adapter (`app.js` `workersAI(env).synthesizeStream`): an async generator over the Workers AI speech stream. It yields whole 16-bit samples per chunk (an odd byte rides with the next chunk, a final odd byte is dropped) and cancels the provider stream when the signal aborts. ElevenLabs, and any binding answer that is not a stream, come as one whole chunk. `synthesize` is unchanged apart from sharing the request helper.
+- Switch: `voice.streaming`, an optional boolean in the interaction config. It is absent from `DEFAULT_V0` (absent means off), so the v0 hash and every stored config are unchanged (a test pins the hash). `audioPathChanged` counts it, so publishing a change of it needs the three clean sandbox runs; absent and false are the same. Studio shows the toggle "Stream speech as it is synthesised (sandbox first)" in the voice section.
+- Session (`session.js` `streamSynth`): used only when the config says streaming, the adapter has `synthesizeStream`, and the piece is not already cached. Chunks are pushed as they arrive, the piece text on the first slice. `TTS_TIMEOUT_MS` bounds the first chunk and the new `TTS_GAP_TIMEOUT_MS` (2.5 s) the silence between chunks. One retry, only before the first byte; a failure after audio started ends the piece quietly (metric `reply_error` with `phase: 'tts'`, `partial: 1`) and never repeats audio. Later pieces still synthesise ahead (`SYNTH_AHEAD`) but their chunks are sent strictly in order. An interruption aborts the stream. A complete piece of at most 220 characters is cached; a cache hit uses the whole path. The greeting, acknowledgements and every switch-off path are untouched.
+- Metrics: the `tts` metric of a streamed piece gains `first_ms` and `streamed: 1`; the run summary records `counters.streamed` (0 or 1, no schema change), so first-audio times of streamed and whole-path runs can be compared.
+
+Limits, stated plainly:
+
+- UNVERIFIED: that the binding's stream arrives progressively rather than all at the end. Only a live sandbox run shows it: compare `first_ms` with `ms` on the `tts` metric. No call to Workers AI was made in this build.
+- ElevenLabs (French and other languages) is not streamed; such a piece still goes through the streaming path as one chunk and is marked `streamed: 1`.
+- The Voice health aggregate does not split by `counters.streamed` yet; the value is stored for queries.
+- The Studio toggle's browser test (`tests/interaction_studio_browser.py`) was added but could not be run in the build environment (no Playwright).
+
 ## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
 
 ```sql
@@ -243,7 +261,7 @@ Worker changes:
 | ATL-68 | Sandbox live interview. **Built** (see the ATL-68 build notes above; no provider-verified run yet) |
 | ATL-69 | Admin UI: Interaction Studio and Voice health tabs; page rebuild and pin refresh |
 | ATL-70 | Voice and talker allowlists in the UI, and audition |
-| ATL-71 | Streaming aura-2 synthesis |
+| ATL-71 | Streaming aura-2 synthesis. **Built** as a Studio switch, default off (see the ATL-71 build notes above; no provider-verified run yet) |
 | ATL-72 | Talker adapter for DeepSeek V4.1 Flash (effort none) with a reasoning-delta filter; the default was reversed to Llama by ATL-110 (rate limit) |
 | ATL-73 | `flux-en` turn engine, sandbox first |
 

@@ -107,3 +107,7 @@ Valid server story audiences are `internal` and `customer-anonymized`. Local aut
 ## Added 2026-12-13 (ATL-68 Studio sandbox)
 - `deploy/cloudflare-edge/src/interaction-runtime.js` `resolveSandbox` loads one draft as the verified admin for a sandbox interview; `app.js` `/api/voice?studio=&as=` sets `x-atlas-studio-draft` and `x-atlas-studio-consultant`; `worker.js` Interview object refuses or pins it; `session.js` runs it (`sandbox`, `sandboxDraft`, `SANDBOX_REFUSED_START`); `interaction.js` `sandboxTalker`.
 - `src/voice-client.js` `sandboxTest()` opens the sandbox URL and skips every save path; `src/studio-ui.js` sets the keys. Tests: `deploy/cloudflare-edge/test/studio-sandbox-*.test.js`, `sandbox-do-harness.js`, `tests/studio_sandbox_browser.py`.
+
+## Added 2026-12-15 (ATL-71 streaming speech)
+- `deploy/cloudflare-edge/src/app.js` `workersAI(env).synthesizeStream` yields the speech as it arrives; `session.js` `streamSynth` and the streaming branch of `deliver`/`say` use it only when `voice.streaming` is on (`interaction.js`, `studio.js` `audioPathChanged`); `voice-runs.js` stores `counters.streamed`. Tests: `deploy/cloudflare-edge/test/tts-stream.test.js`, `session-streaming.test.js`.
+
