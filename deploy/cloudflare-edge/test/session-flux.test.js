@@ -13,22 +13,24 @@ const settle = () => new Promise(r => setImmediate(r));
 
 // A fake adapter.openFlux. Each open is recorded; the test drives events and drops by hand.
 function fakeFlux({ fail = null, hang = false } = {}) {
-  const opened = [];
+  const opened = [], ref = { s: null };
   const openFlux = async opts => {
     if (hang) return new Promise(() => {});
     if (fail) throw fail;
     const f = { opts, sent: [], closed: false, handlers: {},
       send(b) { if (!f.closed) f.sent.push(b); }, close() { f.closed = true; },
       onEvent(fn) { f.handlers.event = fn; }, onClose(fn) { f.handlers.close = fn; },
-      emit(e) { f.handlers.event?.(e); }, drop(reason = 'closed') { f.handlers.close?.(reason); } };
+      // A test event with no window of its own gets one that starts at the session's current energy onset (a turn Flux heard as the consultant's own).
+      emit(e) { const o = ref.s?.fluxOnset ?? 0; f.handlers.event?.(e.event === 'EndOfTurn' && e.audio_window_start === undefined ? { audio_window_start: o, audio_window_end: o + 2, ...e } : e); }, drop(reason = 'closed') { f.handlers.close?.(reason); } };
     opened.push(f); return f;
   };
-  return { openFlux, opened };
+  return { openFlux, opened, ref };
 }
 async function make({ edit = FLUX, sandbox = true, flux = fakeFlux(), noAdapter = false, source = 'draft', session = {}, opts = {} } = {}) {
   clearPcmCache(); // a second session in one test must synthesise its own greeting
   const ix = await draftIx(edit, source);
   const h = harness({ ...opts, session: { interaction: ix, sandbox, admin: false, ...session } }, noAdapter ? {} : { openFlux: flux.openFlux });
+  if (flux.ref) flux.ref.s = h.s;
   return { ...h, flux };
 }
 const named = (h, n) => h.metrics.filter(m => m.name === n);
@@ -256,4 +258,37 @@ test('run summary: flux_turns is the session\'s own count, not a tally a metric 
   const h = await make({ edit: null }); await READY(h);
   h.s.tallies.flux_turns = 99; await h.s.end(false, 'client_end');
   assert.equal(h.runs[0].counters.flux_turns, 0);
+});
+
+// ---- review fix 1 and 2: Flux's audio clock ------------------------------------------------------------------------------------------
+const W = (word, start) => ({ word, start, end: start + 0.2 });
+const clock = h => h.s.fluxBytes / 48000; // seconds of microphone audio sent to Flux
+
+test('review 1: words Flux timed before the energy onset (her echo tail) are cut from the turn; the consultant\'s words stay', async () => {
+  const h = await make(); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  const on = h.s.fluxOnset;
+  assert.ok(on > 0 && on < clock(h), 'the onset is on the Flux audio clock: ' + on);
+  const echo = ['What', 'was', 'the', 'baseline', 'then'].map((w, i) => W(w, on - 1.5 + i * 0.2)), mine = ['We', 'cut', 'triage', 'time'].map((w, i) => W(w, on + 0.1 + i * 0.2));
+  f.emit(EOT('What was the baseline then? We cut triage time.', { audio_window_start: on - 1.5, audio_window_end: on + 1.2, words: [...echo, ...mine] }));
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.deepEqual(userTexts(h), ['We cut triage time']);
+  assert.equal(named(h, 'flux_turn')[0].trimmed, 5);
+});
+
+test('review 1: with no word times, a turn whose window began before the onset is dropped to the stall net (nova-3), not accepted unchecked', async () => {
+  const h = await make({ opts: { said: ['We cut triage time by forty percent.'] } }); await READY(h);
+  const f = h.flux.opened[0], talker0 = h.calls.talker.length;
+  feed(h, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  f.emit(EOT('What was the baseline then? We cut triage time.', { audio_window_start: h.s.fluxOnset - 1.5, audio_window_end: h.s.fluxOnset + 1.2 }));
+  await settle();
+  assert.deepEqual(named(h, 'flux_ignored').map(m => m.reason), ['unaligned']); assert.deepEqual(userTexts(h), []);
+  feed(h, [[FLUX_EOT_TIMEOUT_MS / 1000 + 1.7, 0.001]]);
+  await until(() => h.calls.talker.length === talker0 + 1);
+  assert.equal(h.calls.stt, 1); assert.deepEqual(userTexts(h), ['We cut triage time by forty percent.']);
+  // no window and no word times at all: also unaligned
+  const g = await make(); await READY(g); feed(g, [[0.6, 0.001], [1.2, 0.2], [0.5, 0.001]]);
+  g.flux.opened[0].emit(EOT('Some words here now.', { audio_window_start: null, audio_window_end: null })); await settle();
+  assert.deepEqual(named(g, 'flux_ignored').map(m => m.reason), ['unaligned']);
 });
