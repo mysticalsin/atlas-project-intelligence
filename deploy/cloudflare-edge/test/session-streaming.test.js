@@ -268,3 +268,27 @@ test('ttsFails after a partial failure: neither counted as a failure nor reset b
   await until(() => !h.s.busy());
   assert.equal(h.s.ttsFails, 1);
 });
+
+// Golden: the scripted reply through today's whole path. The golden is captured by running the off path (the original code route);
+// the switch absent from the config, and the switch off with a streaming adapter present, must produce the same bytes and events.
+const noTime = e => Object.fromEntries(Object.entries(e).filter(([k]) => !/^(t|ts|at|time|timestamp)$|_ms$/.test(k)));
+async function scripted({ absent = false, stream = true }) {
+  clearPcmCache();
+  const bytes = [], events = [];
+  const cfg = await interaction(c => { if (absent) delete c.voice.streaming; else c.voice.streaming = false; });
+  const h = await make({ on: false, stream, session: { interaction: cfg, io: { send: e => events.push(e), sendBytes: b => bytes.push(Buffer.from(b).toString('hex')), close: () => {} } } });
+  await h.s.onText(START()); await until(() => !h.s.busy() && spoken(h.calls).length >= 3);
+  return { bytes, events: events.map(noTime), streamCalls: h.streams.length, wholeCalls: h.calls.tts.length };
+}
+test('golden: with the switch off, and with it absent, the bytes and events equal the original whole path', async () => {
+  const golden = await scripted({ stream: false }); // no streaming adapter at all: the original path
+  assert.ok(golden.bytes.length >= 15 && golden.events.some(e => e.type === 'agent_text'), 'the golden is a real run');
+  const off = await scripted({}); // switch off, adapter present
+  const absent = await scripted({ absent: true }); // switch absent from the config, adapter present
+  for (const [name, run] of [['off', off], ['absent', absent]]) {
+    assert.equal(run.streamCalls, 0, name + ': synthesizeStream is never called');
+    assert.deepEqual(run.bytes, golden.bytes, name + ': the same audio bytes');
+    assert.deepEqual(run.events, golden.events, name + ': the same events');
+    assert.equal(run.wholeCalls, golden.wholeCalls);
+  }
+});
