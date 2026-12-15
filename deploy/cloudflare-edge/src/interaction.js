@@ -455,7 +455,8 @@ export function validate(config, { forPublish = false } = {}) {
   if (Object.hasOwn(c, 'personality')) validatePersonality(r, c.personality);
   if (Object.hasOwn(c, 'skills')) validateSkills(r, c.skills);
   if (Object.hasOwn(c, 'turnEngine') && oneOf(r, c.turnEngine, 'turnEngine', TURN_ENGINES) && c.turnEngine === 'flux-en') {
-    r.warnings.push({ path: 'turnEngine', msg: 'flux-en is English only and echo sensitive: try it in the sandbox first.' });
+    if (forPublish) r.errors.push({ path: 'turnEngine', msg: 'flux-en is sandbox only until the ATL-61 numbers decide production, so it cannot be published.' });
+    else r.warnings.push({ path: 'turnEngine', msg: 'flux-en is English only and echo sensitive: try it in the sandbox first.' });
   }
   return r;
 }
