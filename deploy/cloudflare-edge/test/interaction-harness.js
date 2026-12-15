@@ -23,7 +23,9 @@ export async function interaction(edit, { version = 1, source = 'published', ms 
 }
 const open = new Set();
 test.afterEach(async () => { for (const s of open) if (!s.finished) await s.end(false); open.clear(); clearPcmCache(); });
-export const until = async (cond, n = 3000) => { for (let i = 0; i < n && !cond(); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
+// At least n event-loop turns AND at least 2 s of real time: work that waits on the thread pool (WebCrypto) or a short real timer can
+// take longer than n turns on a loaded CI runner (ATL-71: a 26 ms failure on GitHub that never reproduces locally).
+export const until = async (cond, n = 3000, ms = 2000) => { const end = Date.now() + ms; for (let i = 0; !cond() && (i < n || Date.now() < end); i++) await new Promise(r => setImmediate(r)); assert.ok(cond(), 'condition not reached'); };
 export function harness(opts = {}, aiExtra = {}) {
   const events = [], metrics = [], runs = [], calls = { talker: [], tts: [], stt: 0, talkerOpts: [], synthArgs: [] }, clock = { t: 1000 };
   const said = opts.said || ['We cut triage time by about 40% after the rollout across all three regional support teams.'];

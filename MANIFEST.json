@@ -2547,8 +2547,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/interaction-harness.js",
-      "bytes": 3407,
-      "sha256": "a35fb6f7a4088244882c7ba9d21b3675d16ea51fd6601aad1f4ec7649d164c78"
+      "bytes": 3721,
+      "sha256": "47513057eca0fa3b73ab7a515a06be475083a381913164e9ab5e0444b205b607"
     },
     {
       "path": "deploy/cloudflare-edge/test/interaction-runtime.test.js",
