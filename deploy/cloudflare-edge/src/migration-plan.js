@@ -64,6 +64,7 @@ export const NOT_COPIED = Object.freeze({
   vector_outbox: 'Transient queue. Vectors are keyed by story id in the per-tenant Vectorize namespace, which already exists; nothing to copy.',
   vector_state: 'Transient state of the global drain.',
   vector_backfill: 'Re-run, not copied: the tenant object gets a not-ready backfill row, so every story is queued again (a Vectorize upsert of the same id is idempotent). Safe if the index was incomplete.',
+  outbox: 'ATL-20: the approval delivery queue (ids, revision, op, hash, status, a code; no content). NOT carried: a row still pending in the global object is left there, and its story is copied as published without it. Safe today because the only target (spotlight) is blocked until ATL-21. Before a target goes live, drain the global object first or add this table to the plan (follow-up recorded in handoff/decisions/ATL-20-outbox.md).',
   privacy_gate: 'Internal switch of the consent retention sweep.',
   teams_seen: 'Dedupe cache of Teams activity ids with a short life; not tenant scoped; the bot re-dedupes.',
   erasure_log: 'Log of erasures (subject hash, counts) with no tenant column: stays in the global object; new erasures log in the tenant object.',
