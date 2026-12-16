@@ -14,6 +14,9 @@ export const aiOffError = () => Object.assign(new Error('AI is switched off by t
 export const assertAiOn = env => { if (aiOff(env)) throw aiOffError(); };
 export const externalOff = env => on(env?.ATLAS_EXTERNAL_OFF);
 export const inboundOff = env => on(env?.ATLAS_INBOUND_OFF);
+// ATL-15: ATLAS_EGRESS_OFF=hindsight,teams,crm stops the named outbound targets (src/egress.js TARGETS; a family name such as crm covers its members).
+// Read per request. Auth targets (Entra, Teams signing keys) are never stopped by it.
+export const egressOffNames = env => new Set(String(env?.ATLAS_EGRESS_OFF || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean));
 const blockedList = env => String(env?.ATLAS_BLOCKED_SUBS || '').toLowerCase().split(',').map(s => s.trim()).filter(s => /^[0-9a-f]{12,64}$/.test(s));
 // Prefix match so the 16-character `subj` of a log line works as well as the full 32-character key.
 // A longer entry, such as the 64-character HMAC before that cut, still blocks the same key.
