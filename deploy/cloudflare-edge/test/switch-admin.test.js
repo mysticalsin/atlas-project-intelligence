@@ -124,3 +124,14 @@ test('a store that does not answer: GET and PUT say so (503) and never claim a c
     assert.equal((await me.go('/api/bootstrap')).status, 200);
   } finally { console.log = prev; reset(); }
 });
+
+test('bootstrap: an admin gets securityFlags (effective, by name, as the runbook says); a consultant does not', async () => {
+  const w = world({ ATLAS_CSP: 'report-only' }); await w.setStored({ ai_off: true, egress_off: ['crm'] });
+  const admin = await as(w.env, 'ATLAS.Admin'), user = await as(w.env, 'ATLAS.Presales');
+  const a = await (await admin.go('/api/bootstrap')).json(), u = await (await user.go('/api/bootstrap')).json();
+  assert.deepEqual(a.securityFlags, ['ATLAS_AI_OFF', 'ATLAS_EGRESS_OFF', 'ATLAS_CSP:report-only']);
+  assert.equal(Object.hasOwn(u, 'securityFlags'), false);
+  assert.ok(!JSON.stringify(a.securityFlags).includes('crm'), 'names, never values');
+  const clean = await (await (await as(world().env, 'ATLAS.Admin')).go('/api/bootstrap')).json();
+  assert.deepEqual(clean.securityFlags, [], 'an admin of a clean deployment gets an empty list');
+});

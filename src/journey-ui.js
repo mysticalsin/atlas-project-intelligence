@@ -210,13 +210,14 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   {id:'health',label:'Voice health',title:'Voice health.',intro:'How voice interviews ran, by version. Numbers only.',hash:'#admin/health'},
   {id:'scale',label:'Scale',title:'Scale.',intro:'How near ATLAS is to each measured limit. Numbers only. Not measured yet means no data, never healthy.',hash:'#admin/scale'},
   {id:'integrations',label:'Integrations',title:'Integrations.',intro:'What ATLAS is connected to, and what IT still has to provide. Names only; secrets are never shown.',hash:'#admin/integrations'},
-  {id:'ai',label:'AI providers',title:'AI providers.',intro:'Provider keys for the admin sandbox and Studio Try live. A saved key is never shown again.',hash:'#admin/ai'}];
+  {id:'ai',label:'AI providers',title:'AI providers.',intro:'Provider keys for the admin sandbox and Studio Try live. A saved key is never shown again.',hash:'#admin/ai'},
+  {id:'switches',label:'Kill switches',title:'Kill switches.',intro:'Stop writes, AI, outside connections or an account in seconds, with no deploy. Each change says what stops and is recorded.',hash:'#admin/switches'}];
  const title=h('h1',{id:'adminTitle',text:TABS[0].title}),intro=h('p',{text:TABS[0].intro});
  const tablist=h('div',{role:'tablist','aria-label':'Admin sections',id:'adminTabs',class:'admin-tabs'});
  const panels={},tabEls={};
  const ui=window.AtlasStudioUI;
- const scale=scalePanel(),integ=integrationsPanel(),ai=window.AtlasAiUI?window.AtlasAiUI.providers():null; // ATL-130: ai-ui.js
- const body={ops:[h('div',{class:'filters'},[range,bucket,go,exp]),out],studio:[],health:[],scale:[scale.el],integrations:[integ.el],ai:[ai?ai.el:banner('warn','This page build does not include the AI providers panel.')]};
+ const scale=scalePanel(),integ=integrationsPanel(),ai=window.AtlasAiUI?window.AtlasAiUI.providers():null,sw=window.AtlasSwitchesUI?window.AtlasSwitchesUI.panel():null; // ATL-130: ai-ui.js; ATL-46: switches-ui.js
+ const body={ops:[h('div',{class:'filters'},[range,bucket,go,exp]),out],studio:[],health:[],scale:[scale.el],integrations:[integ.el],ai:[ai?ai.el:banner('warn','This page build does not include the AI providers panel.')],switches:[sw?sw.el:banner('warn','This page build does not include the kill switches panel.')]};
  for(const t of TABS){
   const tab=h('button',{type:'button',role:'tab',id:'adminTab-'+t.id,'aria-controls':'adminPanel-'+t.id,class:'btn',text:t.label});
   tab.addEventListener('click',()=>select(t.id,true));tabEls[t.id]=tab;tablist.append(tab);
@@ -234,6 +235,7 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   if(t.id==='scale')scale.show();
   if(t.id==='integrations')integ.show();else integ.hide();
   if(t.id==='ai'&&ai)ai.show();
+  if(t.id==='switches'&&sw)sw.show();
   if(t.id!=='studio')window.AtlasAiUI?.leave(); // a live sandbox session never keeps running behind another tab
   if(t.id==='studio'||t.id==='health'){
    if(!ui){panels[t.id].replaceChildren(banner('warn','This page build does not include the '+t.label+' panel.'));return;}
@@ -246,7 +248,7 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   if(to<0)return;e.preventDefault();select(TABS[to].id,true);
  });
  root.replaceChildren(h('div',{class:'journey-head'},[h('div',{},[h('p',{class:'eyebrow',text:'ADMIN ONLY'}),title,intro]),personaBar()]),tablist,...TABS.map(t=>panels[t.id]));
- select(location.hash==='#admin/studio'?'studio':location.hash==='#admin/health'?'health':location.hash==='#admin/scale'?'scale':location.hash==='#admin/integrations'?'integrations':location.hash==='#admin/ai'?'ai':'ops',false);
+ select(location.hash==='#admin/studio'?'studio':location.hash==='#admin/health'?'health':location.hash==='#admin/scale'?'scale':location.hash==='#admin/integrations'?'integrations':location.hash==='#admin/ai'?'ai':location.hash==='#admin/switches'?'switches':'ops',false);
  load();}
 function render(view){if(view==='admin')renderAdmin();else renderJourney();}
 async function revealAdmin(){try{const b=await window.AtlasAuth?.boot?.();const n=$('adminNav');if(n)n.hidden=b?.libraryRole!=='admin';}catch{}}
