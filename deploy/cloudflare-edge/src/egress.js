@@ -21,6 +21,7 @@
 //   timeoutMs    per-attempt timeout; overrides the registry. 0 or null: none (the caller owns the deadline)
 //   retries      overrides the registry's retry count (never raises a write's retry set: see below)
 //   raceOnly     do not hand the signal to fetch (a WebSocket upgrade: aborting later would close the socket); the timeout only races
+//   onLate       called with a response that arrives after the call already ended in a timeout or an abort (an upgrade's socket to close)
 //   breaker      false: skip the breaker for this call (the caller drives it, as rating.js does)
 //   breakers     a breaker store (breakerStore(storage) for a Durable Object). Default: one per isolate, see defaultStore
 //   breakerKey   the credential id for an auth_fail event (never the credential itself)
@@ -146,10 +147,10 @@ function anySignal(signals) {
   return ctl.signal;
 }
 // Settles when the signal aborts, even if the fetch ignores it (a fake, or a runtime that does not honour it).
-function raceSignal(work, signal) {
+function raceSignal(work, signal, onLate) {
   if (!signal) return work;
   return new Promise((resolve, reject) => {
-    const stop = () => { work.catch(() => {}); reject(abortError()); };
+    const stop = () => { work.then(onLate || (() => {}), () => {}); reject(abortError()); }; // onLate gets a result that arrives after the race was lost (a socket to close)
     if (signal.aborted) return stop();
     signal.addEventListener('abort', stop, { once: true });
     work.then(v => { signal.removeEventListener('abort', stop); resolve(v); }, e => { signal.removeEventListener('abort', stop); reject(e); });
@@ -162,6 +163,16 @@ const defaultLog = line => { try { console.warn(JSON.stringify(line)); } catch {
 // Which outcome the breaker is told: a real answer closes it, an outage opens it, anything the provider did not decide is ignored.
 const outcomeOf = status => (status >= 200 && status < 300) || (status >= 300 && status < 500 && ![401, 403, 408, 429].includes(status)) ? 'succeed' : status >= 500 && status <= 599 ? 'fail' : 'ignore';
 
+// null when the call may go; 'ai' when ATLAS_AI_OFF stops it; 'target' when ATLAS_EGRESS_OFF names it. A caller that drives its own breaker
+// (rating.js) asks first, so a switched-off target never spends a breaker trial.
+export function egressRefusal(target, env) {
+  const t = TARGETS[target];
+  if (!t || t.group === 'auth') return null;
+  if (t.group === 'ai' && aiOff(env)) return 'ai';
+  const off = egressOffNames(env);
+  return off.has(target) || (t.family && off.has(t.family)) ? 'target' : null;
+}
+
 export async function egress(target, op, url, init = {}, ctx = {}) {
   const t = TARGETS[target];
   if (!t) throw new EgressError('EGRESS_UNKNOWN_TARGET', { target, op });
@@ -170,11 +181,9 @@ export async function egress(target, op, url, init = {}, ctx = {}) {
   const say = (code, status = 0) => { if (typeof log === 'function') { try { log({ atlas_metric: 'egress', target, op, code, ...(status ? { status } : {}) }); } catch { /* never breaks a call */ } } };
 
   // 1. kill switches. An auth target is never stopped.
-  if (t.group !== 'auth') {
-    if (t.group === 'ai' && aiOff(env)) { say('AI_OFF'); throw aiOffError(); }
-    const off = egressOffNames(env);
-    if (off.has(target) || (t.family && off.has(t.family))) { say('EGRESS_OFF'); throw new EgressError('EGRESS_OFF', { ...where, status: 503 }); }
-  }
+  const refusal = egressRefusal(target, env);
+  if (refusal === 'ai') { say('AI_OFF'); throw aiOffError(); }
+  if (refusal) { say('EGRESS_OFF'); throw new EgressError('EGRESS_OFF', { ...where, status: 503 }); }
 
   // 2. the breaker
   const useBreaker = t.breaker === true && ctx.breaker !== false;
@@ -208,7 +217,7 @@ export async function egress(target, op, url, init = {}, ctx = {}) {
     const hold = timeout ? setTimeout(() => {}, timeoutMs) : null;
     let res;
     try {
-      res = await raceSignal(fetcher(url, sig && !ctx.raceOnly ? { ...init, signal: sig } : init), sig);
+      res = await raceSignal(fetcher(url, sig && !ctx.raceOnly ? { ...init, signal: sig } : init), sig, ctx.onLate);
     } catch (e) {
       if (ctx.trace) ctx.trace.status = 0;
       if (ctx.signal?.aborted && !ctx.signalIsDeadline) { note('ignore'); throw e?.name === 'AbortError' ? e : abortError(); } // the caller's own abort: not the provider's fault

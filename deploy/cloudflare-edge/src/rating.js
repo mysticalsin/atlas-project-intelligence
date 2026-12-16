@@ -13,7 +13,7 @@ import { NUMERIC_SRC } from './policy.generated.js';
 import { storedNames } from './profile.js';
 import { blocked as breakerBlocked, transition as breakerTransition } from './breaker.js';
 import { scoringConfigured, scoringKey, scoringTarget } from './scoring-backend.js';
-import { memoryBreakerStore } from './egress.js';
+import { memoryBreakerStore, egress, egressRefusal } from './egress.js';
 
 export const MODEL = 'jev-1.13.0'; // pinned (https://docs.typesafe.ai/models.md); JEV_MODEL is deliberately not read
 export const RUBRIC_VERSION = 'story-quality-v2';
@@ -437,7 +437,7 @@ function retryAfterMs(headers) {
   if (s !== null && /^\d+$/.test(s.trim())) return Number(s.trim()) * 1000;
   return null;
 }
-export function storyRater(env, fetcher = fetch, opts = {}) {
+export function storyRater(env, fetcher, opts = {}) {
   const budgets = { interactive: { ...BUDGETS.interactive, ...(opts.budgets?.interactive || {}) }, background: { ...BUDGETS.background, ...(opts.budgets?.background || {}) } };
   const now = opts.now || (() => Date.now()), random = opts.random || Math.random, sleep = opts.sleep || (ms => delay(ms)), wait = opts.delay || delay;
   const store = opts.breakers || memoryBreakerStore(), BREAKER_TARGET = 'typesafe';
@@ -460,6 +460,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
   async function rate(bodyText, referenceText, { asked, terms = [], budget = 'interactive' } = {}) {
     const t0 = now();
     guard(referenceText, terms);
+    if (egressRefusal('typesafe', env)) throw new RatingError('switched_off'); // the AI switch or ATLAS_EGRESS_OFF: nothing is sent and no breaker trial is spent
     const b0 = blocked();
     if (b0) throw new RatingError(b0);
     if (!available()) throw new RatingError('no_key');
@@ -473,7 +474,8 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
     // One request. Never rejects: every ending is an outcome.
     const one = async (signal) => {
       let res;
-      try { res = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal, headers: target.headers, body: bodyText }); }
+      // This rater owns the budget, the hedge, the retries and the breaker, so egress adds none of them: no timeout of its own, no retry, no breaker.
+      try { res = await egress('typesafe', 'rate', target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body: bodyText }, { env, fetch: fetcher, signal, breaker: false, log: false }); }
       catch { return { code: signal.aborted ? 'timeout' : 'network', retryable: true, http: 0 }; }
       const http = res.status;
       if (http === 200) {

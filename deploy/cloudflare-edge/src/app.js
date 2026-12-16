@@ -42,6 +42,7 @@ import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaver
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
 import { aiProviderRoutes, providerKey, vaultOperator, useLiveTicket } from './ai-keys.js'; // ATL-130
 import { liveRoutes, isLiveRoute } from './ai-live.js'; // ATL-130
+import { egress } from './egress.js'; // ATL-15
 
 const enc = new TextEncoder();
 // One voice for everyone: @cf/deepgram/aura-2-en "harmonia" (Deepgram: empathetic, clear, calm, confident).
@@ -926,7 +927,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       try { projectState(project); } catch (e) { return json(env, { error: e.message }, e.status || 400); }
       const limited = await spend('classify', limitOf(env, 'CLASSIFY_HOUR')); if (limited) return limited;
       try { return json(env, await classify(env, project)); }
-      catch (e) { return e.status ? json(env, { error: e.message }, e.status) : json(env, { error: 'Scoring is unavailable right now. Try again shortly.' }, 502); }
+      catch (e) {
+        if (e?.code === 'AI_OFF') return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
+        return e.status ? json(env, { error: e.message }, e.status) : json(env, { error: 'Scoring is unavailable right now. Try again shortly.' }, 502);
+      }
     }
     if (url.pathname === '/api/studio/audition' && request.method === 'POST') {
       // Interaction Studio (ATL-70): one synthetic sentence in an allowlisted voice, so an admin hears it before choosing it. A POST with a JSON body,
@@ -1043,19 +1047,12 @@ function abortable(work, signal, late) {
     work.then(v => { signal.removeEventListener('abort', stop); resolve(v); }, e => { signal.removeEventListener('abort', stop); reject(e); });
   });
 }
-// One signal that aborts when any of them does (AbortSignal.any where the runtime has it).
-function anySignal(signals) {
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
-  const ctl = new AbortController();
-  for (const s of signals) { if (s.aborted) { ctl.abort(); break; } s.addEventListener('abort', () => ctl.abort(), { once: true }); }
-  return ctl.signal;
-}
-
 // ElevenLabs Flash v2.5 (32 languages) as raw 24 kHz PCM, the same format as Aura. Optional: ELEVENLABS_API_KEY.
-async function elevenLabs(env, text, lang, signal, fetcher = fetch) {
+async function elevenLabs(env, text, lang, signal, fetcher) {
   const voice = encodeURIComponent(env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM');
-  const r = await fetcher(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=pcm_24000`, { method: 'POST', redirect: 'manual', signal: anySignal(signal ? [signal, AbortSignal.timeout(15000)] : [AbortSignal.timeout(15000)]),
-    headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ text, model_id: env.ELEVENLABS_MODEL || 'eleven_flash_v2_5', language_code: lang }) });
+  const r = await egress('elevenlabs', 'tts', `https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=pcm_24000`, { method: 'POST', redirect: 'manual',
+    headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ text, model_id: env.ELEVENLABS_MODEL || 'eleven_flash_v2_5', language_code: lang }) },
+  { env, fetch: fetcher, signal });
   if (!r.ok) throw new Error('ElevenLabs HTTP ' + r.status);
   const pcm = new Uint8Array(await r.arrayBuffer());
   return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;

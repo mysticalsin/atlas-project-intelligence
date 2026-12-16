@@ -3,10 +3,11 @@
 import { retainItems, scrub } from './memory.js';
 import { limitRoute } from './ratelimit.js';
 import { scoringConfigured, scoringTarget } from './scoring-backend.js';
+import { egress } from './egress.js';
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 
-export async function memoryRoutes(request, { storage, hs, env, fetcher = fetch }) {
+export async function memoryRoutes(request, { storage, hs, env, fetcher }) {
   const url = new URL(request.url);
   // Same endpoint the Interview object serves (worker.js). The Worker calls it with no bank header.
   if (url.pathname === '/api/limit') return limitRoute(request, storage);
@@ -49,8 +50,8 @@ export async function memoryRoutes(request, { storage, hs, env, fetcher = fetch 
       if (scoringConfigured(env)) {
         const t0 = Date.now(), target = scoringTarget(env, { model: 'jev-latest' });
         try {
-          const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000), headers: target.headers,
-            body: JSON.stringify({ model: target.model, state: { text: 'The consultant cut claim triage time from 40 to 12 minutes.' }, questions: { ok: { type: 'noul', instructions: 'Does `text` describe a measurable result?' } } }) });
+          const r = await egress('typesafe', 'probe', target.url, { method: 'POST', redirect: 'manual', headers: target.headers,
+            body: JSON.stringify({ model: target.model, state: { text: 'The consultant cut claim triage time from 40 to 12 minutes.' }, questions: { ok: { type: 'noul', instructions: 'Does `text` describe a measurable result?' } } }) }, { env, fetch: fetcher });
           const a = r.ok ? (await r.json())?.answers?.ok : null;
           out.jev.ok = typeof a?.noul === 'number'; if (!r.ok) out.jev.error = r.status === 401 || r.status === 403 ? 'key rejected' : r.status === 402 || r.status === 429 ? 'no credits or rate limited' : 'HTTP ' + r.status;
         } catch (e) { out.jev.ok = false; out.jev.error = e.message; }
