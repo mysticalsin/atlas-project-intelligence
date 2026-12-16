@@ -5,7 +5,7 @@
 // (a keyed hash). Fields outside the whitelist below are dropped, so a caller cannot leak by accident.
 const enc = new TextEncoder();
 export const EVENTS = Object.freeze(['authn_fail', 'csrf_fail', 'origin_fail', 'external_denied', 'bearer_fail', 'access_denied', 'rate_limited', 'body_too_large',
-  'header_spoof', 'kill_switch', 'subject_blocked', 'flag_state', 'audit_chain_break', 'audit_chain_ok', 'audit_chain_witness', 'internal_error', 'inbound_off', 'privacy_export', 'privacy_erase', 'privacy_flags', 'consent_change', 'csp_violation', 'voice_settings', 'audit_restore', 'audit_crm_write', 'audit_ai_keys', 'admin_subject_rights',
+  'header_spoof', 'kill_switch', 'subject_blocked', 'flag_state', 'audit_chain_break', 'audit_chain_ok', 'audit_chain_witness', 'internal_error', 'inbound_off', 'inbound_reject', 'privacy_export', 'privacy_erase', 'privacy_flags', 'consent_change', 'csp_violation', 'voice_settings', 'audit_restore', 'audit_crm_write', 'audit_ai_keys', 'admin_subject_rights',
   'ai_live_session']); // ATL-130: one line per admin live showcase session (engine, model, ms, end reason); never audio or a transcript
 const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked', 'fp', 'tenant', 'bookmark', 'undo', 'from', 'ref', 'ids', 'digest', 'engine', 'model', 'ms'];
 // Limiter names only. A free-text bucket was stored with the punctuation stripped, so an email became a log field.

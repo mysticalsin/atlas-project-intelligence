@@ -34,14 +34,14 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 - **When Cloudflare Access protects the host, IT must add an Access bypass policy for exactly `/scim/v2/*`.** Setup steps, mappings and the test checklist: `handoff/decisions/ATL-125b-scim.md`.
 
 ## Project-management system → interview invitations
-`POST https://<atlas>/api/triggers` with `Authorization: Bearer <TRIGGER_SECRET>` and JSON:
+`POST https://<atlas>/api/triggers` with `Authorization: Bearer <TRIGGER_SECRET>`, an `Idempotency-Key` header (see *Idempotency-Key on the inbound docks* below) and JSON:
 ```json
 { "email": "consultant@mantu.com", "reason": "project_end | milestone | periodic_review",
   "projectId": "PRJ-2291", "title": "Claims triage rollout", "slot": "2026-10-02T10:00" }
 ```
 - Optional fields `managerEmail`, `managerName` and `endDate` (`YYYY-MM-DD`) also store a staffing row (the N+1 of
   record for F3 confirmations) and queue two outreach rows (Teams and email draft) waiting for approval.
-- `201` with the invitation. Repeated calls for the same person, reason and project return the open invitation.
+- `201` with the invitation. A retry with the same `Idempotency-Key` and body answers `201` with `{"replayed": true}` and creates nothing. A new key for the same person, reason and project still returns the open invitation (the natural key, a second line of defence).
 - Set the secret: `npx wrangler secret put TRIGGER_SECRET`. Without it the endpoint answers `401`.
 - Cloudflare Access protects the whole app, so add an Access **bypass** policy for the path `/api/triggers` only; the
   bearer secret (compared in constant time) protects it instead.
@@ -50,6 +50,21 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
   their outreach rows and prunes old Teams events. It never sends anything.
 - Nothing is emailed. Consultants see invitations under Library → *Your interviews*, with an `.ics` calendar file.
   Teams messages are built but not connected (`BLOCKED_EXTERNAL`, see *Teams* below).
+
+## Idempotency-Key on the inbound docks (ATL-23)
+`POST /api/triggers` and `POST /api/directory/push` both require an `Idempotency-Key` header, so that a retry after a timeout never repeats the work.
+
+- **Format:** 1 to 200 printable ASCII characters, no spaces (a UUID is right). Use a random value per request. Do not put a name or an address in it.
+- **Missing:** `400` `{ "code": "IDEMPOTENCY_KEY_REQUIRED" }`. **Malformed:** `400` `IDEMPOTENCY_KEY_INVALID`. Nothing is written. ATLAS logs the code and the status only, never the key or the payload. The check runs after the bearer secret, the size limit and the tenant checks, so a wrong secret is still `401`.
+- **Same key, same body:** the first status again (`201` for a trigger, `200` for a push part) with the body `{ "replayed": true }`. The work is not run again. The first answer is not stored, so a replay does not repeat the invitation or the counts.
+- **Same key, different body:** `409` `IDEMPOTENCY_KEY_REUSED`. Nothing runs and the first request stands. The body is compared by a SHA-256 of the exact bytes sent.
+- **Still running:** `409` `IDEMPOTENCY_IN_PROGRESS` (a duplicate arrived while the first was being processed). Retry after a moment. A claim that a crash left behind is taken over after 60 seconds.
+- **Only success is remembered.** A call that fails (`400`, `403`, `409` such as `PARTS_MISSING` or the shrink guard, `5xx`) frees its key, so the sender can retry the same key after fixing the cause.
+- **Scope:** per tenant and per dock. The same key on the trigger and on the push are two keys.
+- **Retention:** 7 days. The daily `inbound-keys-prune` maintenance job deletes older keys in slices of at most 500 and runs again after the short maintenance gap until none are left, so a backlog clears the same day. After that the same key is a new request (the natural keys still apply: an open invitation, a part receipt).
+- **What is stored:** a SHA-256 of the key, a SHA-256 of the body, a status and a time. No body, address or name.
+- **Atomicity:** for a trigger the key and the invitation are written in one transaction. The push cannot be (its refusals must persist), so its key is claimed first as `processing`; the push is idempotent on its `batch` and `part` as before.
+- **No live consumer is documented** (the project-management connection is External and the DNA push is BLOCKED_EXTERNAL), so nothing in production had to change. A sender must add the header before it is connected. Decision note: `handoff/decisions/ATL-23-idempotent-docks.md`.
 
 ## Staffing import and the outreach queue (F4; admins and reviewers)
 - `POST /api/library/staffing/import {csv}` (≤ 200,000 characters, ≤ 2,000 rows). Header row
@@ -208,6 +223,7 @@ recorded deviation from WOW rule 7); no token ever goes in a path. A page naviga
   batch stays staged) until parts 1 to n-1 of its batch have arrived; send the parts the answer names, then the final part again.
   A batch whose staging receipts were lost (a tenant move, or staged before this deploy) is staged again and every earlier part is named.
   Unknown keys are rejected per row, by row number only. Without the secret: 401; in test mode: `BLOCKED_EXTERNAL`.
+  The push also needs an `Idempotency-Key` header (see the next section). Resend the same key when you retry the same part.
 - **Pull (shape ASSUMED, nothing confirmed by Mantu IT):** `DNA_PROFILE_URL` (https template with exactly one `{email}` or
   `{oid}`, no credential in the query), `DNA_AUTH_HEADER` (default `Authorization`), `DNA_FIELD_MAP` (JSON: `root`, `name`,
   `givenName`, `title`, `managerName`, `managerEmail` → dotted paths) and the secret `DNA_API_KEY` (the whole header value).

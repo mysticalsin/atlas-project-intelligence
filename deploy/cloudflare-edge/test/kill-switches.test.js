@@ -100,7 +100,7 @@ test('ATLAS_INBOUND_OFF: triggers, DNA push and the Teams bot/tab answer 503 BEF
   assert.equal(refused.status, 503, 'a production trigger without ATLAS_SYSTEM_TENANT never reaches the library');
   assert.equal(bare.LIBRARY.calls.length, 0);
   const tenant = '11111111-2222-4333-8444-555555555555';
-  const normal = await handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: '{}', headers: { Authorization: 'Bearer ' + 't'.repeat(16) } }), mk({ ATLAS_SYSTEM_TENANT: tenant }), '');
+  const normal = await handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: '{}', headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer ' + 't'.repeat(16) } }), mk({ ATLAS_SYSTEM_TENANT: tenant }), '');
   assert.equal(normal.status, 200);
 });
 

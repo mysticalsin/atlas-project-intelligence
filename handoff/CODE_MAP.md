@@ -111,6 +111,11 @@ Valid server story audiences are `internal` and `customer-anonymized`. Local aut
 ## Added 2026-12-15 (ATL-71 streaming speech)
 - `deploy/cloudflare-edge/src/app.js` `workersAI(env).synthesizeStream` yields the speech as it arrives; `session.js` `streamSynth` and the streaming branch of `deliver`/`say` use it only when `voice.streaming` is on (`interaction.js`, `studio.js` `audioPathChanged`); `voice-runs.js` stores `counters.streamed`. Tests: `deploy/cloudflare-edge/test/tts-stream.test.js`, `session-streaming.test.js`.
 
+
+## Added 2026-12-15 (ATL-23 idempotent inbound docks)
+- `deploy/cloudflare-edge/src/inbound-keys.js`: key format, `identify` (hashes), `atomic` (trigger) and `staged` (directory push) claim/settle/release, `prune`; its `STATEMENTS` are the `inbound-keys` housekeeping door in `library.js`. Table `inbound_keys` is in the `SCHEMA` and `KNOWN_TABLES` of `library.js` and in `migration-plan.js` `PLAN`.
+- `app.js` `idempotencyRefusal` and `systemForwardHeaders` (the Worker checks the header and forwards the key and a body hash); `library-routes.js` `inboundIdentity` wraps `trigger` and `directory/import`; `maintenance.js` job `inbound-keys-prune` prunes. Security log event `inbound_reject`. Tests: `deploy/cloudflare-edge/test/inbound-replay.test.js`, `inbound-keys.test.js`, `inbound-keys-semantics.test.js`. Contract: `docs/INTEGRATIONS.md`; decision: `handoff/decisions/ATL-23-idempotent-docks.md`.
+
 ## Added 2026-12-15 (ATL-20 approval outbox)
 - `deploy/cloudflare-edge/src/outbox.js`: table DDL, `queue` (called from `Library.setState` inside its transaction), `drain`, `status`, `replay`. `src/outbox-targets.js`: the target registry (only `spotlight`, blocked until ATL-21). `src/maintenance.js` job `outbox-drain` is the alarm side; `src/library-routes.js` `wakeOutbox`, `GET admin/outbox`, `POST outbox/:id/replay`; `src/app.js` spends `OUTBOX_REPLAY_HOUR` before the forward. Decision note: `handoff/decisions/ATL-20-outbox.md`. Tests: `test/outbox.test.js`, `test/outbox-worker.test.js`.
 

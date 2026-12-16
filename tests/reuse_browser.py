@@ -101,7 +101,7 @@ try:
   ex2=json.loads(Path(d4.value.path()).read_text());by={r['reference']['title']:r['status'] for r in ex2['references']}
   check('export contains the newly approved story and keeps the unapproved story unpublished',by.get('Harbor sensor rollout')=='published' and by.get('Unpublished quarry notes') not in (None,'published'))
   # PM trigger
-  req=urllib.request.Request(BASE+'/api/triggers',data=json.dumps({'email':'alex@mantu.com','reason':'milestone','projectId':'PRJ-10','title':'Billing migration phase 2'}).encode(),headers={'Authorization':'Bearer local-trigger-secret','Content-Type':'application/json'},method='POST')
+  req=urllib.request.Request(BASE+'/api/triggers',data=json.dumps({'email':'alex@mantu.com','reason':'milestone','projectId':'PRJ-10','title':'Billing migration phase 2'}).encode(),headers={'Authorization':'Bearer local-trigger-secret','Content-Type':'application/json','Idempotency-Key':'reuse-browser-trigger-1'},method='POST')
   check('PM trigger accepted with its secret',urllib.request.urlopen(req).status==201)
   try:urllib.request.urlopen(urllib.request.Request(BASE+'/api/triggers',data=b'{}',headers={'Authorization':'Bearer nope'},method='POST'));bad=False
   except urllib.error.HTTPError as e:bad=e.code==401

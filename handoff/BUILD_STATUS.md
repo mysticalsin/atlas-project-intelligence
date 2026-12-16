@@ -2214,6 +2214,17 @@ Not changed, recorded: L4 SCIM lockout fails open on a store error for a subject
 - Open: the Voice health aggregate does not split by `counters.streamed`; ElevenLabs is not streamed.
 - Run summary shape change: `counters.streamed` (0 or 1) is now always present in every run summary (it was absent before ATL-71), and sits after the tallies so a tally cannot overwrite it.
 
+
+### 2026-12-15: ATL-23 idempotent inbound docks (branch `atl-23/idempotent-docks`)
+
+- Plan: `assessment/ACTION_PLAN.md` ATL-23 as given in the task (that file is not in the repository). Notes: `handoff/decisions/ATL-23-idempotent-docks.md`; contract: `docs/INTEGRATIONS.md`.
+- Result: `POST /api/triggers` and `POST /api/directory/push` need an `Idempotency-Key` (400 `IDEMPOTENCY_KEY_REQUIRED` or `_INVALID`, logged as a code only). Same key and body replays the stored status with `{replayed:true}`; another body is 409 `IDEMPOTENCY_KEY_REUSED`; a duplicate in flight is 409 `IDEMPOTENCY_IN_PROGRESS`. Keys live in `inbound_keys` (hashes only, per tenant and dock, 7 days, pruned by the `inbound-keys-prune` job in slices of 500 until clear, copied by the tenant migration).
+- Research: the trigger already deduplicated on its natural key while the invitation was open or scheduled; a replay after it was dismissed or done made a second invitation (the new test failed on main, 2 instead of 1). The push already deduplicated on batch and part.
+- Touched: `deploy/cloudflare-edge/src/inbound-keys.js` (new), `app.js`, `library.js`, `library-routes.js`, `migration-plan.js`, `outreach.js`, `security-log.js`; tests `inbound-replay`, `inbound-keys`, `inbound-keys-semantics` (new) and the ingress tests `app`, `kill-switches`, `library-stub`, `policy`, `swarm-once-ingress` (they now send a key); `tests/reuse_browser.py` (sends a key, not run); docs as above.
+- Deviation: the push claims its key as `processing` instead of in one transaction with the work, because `importPart` commits refusals and then answers 409.
+- Bug found and fixed on the way: a failed first trigger inside the new transaction rolled back lazily created outreach tables (see the decision note).
+- Not done by this build: page rebuild, `PAGE_SHA256.txt`, `csp.generated.js`, MANIFEST (Tony rebuilds them). No live call, no deploy, nothing pushed.
+
 ### 2026-12-15: ATL-73 flux-en turn engine, sandbox only (branch `atl-73/flux-turn-engine`, stacked on `atl-71/streaming-speech`)
 
 - Plan: `/Users/tony/.claude/plans/atl-73-flux-turn-engine.md`; notes in `handoff/decisions/ATL-60-interaction-studio.md` (ATL-73 build notes).

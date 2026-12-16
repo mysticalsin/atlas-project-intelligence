@@ -29,7 +29,9 @@ export function ingress({ jitter = [0] } = {}) {
   let step = 0;
   const env = { ...ENV, TRIGGER_SECRET: 'trigger-secret-not-real', DIRECTORY_PUSH_SECRET: 'push-secret-not-real', ATLAS_SYSTEM_TENANT: TID };
   env.LIBRARY = { idFromName: n => n, get: () => ({ fetch: async r => { await pause(jitter[step++ % jitter.length] || 0); return libraryRoutes(r, lib, { env }); } }) };
-  const post = (path, secret, body) => handle(new Request(ORIGIN + path, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + secret } }), env, '', { log: () => {} });
+  // Every delivery carries a fresh Idempotency-Key (ATL-23): these invariants are about the natural keys, the second line of defence behind the key
+  // (a sender that retries with a new key, or an old sender). Same-key redelivery is in inbound-replay.test.js.
+  const post = (path, secret, body) => handle(new Request(ORIGIN + path, { method: 'POST', body: JSON.stringify(body), headers: { Authorization: 'Bearer ' + secret, 'Idempotency-Key': crypto.randomUUID() } }), env, '', { log: () => {} });
   const trigger = async body => { const r = await post('/api/triggers', env.TRIGGER_SECRET, body); return { status: r.status, body: await r.json().catch(() => ({})) }; };
   const push = async body => { const r = await post('/api/directory/push', env.DIRECTORY_PUSH_SECRET, body); return { status: r.status, body: await r.json().catch(() => ({})) }; };
   const q = (sql, ...p) => sqlOf(lib).exec(sql, ...p).toArray();

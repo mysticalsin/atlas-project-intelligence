@@ -170,7 +170,7 @@ test('PM trigger endpoint: bearer secret only (constant-time), system role only 
   let forwarded = null;
   const tid = '11111111-1111-4111-8111-111111111111';
   const env = { ...ENV, TRIGGER_SECRET: 's3cret-value', ATLAS_SYSTEM_TENANT: tid, LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => { forwarded = r; return new Response('{"id":"x"}', { status: 201 }); } }) } };
-  const trig = (auth, e = env, extra = {}) => handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: extra.body || '{"email":"a@b.co","reason":"project_end"}', headers: { ...(auth ? { Authorization: auth } : {}), ...(extra.headers || {}) } }), e, '');
+  const trig = (auth, e = env, extra = {}) => handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: extra.body || '{"email":"a@b.co","reason":"project_end"}', headers: { 'Idempotency-Key': 'test-key-1', ...(auth ? { Authorization: auth } : {}), ...(extra.headers || {}) } }), e, '');
   assert.equal((await trig()).status, 401); assert.equal((await trig('Bearer wrong-value!')).status, 401); assert.equal((await trig('Bearer s3cret-value', { ...env, TRIGGER_SECRET: '' })).status, 401);
   assert.equal((await trig('Bearer ' + tid)).status, 401, 'the tenant id is not a system token');
   assert.equal(forwarded, null);
@@ -521,7 +521,7 @@ test('Z /api/directory/push: bearer secret (constant-time), BLOCKED_EXTERNAL in 
   const c = capture(), SECRET = 'push-secret-value', body = JSON.stringify({ batch: 'a'.repeat(32), part: 1, final: true, rows: [{ email: 'jane@example.com', name: 'Jane' }] });
   const tid = '11111111-1111-4111-8111-111111111111';
   const test_ = { ...ENV, LIBRARY: c.stub, DIRECTORY_PUSH_SECRET: SECRET }, prod = { ...test_, DATA_MODE: 'production', ATLAS_SYSTEM_TENANT: tid };
-  const push = (auth, env, data = body, headers = {}) => handle(new Request(ORIGIN + '/api/directory/push', { method: 'POST', body: data, headers: { ...(auth ? { Authorization: auth } : {}), ...headers } }), env, '');
+  const push = (auth, env, data = body, headers = {}) => handle(new Request(ORIGIN + '/api/directory/push', { method: 'POST', body: data, headers: { 'Idempotency-Key': 'test-key-1', ...(auth ? { Authorization: auth } : {}), ...headers } }), env, '');
   for (const [auth, env] of [[null, test_], ['Bearer wrong-secret-value', prod], ['Bearer ' + SECRET, { ...prod, DIRECTORY_PUSH_SECRET: '' }], ['Bearer ' + SECRET, { ...prod, LIBRARY: undefined }], [SECRET + 'x', prod]]) {
     const r = await push(auth, env); assert.equal(r.status, 401, String(auth)); assert.deepEqual(await r.json(), { error: 'Unauthorized.' });
   }
@@ -544,10 +544,10 @@ test('system ingress uses only ATLAS_SYSTEM_TENANT: missing, malformed, mismatch
   const stub = { idFromName: n => n, get: () => ({ fetch: () => { calls += 1; return new Response('{"id":"x"}', { status: 201 }); } }) };
   const base = { ...ENV, TRIGGER_SECRET: 's3cret-value', DIRECTORY_PUSH_SECRET: 'push-secret', DATA_MODE: 'production', LIBRARY: stub };
   const trigger = (env, { auth = 'Bearer s3cret-value', body = '{"email":"a@b.co","reason":"project_end"}', headers = {} } = {}) =>
-    handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body, headers: { Authorization: auth, ...headers } }), env, '');
+    handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body, headers: { 'Idempotency-Key': 'test-key-1', Authorization: auth, ...headers } }), env, '');
   const pushBody = JSON.stringify({ batch: 'a'.repeat(32), part: 1, final: true, rows: [{ email: 'jane@example.com', name: 'Jane' }] });
   const push = (env, { auth = 'Bearer push-secret', body = pushBody, headers = {} } = {}) =>
-    handle(new Request(ORIGIN + '/api/directory/push', { method: 'POST', body, headers: { Authorization: auth, ...headers } }), env, '');
+    handle(new Request(ORIGIN + '/api/directory/push', { method: 'POST', body, headers: { 'Idempotency-Key': 'test-key-1', Authorization: auth, ...headers } }), env, '');
   for (const [name, env] of [['missing', base], ['malformed', { ...base, ATLAS_SYSTEM_TENANT: 'not-a-tenant' }]]) {
     const trig = await trigger(env), pushed = await push(env);
     assert.equal(trig.status, 503, name); assert.match((await trig.json()).error, /ATLAS_SYSTEM_TENANT/);
