@@ -35,6 +35,7 @@ function rowFor(e, tid, i, ctx) {
   if (e.kind === 'parent') row[e.by] = e.parent[0] === 'refs' ? ctx.refs[tid] : ctx.bids[tid];
   if (e.table === 'interaction_drafts') row.base_version = 1;
   if (e.table === 'profile_collapsed') row.id = (tid === A ? 100 : 200) + i;
+  if (e.table === 'outbox') { row.id = (tid === A ? 1000 : 2000) + i; row.attempts = 0; row.status = 'delivered'; } // ATL-20: an integer key; a delivered row, so no drain is due
   return row;
 }
 async function fixture(n = 6) {

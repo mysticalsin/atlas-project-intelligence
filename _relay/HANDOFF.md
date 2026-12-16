@@ -26,6 +26,9 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - Swarm `swarm/bounds` (8f9a912) and session commit eb21cda still excluded; `swarm/*` branches kept locally.
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
 
+## ATL-20 (2026-12-15)
+- Approval outbox built on `atl-20/outbox` (from `c56b5ab3`), not pushed, no PR. Mechanics only, fake targets; spotlight is blocked until ATL-21 (needs the Spotlight contract, D6). Note: `handoff/decisions/ATL-20-outbox.md`. Tony rebuilds the page and MANIFEST (no page source changed).
+
 ## Done this shift (2026-12-13)
 - Cursor buckets A, B and C merged (#183, #184); ATL-68 merged (#186). Every finding was fixed test-first.
 

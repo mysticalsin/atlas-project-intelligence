@@ -237,6 +237,7 @@ recorded deviation from WOW rule 7); no token ever goes in a path. A page naviga
   rows only (never the N+1, never a profile edit, never a DNA call), 30 lookups per hour. It fills the gap assignee name.
 
 ## Spotlight Ref exchange (`atlas.reference.v1`)
+- **Approval delivery (outbox):** ready, connector not built. Publishing and withdrawing a story queue one `publish` or `withdraw` row per target in the store's `outbox` table (ids, revision and a hash only), drained by the maintenance alarm with backoff, dead letter and an admin replay (`handoff/decisions/ATL-20-outbox.md`). The Spotlight target answers `blocked` until the connector (ATL-21) and its contract exist, so rows wait and nothing is lost. Not verified against a real Spotlight.
 - Export (reviewers): `GET /api/library/export` →
   `{ "schema": "atlas.reference.v1", "exportedAt", "references": [{ "id", "owner", "status", "revision", "updatedAt", "quality", "reference": {…} }] }`
   The export includes confidential client details: handle it as internal data.

@@ -107,9 +107,18 @@ export const JOBS = Object.freeze({
     const done = !!r.skipped || moved === 0 || (r.backfillComplete === true && !r.pending);
     return { done, rows: Math.max(1, moved), cursor: {}, out: { vectors: { pushed: r.pushed || 0, deleted: r.deleted || 0, queued: r.queued || 0, dead: r.dead || 0, pending: r.pending ?? null } } };
   } },
+  // ATL-20: delivers the approval outbox (src/outbox.js). A batch per slice; finished: back when the earliest waiting row is due (a backoff of 30 s is not
+  // made to wait a quarter of an hour), at most 15 minutes. A new row wakes it at once (library-routes). Not readOnlyOk: it calls other systems.
+  'outbox-drain': { every: 15 * 60000, step: async ({ lib, budget }) => {
+    const r = await lib.outboxDrain({ limit: Math.max(1, Math.min(budget.rows, 25)) });
+    const moved = r.delivered + r.superseded + r.retried + r.blocked;
+    const wait = r.nextAt == null ? null : Math.max(budget.gapMs, Date.parse(r.nextAt) - Date.parse(lib.now()));
+    return { done: !!r.skipped || !r.due, rows: Math.max(1, moved), cursor: {}, afterMs: wait == null ? undefined : Math.min(15 * 60000, wait),
+      out: { outbox: { delivered: r.delivered, superseded: r.superseded, retried: r.retried, dead: r.dead, blocked: r.blocked, pending: r.pending } } };
+  } },
 });
 // The order a full pass runs in (the old scan-stale route's order, the chain check last).
-export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'inbound-keys-prune', 'retention', 'consent-retention', 'ref-people', 'vector-sync', 'chain-verify']);
+export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'inbound-keys-prune', 'retention', 'consent-retention', 'ref-people', 'vector-sync', 'outbox-drain', 'chain-verify']);
 
 const iso = ms => new Date(ms).toISOString();
 const msOf = s => { const t = Date.parse(s); return Number.isFinite(t) ? t : 0; };
@@ -169,7 +178,7 @@ export async function runJob(lib, row, { env = {}, budget = budgetFrom(env), now
     return { name: row.name, done: false, rows: 0, error: code, thrown: e };
   }
   const cursor = res.done ? '' : JSON.stringify(res.cursor || {});
-  const next = res.done ? iso(t + (d.every || DAY_MS)) : iso(t + budget.gapMs);
+  const next = res.done ? iso(t + (res.afterMs ?? d.every ?? DAY_MS)) : iso(t + budget.gapMs); // afterMs: a finished job that knows when its next work is due
   lib.housekeeping('maintenance', () => lib.exec(SAVE, cursor, next, res.error ? row.last_ok : now, res.error || '', row.name));
   if (res.done && d.after) d.after(lib, row);
   return { name: row.name, done: res.done, rows: res.rows || 0, error: res.error || '', out: res.out };

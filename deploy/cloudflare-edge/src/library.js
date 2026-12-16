@@ -18,6 +18,8 @@ import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
 import { acknowledgeDamage, appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import * as vx from './vectors.js';
+import * as ob from './outbox.js'; // ATL-20
+import { TARGETS as REGISTERED_TARGETS } from './outbox-targets.js';
 import * as cn from './client-names.js';
 import * as tr from './tenant-registry.js';
 import * as mg from './migration-plan.js';
@@ -126,6 +128,8 @@ const HOUSEKEEPING = freezeMap({
   'inbound-keys': inboundKeys.STATEMENTS,
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
+  // ATL-20: the approval outbox drain and replay (src/outbox.js). The write that queues a row runs inside `recorded` (setState).
+  outbox: ob.HOUSEKEEPING,
   'tenant-registry': tr.HOUSEKEEPING, // ATL-107
   migration: mg.HOUSEKEEPING, // ATL-108: the migration's state rows and the fixed per-table import statements (migration-plan.js)
   // ATL-105: the job table. Rows hold names, cursors (row positions), times and error codes: never story or person content.
@@ -374,6 +378,7 @@ const KNOWN_TABLES = Object.freeze([
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
   // ATL-104: Vectorize outbox, id map, backfill cursor (derived from refs; never a source of truth)
   ...vx.TABLES,
+  ...ob.TABLES, // ATL-20: the approval outbox (ids, revision, op, hash, status; never content)
   ...tr.TABLES, // ATL-107: the tenant registry (only the registry object fills it)
   ...mg.TABLES, // ATL-108: the migration tool's own state
   'maintenance_jobs',
@@ -419,6 +424,7 @@ const KNOWN_INDEXES = Object.freeze([
   'manager_trust_email_lc',
   // ATL-104
   ...vx.INDEXES,
+  ...ob.INDEXES, // ATL-20
   'profiles_email_lc',
   'profiles_subject_lc',
   // ATL-105: the stale scan pages the live stories by next_review
@@ -819,7 +825,7 @@ export class Library {
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
   constructor(sql, { now = defaultNow, newId = () => crypto.randomUUID().replace(/-/g, ''), complete = null, embed = null, readyScore = READY_SCORE, model = '', services = {},
-    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null } = {}) {
+    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null, outboxTargets = REGISTERED_TARGETS } = {}) {
     if (auditKey == null) throw Object.assign(fail(503, 'LOG_SALT is not set.'), { code: 'LOG_SALT' });
     this.#sql = sql;
     const atomic = typeof transactionSync === 'function' ? transactionSync : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
@@ -880,6 +886,7 @@ export class Library {
       finally { state.auditTx = 0; state.chain = null; state.bad = null; }
     };
     // ATL-104: vectors is the Vectorize binding (env.VECTORS) or null; dimensions are those of EMBED_MODEL (bge-m3: 1024).
+    this.outboxTargets = Object.freeze((Array.isArray(outboxTargets) ? outboxTargets : []).filter(t => t && /^[a-z][a-z0-9-]{0,31}$/.test(String(t.name))).map(t => ({ name: String(t.name), deliver: t.deliver }))); // ATL-20
     Object.assign(this, { vectors: vectors || null, vectorDimensions: Number(vectorDimensions) || 1024, vectorWake: typeof vectorWake === 'function' ? vectorWake : null });
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
@@ -920,6 +927,7 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
       for (const q of vx.DDL) this.exec(q); // ATL-104
+      for (const q of ob.DDL) this.exec(q); // ATL-20
       for (const q of tr.DDL) this.exec(q); // ATL-107
       for (const q of mg.DDL) this.exec(q); // ATL-108
       // ATL-106: derived, rebuilt from refs like the other ref_ tables. Erasure and the export read it; retention pages refs by updated_at.
@@ -1398,6 +1406,7 @@ export class Library {
       this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + linkNote + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
       this.reindex(id);
       this.touchVector(id);
+      ob.sync(this, id); // ATL-20: an edit resets the approvals, so what a target holds of the old revision is withdrawn
       return { id, unchanged: false };
     });
   }
@@ -1482,6 +1491,10 @@ export class Library {
 
   // ---- ATL-104: Vectorize candidates (src/vectors.js, handoff/decisions/ATL-104-vectorize.md) ----
   // Vectorize proposes story ids. Every id is read again from SQLite, must be in the reader's tenant, and must pass access().
+  outboxDrain(options = {}) { return ob.drain(this, options); } // ATL-20
+  outboxSync(id, options = {}) { return ob.sync(this, id, options); } // ATL-20: the erasure paths (subject-rights.js)
+  outboxStatus(user) { return ob.status(this, user); }
+  outboxReplay(user, id) { return ob.replay(this, user, id); }
   touchVector(id, op = 'upsert') { return vx.touch(this, id, op); }
   vectorDrain(options = {}) { return vx.drain(this, options); }
   vectorBackfill(limit) { return vx.backfillSlice(this, limit); }
@@ -1902,6 +1915,7 @@ export class Library {
         JSON.stringify(state), status, state.quality?.score ?? null, row.id, row.revision, row.storedStatus);
       this.reindex(row.id);
       this.touchVector(row.id);
+      ob.sync(this, row.id, { was: row.storedStatus === 'published' }); // ATL-20: in this transaction, so a rolled-back change leaves no row
       this.log(row.id, actor, action, detail);
     });
     return status;
@@ -2189,6 +2203,7 @@ export class Library {
       const keptState = this.columnState(keep.id) || {};
       const sharedWith = [...new Set([...(keptState.sharedWith || []), gone.owner].filter(Boolean))];
       this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keepNow.members || ',') + sharedWith.join(',') + ',', keep.id);
+      ob.sync(this, gone.id); // ATL-20: the retired story leaves its targets
       this.reindex(gone.id);
       this.reindex(keep.id);
       this.touchVector(gone.id, 'delete');

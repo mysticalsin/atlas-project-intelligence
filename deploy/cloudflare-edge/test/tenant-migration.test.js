@@ -40,6 +40,7 @@ function rowFor(e, tid, i, ctx) {
   if (e.kind === 'parent') row[e.by] = ctx[e.parent[0]][tid];
   if (e.table === 'interaction_drafts') row.base_version = tid === A ? 1 : 3;
   if (e.table === 'profile_collapsed') row.id = (tid === A ? 100 : 200) + i;
+  if (e.table === 'outbox') { row.id = (tid === A ? 1000 : 2000) + i; row.attempts = 0; row.status = 'delivered'; } // ATL-20: an integer key; a delivered row, so no drain is due
   return row;
 }
 async function fixture() {
@@ -432,4 +433,27 @@ test('F9: the platform-wide studio version and active row are copied without any
   assert.deepEqual(a.rows('SELECT set_by, reason FROM interaction_active'), [{ set_by: 'platform', reason: '' }]);
   assert.ok(/carol@b\.test/.test(JSON.stringify(w.global.rows('SELECT author FROM interaction_versions'))), 'the source is untouched');
   assert.equal(r.report.tables.interaction_versions.source.hash, r.report.tables.interaction_versions.target.hash);
+});
+
+// ATL-20 review H2: the approval outbox moves with the tenant's stories, and no pending row is stranded in the frozen source.
+test('ATL-20: pending outbox rows of the migrating tenant are copied with their keys; the frozen source does not drain; the target delivers them', async () => {
+  const w = await fixture(), owner = { email: `owner@${A.slice(0, 4)}.test`, role: 'user', tenant: A, tenantEnforced: true };
+  const saved = await w.global.upsert(owner, { localId: 'out', reference: ref('Outbox story') });
+  const row = w.global.row(saved.id);
+  w.global.setState(row, { ...row.state, quality: { status: 'ready', score: 90 }, validation: { status: 'validated', managerDecision: 'approved', presalesDecision: 'approved', by: 't', at: '', note: '' } }, 'rev@mantu.test', 'validated', '');
+  const mine = lib => lib.rows("SELECT idempotency_key, status, target, op, tenant FROM outbox WHERE record_id = ? ORDER BY id", saved.id);
+  const before = mine(w.global);
+  assert.equal(before.length, 1); assert.equal(before[0].status, 'pending');
+  const r = await migrate(w, A);
+  assert.equal(r.phase, 'verified');
+  const target = w.libFor('tenant:' + A);
+  assert.deepEqual(mine(target), before, 'the row moved with the story, key and all');
+  assert.equal(frozen(w.global), true);
+  const ran = await maintenance.runDue(w.global, { env: w.env, now: Date.now() + 3 * 3600000 });
+  assert.ok(!ran.ran.some(j => j.name === 'outbox-drain'), 'the frozen source never runs the drain');
+  assert.equal(mine(w.global)[0].status, 'pending', 'nothing was delivered from the frozen source');
+  const sent = [];
+  const tlib = new Library(sqlOf(target), { auditKey: KEY, outboxTargets: [{ name: 'spotlight', deliver: async row => { sent.push(row.idempotency_key); return { ok: true }; } }] });
+  const out = await tlib.outboxDrain({});
+  assert.deepEqual([out.delivered, sent], [1, [before[0].idempotency_key]], 'the target store delivers the migrated row once');
 });

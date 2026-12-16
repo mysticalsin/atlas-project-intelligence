@@ -847,6 +847,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
         if (aiOff(env)) return json(env, { error: AI_OFF_MESSAGE, code: 'AI_OFF' }, 503);
         const limited = await spend('studio', limitOf(env, 'STUDIO_HOUR')); if (limited) return limited;
       }
+      // ATL-20: an admin's replay of a dead-lettered outbox row spends a per-admin hourly budget before the forward (origin and CSRF were checked above).
+      if (role === 'admin' && request.method === 'POST' && /^\/api\/library\/outbox\/[^/]+\/replay\/?$/.test(url.pathname)) {
+        const limited = await spend('outbox-replay', limitOf(env, 'OUTBOX_REPLAY_HOUR')); if (limited) return limited;
+      }
       // ATL-112: restore routes. A per-admin hourly budget is spent before the forward; the real restore (not the dry run or the reconcile) also leaves
       // a pseudonymous "who" line here, because the object's own audit rows are what a restore rewinds.
       if (role === 'admin' && request.method === 'POST' && /^\/api\/library\/admin\/restore(\/|$)/.test(url.pathname)) {
