@@ -321,3 +321,79 @@ test('step 4: an admin publish through the route kicks outbox-drain and sets the
   assert.ok(job(w.lib), 'the job row exists');
   assert.ok(storage.alarm != null && storage.alarm <= Date.now() + 60000, 'an alarm is set within a minute');
 });
+
+// ---- step 5: admin counts and replay ----
+const ADMIN = { email: 'admin@mantu.com', role: 'admin', tenant: T1, tenantEnforced: true };
+const adminCall = (lib, path, method = 'GET', headers = {}) => libraryRoutes(new Request('https://atlas.internal/api/library/' + path, { method, headers: { ...hdr, 'x-atlas-tenant': T1, 'x-atlas-tenant-enforced': '1', ...headers }, ...(method === 'POST' ? { body: '{}' } : {}) }), lib, { env: { ATLAS_TENANT_ISOLATION: 'enforced' } });
+async function deadOne(w, r) {
+  await published(w);
+  for (let i = 0; i < MAX_ATTEMPTS; i++) { await w.lib.outboxDrain(fixed); w.clock.ms += 3600000 * 2; }
+  assert.equal(rowsOf(w.raw)[0].status, 'dead_letter');
+  return rowsOf(w.raw)[0];
+}
+
+test('step 5: the admin counts are by target and status, numbers and ids only', async () => {
+  const r = receiver(), w = world({ targets: [r.target] });
+  await published(w); await published(w);
+  await w.lib.outboxDrain({ ...fixed, limit: 1 });
+  const out = w.lib.outboxStatus();
+  assert.deepEqual(out.targets, [{ target: 'fake', pending: 1, delivered: 1, dead_letter: 0 }]);
+  assert.deepEqual(out.deadLetters, []);
+  const text = JSON.stringify(out);
+  for (const secret of ['Zebracorp', 'Story about', 'owner@mantu.com']) assert.ok(!text.includes(secret));
+});
+test('step 5: GET admin/outbox is admin only', async () => {
+  const w = world({ targets: [receiver().target] });
+  const ok = await quiet(() => adminCall(w.lib, 'admin/outbox'));
+  assert.equal(ok.status, 200);
+  assert.deepEqual((await ok.json()).targets, []);
+  const no = await quiet(() => adminCall(w.lib, 'admin/outbox', 'GET', { 'x-atlas-role': 'user' }));
+  assert.equal(no.status, 403);
+});
+test('step 5: replay moves a dead letter back to pending with attempts 0, and the fake receiver sees each key accepted once', async () => {
+  let failing = true;
+  const r = receiver(() => (failing ? { retry: true, code: 'down' } : { ok: true })), w = world({ targets: [r.target] });
+  const dead = await deadOne(w, r);
+  assert.equal(r.calls.length, MAX_ATTEMPTS);
+  assert.equal(w.lib.outboxStatus().deadLetters[0].id, dead.id);
+  failing = false;
+  const res = await quiet(() => adminCall(w.lib, `outbox/${dead.id}/replay`, 'POST'));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { id: dead.id, status: 'pending' });
+  const row = one(w.raw, dead.id);
+  assert.deepEqual([row.status, row.attempts, row.last_error], ['pending', 0, '']);
+  assert.equal(w.raw.exec("SELECT COUNT(*) AS n FROM audit WHERE action = 'outbox replay'").toArray()[0].n, 1, 'the replay is audited (an id, no content)');
+  await w.lib.outboxDrain(fixed);
+  assert.equal(one(w.raw, dead.id).status, 'delivered');
+  assert.equal(r.accepted.size, 1, 'the receiver accepted the key once');
+  await w.lib.outboxDrain(fixed); w.clock.ms += 7200000; await w.lib.outboxDrain(fixed);
+  assert.equal(r.calls.filter(k => k === dead.idempotency_key).length, MAX_ATTEMPTS + 1, 'no delivery after success: zero duplicates');
+});
+test('step 5: replaying a delivered or a pending row is refused with 409, an unknown id with 404, a non-number with 404', async () => {
+  const r = receiver(), w = world({ targets: [r.target] });
+  await published(w); await published(w);
+  await w.lib.outboxDrain({ ...fixed, limit: 1 });
+  const [done, waiting] = rowsOf(w.raw);
+  assert.equal(done.status, 'delivered');
+  assert.equal((await quiet(() => adminCall(w.lib, `outbox/${done.id}/replay`, 'POST'))).status, 409);
+  assert.equal((await quiet(() => adminCall(w.lib, `outbox/${waiting.id}/replay`, 'POST'))).status, 409);
+  assert.equal((await quiet(() => adminCall(w.lib, 'outbox/999/replay', 'POST'))).status, 404);
+  assert.equal((await quiet(() => adminCall(w.lib, 'outbox/abc/replay', 'POST'))).status, 404);
+  assert.equal(one(w.raw, done.id).status, 'delivered', 'a refused replay changed nothing');
+});
+test('step 5: replay is admin only and cannot reach another tenant\'s row', async () => {
+  const w = world({ targets: [receiver(() => ({ retry: true, code: 'down' })).target] });
+  const dead = await deadOne(w);
+  assert.equal((await quiet(() => adminCall(w.lib, `outbox/${dead.id}/replay`, 'POST', { 'x-atlas-role': 'reviewer' }))).status, 403);
+  assert.equal((await quiet(() => adminCall(w.lib, `outbox/${dead.id}/replay`, 'POST', { 'x-atlas-tenant': '22222222-2222-4222-8222-222222222222' }))).status, 404);
+  assert.equal(one(w.raw, dead.id).status, 'dead_letter');
+});
+test('step 5: a forced failure lands in dead letter after the limit and replays cleanly end to end', async () => {
+  let mode = 'fail';
+  const r = receiver(() => (mode === 'fail' ? { retry: true, code: 'down' } : { ok: true })), w = world({ targets: [r.target] });
+  const dead = await deadOne(w);
+  mode = 'ok';
+  w.lib.outboxReplay(ADMIN, dead.id);
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(rowsOf(w.raw).map(x => x.status), ['delivered']);
+});

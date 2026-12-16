@@ -122,3 +122,32 @@ export async function drain(lib, { limit = DRAIN_DEFAULT, random = Math.random }
     return result;
   } finally { running.delete(lib); }
 }
+
+// ---- admin: counts and replay (numbers, ids and codes only; never a payload) ----
+export function status(lib) {
+  const targets = [];
+  for (const r of lib.rows('SELECT target, status, COUNT(*) AS n FROM outbox GROUP BY target, status ORDER BY target')) {
+    let t = targets.find(x => x.target === r.target);
+    if (!t) targets.push(t = { target: r.target, pending: 0, delivered: 0, dead_letter: 0 });
+    t[r.status] = Number(r.n);
+  }
+  const deadLetters = lib.rows("SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter' ORDER BY id LIMIT 50")
+    .map(r => ({ ...r, revision: Number(r.revision), attempts: Number(r.attempts) }));
+  return { targets, deadLetters };
+}
+// A dead letter goes back to pending with attempts 0. A row that is delivered (or still pending) is refused: replaying a delivered row would
+// send it twice. Runs in `recorded`, so the audit line (an outbox id, no content) and the change are one transaction.
+export function replay(lib, user, id) {
+  const n = Number(id);
+  if (!Number.isSafeInteger(n) || n < 1) throw Object.assign(new Error('Not found.'), { status: 404 });
+  const row = lib.rows('SELECT id, tenant, status FROM outbox WHERE id = ?', n)[0];
+  const mine = String(user?.tenant || '').toLowerCase();
+  if (!row || (user?.tenantEnforced === true && row.tenant && row.tenant !== mine)) throw Object.assign(new Error('Not found.'), { status: 404 });
+  if (row.status !== 'dead_letter') throw Object.assign(new Error('Only a dead-lettered row can be replayed.'), { status: 409 });
+  lib.recorded(() => {
+    lib.exec(SQL.replay, lib.now(), n);
+    if (Number(lib.rows('SELECT changes() AS n')[0]?.n || 0) !== 1) throw Object.assign(new Error('This row changed. Look again.'), { status: 409 });
+    lib.log('library', user.email, 'outbox replay', 'outbox ' + n);
+  });
+  return { id: n, status: 'pending' };
+}
