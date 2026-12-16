@@ -126,9 +126,12 @@ export function memoryBreakerStore() {
   const m = new Map();
   return storeOver({ read: k => m.get(k), write: (k, v) => m.set(k, v), persisted: false });
 }
-export function breakerStore(storage) {
+export function breakerStore(storage, { log = defaultLog } = {}) {
   const kv = storage?.kv;
-  if (typeof kv?.get !== 'function' || typeof kv?.put !== 'function') return memoryBreakerStore();
+  if (typeof kv?.get !== 'function' || typeof kv?.put !== 'function') {
+    if (typeof log === 'function') { try { log({ atlas_metric: 'egress', target: 'breaker-store', code: 'BREAKER_NOT_PERSISTED' }); } catch { /* never breaks a call */ } } // visible, not silent
+    return memoryBreakerStore();
+  }
   return storeOver({ read: k => kv.get(k), write: (k, v) => kv.put(k, v), persisted: true });
 }
 // The default store. The real global fetch shares one store per isolate (production). A test that injects its own fetch gets a store
