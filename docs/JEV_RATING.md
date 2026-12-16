@@ -1027,7 +1027,7 @@ EDGE does not touch: `review.js`, `scrub.js`, `features.js`, `classify.js`, `cus
 | `src/charts.css` | Styles for dimension rows, `unsure`/`likely`/split rows and check chips. Every new `ag-*` class also gets a rule in `C.EXPORT_CSS` (`tests/charts.test.js:148`) |
 | `src/app.js` | Record dialog: engine text, holds, consent row, "Rate again", polling with backoff, auto-rate only with `rating.jevAllowed`. Storage strip: the first-sync consent row. Save toast. Reads bootstrap `jev`, `features.profile` and `admin` |
 | `src/profile-ui.js` | The `jevRating` line and turn-off action; `grantJevRating`, `revokeJevRating`, `jevRating` |
-| `ATLAS_*.html`, `deploy/cloudflare-edge/src/atlas.html` | Regenerated only: `python build.py && cp ATLAS_Voice.html deploy/cloudflare-edge/src/atlas.html` |
+| `ATLAS_Voice.html`, `deploy/cloudflare-edge/src/atlas.html` | Regenerated only: `python build.py && cp ATLAS_Voice.html deploy/cloudflare-edge/src/atlas.html` |
 | `tests/charts.test.js` | U1–U5 (U5 is the only change to an existing assertion) |
 | `tests/jev_rating_browser.py` (new) | §13.4 |
 | `.github/workflows/ci.yml` | Add `jev_rating` to the browser loop |

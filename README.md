@@ -15,7 +15,7 @@ A voice-first interviewer that investigates the actual work, preserves uncertain
 
 ## Open the HTML
 
-Open **ATLAS_Project_Intelligence.html** in a full browser. It contains the interface, particle sculpture, silent previews and local authoring tools. No frontend install, CDN, font files or provider keys are included. **Story intelligence** opens the quality lab, Markdown wiki workflow, customer-match brief and Hindsight controls.
+Open **ATLAS_Voice.html** in a full browser. It contains the interface, particle sculpture, silent previews and local authoring tools. No frontend install, CDN, font files or provider keys are included. **Story intelligence** opens the quality lab, Markdown wiki workflow, customer-match brief and Hindsight controls.
 
 For a stable local preview origin:
 
@@ -103,7 +103,7 @@ python tests/intelligence_browser.py
 python tests/depth_browser.py
 ```
 
-The primary HTML and three compatibility aliases are identical builds. Python gateway and JavaScript source are readable without a frontend framework. `docs/PRD_v12.md` explains quality, voice, memory, wiki, editorial and JEV responsibilities. `docs/EVALUATION_v12.md` contains proposed live pilot scenarios. `tests/RESULTS.json` records actual local checks and their limitations.
+`build.py` writes one page, `ATLAS_Voice.html`. Python gateway and JavaScript source are readable without a frontend framework. `docs/PRD_v12.md` explains quality, voice, memory, wiki, editorial and JEV responsibilities. `docs/EVALUATION_v12.md` contains proposed live pilot scenarios. `tests/RESULTS.json` records actual local checks and their limitations.
 
 ## What is and is not delivered
 

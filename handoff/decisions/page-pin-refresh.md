@@ -102,3 +102,7 @@ Mutants, each restored and not committed. Each command exits 1:
 After the mutants, `sha256sum ATLAS_Voice.html` is still `7a290026b91b2e3f732b31146927a158bb30243ed2bea6fd74f517ae31dd7d4a`.
 
 On `e12ff8d`, before this loop's manifest write: the test command exits 0 (pin test 6 pass, 0 fail, 829 ms). pytest is 331 passed, 2 failed, 127 warnings, 24.74s, exit 1. Both failures are the handoff tests, detail `changed: scripts/verify_page_build.sh; changed: tests/page-pin.test.js`. `node --test tests/*.test.js` is 419 pass, 0 fail, 0 skipped, 22124 ms, exit 0. Edge is 1117 pass, 0 fail, 0 skipped, 237566 ms, exit 0. `make test-ui` is 834 PASS, 0 FAIL, 26 scripts, 437s, exit 0. `check_handoff` exits 1 on that same manifest-content detail. `origin/main` is still `3d9239c112b5c5853fc49ce15424bbd29d94cfb2`. No merge.
+
+## Update (ATL-44)
+
+The four HTML aliases described above no longer exist. `build.py` writes one page, `ATLAS_Voice.html`, and `verify_page_build.sh` has no alias stage (exit 25 is gone). The rest of this note is the record of the fix as it was made. See `handoff/decisions/ATL-44-one-page.md`.

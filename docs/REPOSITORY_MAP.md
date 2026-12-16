@@ -2,8 +2,7 @@
 
 ```text
 ATLAS_Project_Intelligence/
-  ATLAS_Project_Intelligence.html  Self-contained primary browser build
-  ATLAS_Voice.html                 Identical gateway-served build
+  ATLAS_Voice.html                 The one self-contained browser build, also served by the gateway
   build.py                        Standard-library frontend builder
   src/
     voice-client.js               Selected provider / PCM / consent / end

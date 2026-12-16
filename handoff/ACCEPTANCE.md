@@ -4,7 +4,7 @@ A check passes only when its evidence exists. Keep **fixture**, **native browser
 ## Local acceptance (repeat after changes)
 | ID | Check | Evidence |
 |---|---|---|
-| L01 | Source builds four identical standalone HTML aliases; logo unchanged | Build log, SHA-256 hashes, byte comparison |
+| L01 | Source builds one standalone page, `ATLAS_Voice.html`; logo unchanged | Build log, SHA-256 hash, two builds byte-identical |
 | L02 | All project/story/quality/protocol/editor/review tests pass | `node --test tests/*.test.js`, `pytest tests/test_*.py`, full logs including warnings |
 | L03 | All four UI scripts run, no uncaught JS errors | Separate browser reports, screenshot evidence |
 | L04 | Orb reacts to played output, settles in silence, distinguishes input, freezes on pause | Worklet tests + actual rendered pixel/state checks |

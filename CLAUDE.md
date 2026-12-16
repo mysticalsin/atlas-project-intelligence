@@ -17,7 +17,7 @@ Read `00_START_HERE.md`, `handoff/CURRENT_STATUS.md` and `handoff/BUILD_PLAN.md`
 - Stay with one application and one selected voice provider (Cloudflare edge: Workers AI selected by Tony on 2026-12-09, with ElevenLabs as the fixed route for languages Workers AI cannot speak, see `handoff/decisions/ATL-60-interaction-studio.md`; the Python gateway's Kyutai route of 2026-09-26 and its OpenAI and PersonaPlex alternatives are frozen with that gateway). Do not introduce agent swarms, Kubernetes, a new frontend framework, microservices, a graph database, or automatic provider fallback without a concrete measured requirement and approval.
 
 ## Current implementation shape
-- Browser: `src/shell.html`, components/CSS, plain JavaScript; `build.py` produces four identical self-contained HTML aliases. No npm build is necessary.
+- Browser: `src/shell.html`, components/CSS, plain JavaScript; `build.py` produces one self-contained page, `ATLAS_Voice.html`. No npm build is necessary.
 - App gateway: `atlas_voice/server.py` using aiohttp; one process, bounded concurrent interviews (`ATLAS_MAX_INTERVIEWS`, `capacity.py`), one per signed-in user; PersonaPlex stays at one. Many simultaneous users is a product requirement (2026-09-26); see `handoff/SCALE_PLAN.md`.
 - Kyutai voice (selected for scale, 2026-09-26): `atlas_voice/cascade.py`, `kyutai.py`, `analyst.py`; Kyutai STT/TTS + conversation LLM + evidence analyst; see `docs/KYUTAI_SETUP.md`.
 - Hosted voice: `atlas_voice/realtime.py` and `quality.py`; live consultant transcription and quote-based tools. NVIDIA: separate PersonaPlex path in `server.py` plus optional post-session Riva in `notes.py`. They do **not** currently have feature parity.
@@ -33,7 +33,7 @@ Read `00_START_HERE.md`, `handoff/CURRENT_STATUS.md` and `handoff/BUILD_PLAN.md`
 6. When a real prerequisite is missing, mark the affected capability `BLOCKED_EXTERNAL` with its exact reason and continue independent local work. Do not simulate success, invent credentials/endpoints, or replace a real voice route with browser TTS.
 7. Recheck current official API/SDK contracts before live integrations. Record resolved dependency versions and model IDs in the target environment. Existing constraints are a historical build-environment snapshot, not a universal deployment lock.
 8. Maintain `handoff/BUILD_STATUS.md`: completed changes, touched files, executed commands, evidence paths, remaining blockers and the next task. No secrets or confidential excerpts in this log.
-9. Keep documentation current and commands executable. Rebuild every HTML alias after frontend changes. Preserve original source and attribution; no unrelated repository changes.
+9. Keep documentation current and commands executable. Rebuild the page after frontend changes. Preserve original source and attribution; no unrelated repository changes.
 
 ## Interview and evidence contract
 A useful answer establishes what happened, who was affected, why it mattered, what the consultant personally owned, what alternative was rejected, who adopted the change, what result was observed and what supports it. Recover customer fit and poor-fit conditions.
