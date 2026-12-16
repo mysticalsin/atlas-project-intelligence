@@ -19,7 +19,10 @@ export async function memoryRoutes(request, { storage, hs, env, fetcher }) {
   try {
     if (request.method === 'GET' && !path) {
       if (!hs) return json({ enabled: false, off, documents: [] });
-      const raw = await hs.documents(bank).catch(() => ({})), list = raw.items || raw.documents || raw.results || [];
+      let raw;
+      try { raw = await hs.documents(bank); }
+      catch { return json({ enabled: true, off, unavailable: true, error: 'Memory is unavailable right now.' }, 503); } // never an empty list that reads as "nothing stored"
+      const list = raw.items || raw.documents || raw.results || [];
       return json({ enabled: true, off, documents: (Array.isArray(list) ? list : []).slice(0, 100).map(d => ({ id: String(d.id || d.document_id || ''), updatedAt: d.updated_at || d.created_at || '', memories: d.memory_unit_count ?? null, tags: d.tags || [] })).filter(d => d.id) });
     }
     if (request.method === 'POST' && path === 'remember') {

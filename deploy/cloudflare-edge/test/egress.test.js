@@ -55,7 +55,7 @@ test('signalIsDeadline: the caller\'s signal is the timeout', async () => {
 
 test('a network failure rethrows the original error (never logged) and counts for the breaker', async () => {
   const boom = new Error('connect ECONNRESET ' + URL1), h = harness({ fetch: async () => { throw boom; }, breakers: memoryBreakerStore() });
-  const e = await refuse(egress('hindsight', 'documents', URL1, {}, h.ctx));
+  const e = await refuse(egress('hindsight', 'stats', URL1, {}, h.ctx));
   assert.equal(e, boom);
   assert.equal(h.ctx.breakers.get('hindsight').fails, 1);
   assert.ok(!JSON.stringify(h.lines).includes('ECONNRESET'));

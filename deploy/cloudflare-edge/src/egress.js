@@ -61,7 +61,7 @@ export const retryAfterHttp = (res, now) => {
 //        door, so it is NOT an outbound switch). auth: never stopped by any switch (it would lock everyone out).
 // family a second name ATLAS_EGRESS_OFF accepts (crm = every CRM connector)
 // breaker true: consecutive failures open the target (breaker.js transitions, 3 failures, 60 s)
-// op spec: idempotent (default true), retries (0), retryOn ([]), backoffMs(attempt) (500 * 2^attempt), jitter 0..1 (0: none; 1: full
+// op spec: aiSwitch (false: ATLAS_AI_OFF does not stop it), breaker (overrides the target), breakerKey (the state name, default the target), idempotent (default true), retries (0), retryOn ([]), backoffMs(attempt) (500 * 2^attempt), jitter 0..1 (0: none; 1: full
 //          jitter, wait uniform in [0, backoff]), retryAfter(res, now) (none), maxWaitMs (10 s), timeoutMs.
 const crmOp = op => ({ idempotent: !/\.write$/.test(String(op)), timeoutMs: 8000, retries: 2, retryOn: [429, 503], retryAfter: retryAfterHttp, backoffMs: a => 500 * (a + 1) });
 const crm = { group: 'external', family: 'crm', breaker: false, defaultOp: crmOp };
@@ -77,8 +77,12 @@ export const TARGETS = Object.freeze({
     probe: { timeoutMs: 8000 },
   } },
   hindsight: { group: 'ai', breaker: true, ops: {
-    'ensure-bank': { timeoutMs: 8000 }, retain: { timeoutMs: 15000, idempotent: false }, recall: { timeoutMs: 3000 }, // recall is on the live voice path: no retry
-    documents: { timeoutMs: 8000 }, 'forget-document': { timeoutMs: 8000 }, 'forget-all': { timeoutMs: 8000 }, stats: { timeoutMs: 8000 },
+    // recall is on the live voice path: no retry, and its own breaker so live timeouts cannot stop a person's remember or erase.
+    // A person erasing or listing their own memory is never stopped by the AI switch and never by a breaker (aiSwitch:false, breaker:false).
+    // retain and ensure-bank are model-adjacent storage and stay stoppable by ATLAS_AI_OFF.
+    'ensure-bank': { timeoutMs: 8000 }, retain: { timeoutMs: 15000, idempotent: false }, recall: { timeoutMs: 3000, breakerKey: 'hindsight:live' },
+    documents: { timeoutMs: 8000, aiSwitch: false, breaker: false }, 'forget-document': { timeoutMs: 8000, aiSwitch: false, breaker: false },
+    'forget-all': { timeoutMs: 8000, aiSwitch: false, breaker: false }, stats: { timeoutMs: 8000 },
   } },
   elevenlabs: { group: 'ai', breaker: false, ops: { tts: { timeoutMs: 15000 } } },
   'ai-keys': { group: 'ai', breaker: false, ops: { probe: { timeoutMs: 5000 } } },
@@ -98,7 +102,7 @@ export const TARGETS = Object.freeze({
   'teams-openid': { group: 'auth', breaker: false, ops: { metadata: { timeoutMs: 10000 }, jwks: { timeoutMs: 10000 } } },
 });
 
-const SPEC_DEFAULTS = { idempotent: true, retries: 0, retryOn: [], backoffMs: a => 500 * 2 ** a, jitter: 0, retryAfter: null, maxWaitMs: 10000, timeoutMs: 0 };
+const SPEC_DEFAULTS = { aiSwitch: true, breakerKey: '', idempotent: true, retries: 0, retryOn: [], backoffMs: a => 500 * 2 ** a, jitter: 0, retryAfter: null, maxWaitMs: 10000, timeoutMs: 0 };
 const specOf = (t, op) => ({ ...SPEC_DEFAULTS, ...(t.ops?.[op] ?? t.defaultOp?.(op) ?? null) });
 
 // ---- Breaker stores ----------------------------------------------------------------------------------------------------------
@@ -165,10 +169,10 @@ const outcomeOf = status => (status >= 200 && status < 300) || (status >= 300 &&
 
 // null when the call may go; 'ai' when ATLAS_AI_OFF stops it; 'target' when ATLAS_EGRESS_OFF names it. A caller that drives its own breaker
 // (rating.js) asks first, so a switched-off target never spends a breaker trial.
-export function egressRefusal(target, env) {
+export function egressRefusal(target, env, op) {
   const t = TARGETS[target];
   if (!t || t.group === 'auth') return null;
-  if (t.group === 'ai' && aiOff(env)) return 'ai';
+  if (t.group === 'ai' && (op === undefined || specOf(t, op).aiSwitch) && aiOff(env)) return 'ai';
   const off = egressOffNames(env);
   return off.has(target) || (t.family && off.has(t.family)) ? 'target' : null;
 }
@@ -181,24 +185,24 @@ export async function egress(target, op, url, init = {}, ctx = {}) {
   const say = (code, status = 0) => { if (typeof log === 'function') { try { log({ atlas_metric: 'egress', target, op, code, ...(status ? { status } : {}) }); } catch { /* never breaks a call */ } } };
 
   // 1. kill switches. An auth target is never stopped.
-  const refusal = egressRefusal(target, env);
+  const refusal = egressRefusal(target, env, op);
   if (refusal === 'ai') { say('AI_OFF'); throw aiOffError(); }
   if (refusal) { say('EGRESS_OFF'); throw new EgressError('EGRESS_OFF', { ...where, status: 503 }); }
 
   // 2. the breaker
-  const useBreaker = t.breaker === true && ctx.breaker !== false;
+  const useBreaker = (spec.breaker ?? t.breaker) === true && ctx.breaker !== false, bkey = spec.breakerKey || target;
   const store = useBreaker ? (ctx.breakers || defaultStore(ctx.fetch)) : null;
   let trial = false;
   const note = type => {
     if (!store) return;
-    const r = transition(store.get(target, now()), { type, key: ctx.breakerKey, trial, now: now() });
-    if (r.ok) store.set(target, r.state, now());
+    const r = transition(store.get(bkey, now()), { type, key: ctx.breakerKey, trial, now: now() });
+    if (r.ok) store.set(bkey, r.state, now());
   };
   if (store) {
-    const begun = transition(store.get(target, now()), { type: 'begin', key: ctx.breakerKey, now: now() });
+    const begun = transition(store.get(bkey, now()), { type: 'begin', key: ctx.breakerKey, now: now() });
     if (!begun.ok) { say('EGRESS_OPEN'); throw new EgressError('EGRESS_OPEN', { ...where, status: 503 }); }
     trial = begun.trial;
-    if (trial) store.set(target, begun.state, now());
+    if (trial) store.set(bkey, begun.state, now());
   }
 
   // 3. attempts

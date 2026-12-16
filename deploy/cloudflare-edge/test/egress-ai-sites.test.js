@@ -36,7 +36,8 @@ const sites = {
 };
 
 for (const [name, run] of Object.entries(sites)) {
-  test(`${name}: ATLAS_AI_OFF fails fast with AI_OFF and sends nothing`, async () => {
+  // A person's own memory list and erase are not stopped by the AI switch (review fix M2, test/egress-review.test.js).
+  if (name !== 'hindsight documents' && name !== 'hindsight forget') test(`${name}: ATLAS_AI_OFF fails fast with AI_OFF and sends nothing`, async () => {
     const f = counting(); await refused(run({ ATLAS_AI_OFF: '1' }, f), 'AI_OFF'); assert.equal(f.calls.length, 0);
   });
   test(`${name}: ATLAS_EGRESS_OFF names its target and sends nothing`, async () => {
@@ -67,10 +68,13 @@ test('rating: switched off is a RatingError that does not touch the breaker or s
 
 test('hindsight: three outages open the breaker and the fourth call sends nothing; recall on the live path is never retried', async () => {
   const f = counting(() => new Response('x', { status: 503 })), hs = hindsight(HS, f);
-  for (let i = 0; i < 3; i++) await assert.rejects(hs.documents('b'), e => e.status === 503);
+  for (let i = 0; i < 3; i++) await assert.rejects(hs.stats('b'), e => e.status === 503);
   assert.equal(f.calls.length, 3);
-  await refused(hs.documents('b'), 'EGRESS_OPEN'); await refused(hs.recall('b', 'q'), 'EGRESS_OPEN');
+  await refused(hs.stats('b'), 'EGRESS_OPEN'); await refused(hs.retain('b', []), 'EGRESS_OPEN');
   assert.equal(f.calls.length, 3);
+  const live = counting(() => new Response('x', { status: 503 })), lhs = hindsight(HS, live);
+  for (let i = 0; i < 3; i++) await assert.rejects(lhs.recall('b', 'q'), e => e.status === 503);
+  await refused(lhs.recall('b', 'q'), 'EGRESS_OPEN'); assert.equal(live.calls.length, 3);
   const g = counting(() => new Response('x', { status: 429 })); await assert.rejects(hindsight(HS, g).recall('b', 'q'), e => e.status === 429); assert.equal(g.calls.length, 1, 'no retry');
 });
 
