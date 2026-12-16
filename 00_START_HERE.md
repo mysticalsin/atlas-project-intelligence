@@ -21,11 +21,11 @@ For source entry points and API routes, use [handoff/CODE_MAP.md](handoff/CODE_M
 ## Three different run modes
 | Mode | Command / entry point | What it proves |
 |---|---|---|
-| Standalone interface | Open `ATLAS_Project_Intelligence.html` | Embedded orb, silent previews and local authoring. No hosted voice or cloud memory. |
+| Standalone interface | Open `ATLAS_Voice.html` | Embedded orb, silent previews and local authoring. No hosted voice or cloud memory. |
 | Safe local preview | `python3 scripts/preview.py` → `http://localhost:8000` | Only compiled HTML is served. Microphone is deliberately disabled by this preview server. |
 | Application gateway | Configure an inspected `.env`, then `bash scripts/start_gateway.sh` → configured `ATLAS_ORIGIN` | Calls the explicitly chosen real voice service when credentials, endpoint, consent and permissions are valid. |
 
-The gateway serves `ATLAS_Voice.html`, a byte-identical alias of the primary HTML. Edit `src/`, then run `python3 build.py`; do not hand-edit the compiled aliases.
+`ATLAS_Voice.html` is the only page file, and the gateway serves it. Edit `src/`, then run `python3 build.py`; do not hand-edit the compiled page.
 
 ## First actions
 ```sh

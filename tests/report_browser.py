@@ -7,7 +7,7 @@ Checks: the map places the recorded countries (interview-sourced, so hatched), t
 import json, os, re
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-ROOT = Path(__file__).resolve().parents[1]; H = (ROOT / 'ATLAS_Project_Intelligence.html').read_text(); ERR = []; OUT = ROOT / 'tests' / 'report-screens'
+ROOT = Path(__file__).resolve().parents[1]; H = (ROOT / 'ATLAS_Voice.html').read_text(); ERR = []; OUT = ROOT / 'tests' / 'report-screens'
 BOOT = {'provider': 'workers', 'providerLabel': 'ATLAS voice', 'csrf': 'tok', 'identity': {'name': 'tester@example.com', 'mode': 'access', 'subjectKey': 'k'},
         'voices': ['atlas'], 'defaultVoice': 'atlas', 'captureRequired': True, 'codecAvailable': True, 'busy': False, 'capacity': 1, 'maxSeconds': 900,
         'speakingSeconds': 600, 'memory': False, 'transcription': True, 'playbackAck': True}

@@ -38,7 +38,7 @@
 | `src/engine.js`, `app.js` | Local profiles/projects, source excerpts, measurements, story versions, review UI, storage, backup. |
 | `src/intelligence-core.js`, `intelligence-ui.js` | Quality lab, private resume, server wiki editor, narrative suggestion and matching workflow. |
 | `src/studio-core.js`, `studio-connection.js` | Preview state and configured gateway address controls. |
-| `build.py` | Standard-library template/asset inliner. `docs/BUILD_NOTES.md` and `docs/architecture.svg` are embedded build inputs. |
+| `build.py` | Standard-library template/asset inliner. Writes one page, `ATLAS_Voice.html` (ATL-44). `docs/BUILD_NOTES.md` and `docs/architecture.svg` are embedded build inputs. |
 
 ## Server API — same-origin authenticated application, not a public arbitrary proxy
 

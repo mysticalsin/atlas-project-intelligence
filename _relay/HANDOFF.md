@@ -65,7 +65,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - Tony merges. Merge only at the reviewed head. Every change needs a failing-first test and an independent review.
 
 ## Watch out
-- `build.py` writes four identical HTML aliases. Any `src/` change changes the page hash, so `PAGE_SHA256.txt` must be updated or CI fails.
+- `build.py` writes one page, `ATLAS_Voice.html`. Any `src/` change changes the page hash, so `PAGE_SHA256.txt` must be updated or CI fails.
 - `MANIFEST.json` conflicts on every merge: take either side, then regenerate it.
 - `ratelimit.js` and `security-log.js` (events, buckets) conflict often: keep both sides' entries.
 - On macOS, two pytest `.GIT` casefold tests can fail locally and pass on Linux CI.

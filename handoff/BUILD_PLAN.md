@@ -6,7 +6,7 @@ Do not rewrite completed components just to check a box. Each work package start
 
 Run `scripts/doctor.py --profile preview`, the standard-library build, full Node/Python tests and all four browser scripts. For an extracted release directory or archive, run `make verify-package PACKAGE=path` to check it against its own `MANIFEST.json`. View the supplied screenshots beside a real rendered page. Save logs under a fresh `handoff/verification/local-<date>/` directory rather than overwriting the received evidence.
 
-**Done:** build produces all four identical aliases, preserved logo hash matches, local suites pass or each failure has a reproducible regression issue. Record environment versions and distinguish fixture/native tests. No provider calls needed.
+**Done:** build produces the one page, `ATLAS_Voice.html`, preserved logo hash matches, local suites pass or each failure has a reproducible regression issue. Record environment versions and distinguish fixture/native tests. No provider calls needed.
 
 ## 1 — Run one real conversational voice path
 **Source:** `atlas_voice/config.py`, `server.py`, `realtime.py`, `quality.py`, `src/voice-client.js`, `voice-worklet.js`.

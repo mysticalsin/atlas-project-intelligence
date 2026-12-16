@@ -62,10 +62,9 @@ cmd_up() {
   for _ in $(seq 1 90); do ssh_target >/dev/null 2>&1 && break; echo -n .; sleep 10; done; echo
   ssh_target >/dev/null || die "pod has no SSH mapping after 15 min; check the RunPod console, then run down"
   for _ in $(seq 1 30); do pod_ssh true 2>/dev/null && break; sleep 10; done
-  echo "Uploading ATLAS source (no .env, vault data, keys or aliases)…"
+  echo "Uploading ATLAS source (no .env, vault data or keys)…"
   tar czf - --exclude='.venv' --exclude='data' --exclude='.env' --exclude='*.key' --exclude='.playwright-mcp' \
-      --exclude='__pycache__' --exclude='.pytest_cache' --exclude='preview' --exclude='handoff/provenance' \
-      --exclude='ATLAS_Intelligence.html' --exclude='ATLAS_Project_Intelligence.html' --exclude='ATLAS_Voice_Studio.html' . \
+      --exclude='__pycache__' --exclude='.pytest_cache' --exclude='preview' --exclude='handoff/provenance' . \
     | pod_ssh 'mkdir -p /opt/atlas && tar xzf - -C /opt/atlas'
   pod_ssh 'umask 077; cat > /opt/atlas/.workers-ai.key' < "$STATE/workers-ai.key"
   local kkey; kkey=$(openssl rand -hex 24)

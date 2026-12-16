@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
-HTML = ROOT / 'ATLAS_Voice_Studio.html'
+HTML = ROOT / 'ATLAS_Voice.html'
 class PreviewHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # Never log incoming paths, query strings or potentially sensitive data.
@@ -21,7 +21,7 @@ class PreviewHandler(BaseHTTPRequestHandler):
         # Absolute-form carries its own authority. The Host header must not answer for it.
         if request.scheme or request.netloc:
             self.send_error(403, 'Loopback Host required'); return
-        if request.path not in ('/', '/ATLAS_Voice_Studio.html') or request.query:
+        if request.path not in ('/', '/ATLAS_Voice.html') or request.query:
             self.send_error(404); return
         if not HTML.is_file():
             self.send_error(503, 'Run python3 build.py first'); return

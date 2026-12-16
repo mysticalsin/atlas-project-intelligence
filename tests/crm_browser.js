@@ -6,7 +6,7 @@
 const fs = require('fs'), path = require('path');
 let chromium;
 try { ({ chromium } = require('playwright-core')); } catch { try { ({ chromium } = require('playwright')); } catch { console.error('SKIP: playwright-core not found (set NODE_PATH)'); process.exit(2); } }
-const H = fs.readFileSync(process.env.HTML_PATH || path.join(__dirname, '..', 'ATLAS_Project_Intelligence.html'), 'utf8');
+const H = fs.readFileSync(process.env.HTML_PATH || path.join(__dirname, '..', 'ATLAS_Voice.html'), 'utf8');
 const ERR = [], CALLS = [];
 let pass = 0;
 const check = (n, v) => { console.log((v ? 'PASS ' : 'FAIL ') + n); if (!v) { process.exitCode = 1; throw new Error('FAILED: ' + n); } pass++; };

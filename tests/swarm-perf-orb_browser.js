@@ -12,7 +12,7 @@ let chromium;
 try { ({ chromium } = require('playwright-core')); } catch { try { ({ chromium } = require('playwright')); } catch { console.error('SKIP: playwright-core not found (set NODE_PATH)'); process.exit(2); } }
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i < 0 ? d : (process.argv[i + 1] ?? true); };
 const FRAMES = Number(arg('--frames', 600)), PROFILE = process.argv.includes('--profile'), OUT = arg('--json', '');
-const H = fs.readFileSync(process.env.HTML_PATH || path.join(__dirname, '..', 'ATLAS_Voice_Studio.html'), 'utf8');
+const H = fs.readFileSync(process.env.HTML_PATH || path.join(__dirname, '..', 'ATLAS_Voice.html'), 'utf8');
 
 const PUMP = `(()=>{let q=[],id=0;window.__raf={now:performance.now()};
  window.requestAnimationFrame=cb=>{q.push([++id,cb]);return id;};window.cancelAnimationFrame=x=>{q=q.filter(e=>e[0]!==x);};

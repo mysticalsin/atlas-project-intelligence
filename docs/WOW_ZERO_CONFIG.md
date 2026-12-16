@@ -46,7 +46,7 @@ Tony (product owner), verbatim:
 
 ### 2.1 Entry points
 - **Live site.** `deploy/cloudflare-edge/src/app.js` `handle()`: the host must equal `ORIGIN`, then `verifyAccess()` (RS256 Access JWT, `aud`, `iss`, `exp`), or else 401 "Sign in to use ATLAS.". `GET /` serves the page with `window.ATLAS_RUNTIME = {subjectKey, authMode: 'access', name: <verified email>}` (`:131-133`). The Python gateway injects `ATLAS_RUNTIME` the same way (`atlas_voice/server.py:104`). A saved file keeps the `/* SERVER_RUNTIME */` placeholder, so `ATLAS_RUNTIME` is absent there. Access today is email one-time PIN for `tony.walteur@gmail.com` only (`deploy/cloudflare-edge/README.md`).
-- **Saved HTML file** (`file://`, any of the four `ATLAS_*.html` aliases). `src/voice-client.js` `check()` throws "The orb is running locally; a voice model is not connected…", and the catch shows `#gatewayOpenBox` in `#voiceConnectionDialog` (`src/shell.html`). There the user types an address. `src/studio-connection.js` `validate()` checks it with `AtlasStudioCore.gatewayOrigin` and requires the "I recognize and trust this application address" tick before the link is enabled.
+- **Saved HTML file** (`file://`, `ATLAS_Voice.html`). `src/voice-client.js` `check()` throws "The orb is running locally; a voice model is not connected…", and the catch shows `#gatewayOpenBox` in `#voiceConnectionDialog` (`src/shell.html`). There the user types an address. `src/studio-connection.js` `validate()` checks it with `AtlasStudioCore.gatewayOrigin` and requires the "I recognize and trust this application address" tick before the link is enabled.
 - **Teams tab.** WOW F4.6: `GET /teams/tab` (pre-Access) will call `app.openLink(ORIGIN)`.
 - **Old links.** Any path other than the known routes answers JSON 404 "This feature is not available in this deployment." (for example `/ATLAS_Voice.html`).
 
@@ -650,7 +650,7 @@ The memory sentence is new consent copy: the DPO reviews it together with the co
 **Python:**
 - `tests/test_voice.py`: `project_context` drops `consultant`, and `make_prompt` output does not contain the consultant name.
 - `tests/test_entra_claims.py` (new, stdlib): parses the claims list in `deploy/cloudflare-edge/entra/enable_entra.sh` and asserts it equals `["tid","oid","roles","preferred_username","name","given_name","family_name"]` (identity claims first).
-- `tests/test_build_home.py` (new, stdlib): `ATLAS_HOME` equals the `wrangler.jsonc` ORIGIN in all four aliases; the environment override works; invalid values give `''`.
+- `tests/test_build_home.py` (new, stdlib): `ATLAS_HOME` equals the `wrangler.jsonc` ORIGIN in `ATLAS_Voice.html`; the environment override works; invalid values give `''`.
 
 **App node tests (`tests/*.test.js`):**
 - `tests/profile-core.test.js` (new, UMD `AtlasProfileCore`):

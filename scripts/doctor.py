@@ -139,8 +139,8 @@ def probe(profile: str, values: Mapping[str, str]) -> dict:
     def present(key: str) -> bool:
         return bool(values.get(key, '').strip())
     add('python', sys.version_info >= (3, 11), 'Python 3.11+ required for the supported gateway environment.')
-    required = ['build.py', 'src/shell.html', 'assets/Mantu.svg', 'ATLAS_Project_Intelligence.html', 'ATLAS_Voice.html']
-    add('source', all((ROOT/p).is_file() for p in required), 'Build source, logo and compiled entry points must be present.')
+    required = ['build.py', 'src/shell.html', 'assets/Mantu.svg', 'ATLAS_Voice.html']
+    add('source', all((ROOT/p).is_file() for p in required), 'Build source, logo and compiled page must be present.')
     add('node', bool(shutil.which('node')), 'Node with node --test is needed for JavaScript unit tests.', required=False)
     add('pytest', available('pytest'), 'Install requirements-test.txt to run Python unit tests.', required=False)
     add('playwright', available('playwright'), 'Playwright plus Chromium is needed for browser checks.', required=False)

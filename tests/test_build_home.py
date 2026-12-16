@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-ALIASES = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html', 'ATLAS_Voice.html']
+PAGE = 'ATLAS_Voice.html'
+DROPPED = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html']
 SLOT = re.compile(r'<script>window\.ATLAS_HOME=("[^"<]*");</script>')
 
 
@@ -34,14 +35,14 @@ def build(tmp, env_value=None, wrangler=None):
         env['ATLAS_HOME_URL'] = env_value
     r = subprocess.run([sys.executable, str(tmp / 'build.py')], capture_output=True, text=True, env=env, timeout=120)
     assert r.returncode == 0, r.stderr
-    return [(tmp / a).read_text() for a in ALIASES]
+    assert not [a for a in DROPPED if (tmp / a).exists()]
+    return [(tmp / PAGE).read_text()]
 
 
 def test_delivered_aliases_carry_the_wrangler_origin():
     want = origin()
     assert re.fullmatch(r'https://[a-z0-9.-]+', want)
-    for a in ALIASES:
-        assert homes((ROOT / a).read_text()) == [want], a + ': run python3 build.py'
+    assert homes((ROOT / PAGE).read_text()) == [want], PAGE + ': run python3 build.py'
 
 
 def test_default_comes_from_wrangler_origin(tmp_path):

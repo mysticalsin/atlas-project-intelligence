@@ -1344,7 +1344,7 @@ T1-S0 edge scaffold (≈ 1 day): util.js, REAL scrub.js + snippets.js + review.j
    └──▶ T3 trust & capture (F3 claims + /confirm, F4 outreach + staffing + Teams bot/launcher) ─┤──▶ INTEGRATION (T1 owner):
 T4-S0 browser scaffold (slots, containers, ATLAS_APP, bridge contract, engine persistence, stubs)  │    merge, build, full suites,
    ├──▶ T4 workspace UI (F1, F2, F3, F4, F6, F7 views; mocked suites; wow_edge_browser.py) ──┤    wow_edge_browser.py,
-   └──▶ T5 live interview UI (F5 board, gap checklist, results, send/apply) ───────────────────┘    commit HTML aliases, no deploy
+   └──▶ T5 live interview UI (F5 board, gap checklist, results, send/apply) ───────────────────┘    commit the HTML page, no deploy
 ```
 
 - **T2 and T3 depend only on T1-S0**, and T1-S0 ships *real* `scrub.js`, `snippets.js`, the `review.js` fix and the bids table plus `getRequirement`/`bidView`. Their leak and alignment tests therefore run against the real masking and sentence split, never a no-op stub. They do not wait for T1 steps 1-4.
@@ -1495,7 +1495,7 @@ Shared-file owners are therefore:
    - Ask ATLAS with the map;
    - outcome won ×5 → the reviewer's win panel shows the rate, and a plain user sees no story table.
 4. Flip `READY` only for features whose acceptance tests pass. Merge the five `handoff/status/T<n>.md` files into `handoff/BUILD_STATUS.md` with the sections implemented, locally verified, provider verified (none), blocked (§5), Tony's pending decisions (§5) and gates still open. Update `docs/INTEGRATIONS.md` and the stale `deploy/cloudflare-edge/README.md` line.
-5. Commit the regenerated HTML aliases and `deploy/cloudflare-edge/src/atlas.html` once, in the integration commit (CLAUDE.md work rule 9).
+5. Commit the regenerated HTML page and `deploy/cloudflare-edge/src/atlas.html` once, in the integration commit (CLAUDE.md work rule 9).
 6. **Do not deploy.** Tell Tony which Access, vars, secrets and decisions (§5) each feature needs before it is useful live.
 
 ### 6.7 Status files and generated artefacts (CLAUDE.md work rules 8 and 9)
@@ -1503,7 +1503,7 @@ Shared-file owners are therefore:
 - **Generated files.**
   - T2 commits `src/policy.generated.js` (generated with `--policy-only`) and `test/gap.vectors.json`; `test/pace.vectors.json` must not change.
   - T1 commits `test/jev-customer.vectors.json`.
-  - Every track that changes frontend files rebuilds the HTML aliases locally after each change (CLAUDE.md rule 9) and runs its suites, but does not commit them. CI builds its own copy (`python build.py` in `ci.yml`), so branches stay green. The integration step commits them once.
+  - Every track that changes frontend files rebuilds the HTML page locally after each change (CLAUDE.md rule 9) and runs its suites, but does not commit them. CI builds its own copy (`python build.py` in `ci.yml`), so branches stay green. The integration step commits them once.
 
 ---
 

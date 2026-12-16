@@ -157,7 +157,7 @@ def boot(role: str) -> dict:
 
 
 def journey_screenshot(repo: Path, out: Path, *, role: str, width: int) -> None:
-    html = (repo / 'ATLAS_Project_Intelligence.html').read_text(encoding='utf-8')
+    html = (repo / 'ATLAS_Voice.html').read_text(encoding='utf-8')
 
     def route(r):
         u = r.request.url.split('?', 1)[0].rstrip('/')
@@ -190,7 +190,7 @@ def journey_screenshot(repo: Path, out: Path, *, role: str, width: int) -> None:
 
 
 def admin_hash_screenshot(repo: Path, out: Path) -> None:
-    html = (repo / 'ATLAS_Project_Intelligence.html').read_text(encoding='utf-8')
+    html = (repo / 'ATLAS_Voice.html').read_text(encoding='utf-8')
 
     def route(r):
         u = r.request.url.split('?', 1)[0].rstrip('/')
@@ -218,13 +218,7 @@ def admin_hash_screenshot(repo: Path, out: Path) -> None:
 
 
 def ensure_html(repo: Path) -> None:
-    aliases = [
-        'ATLAS_Project_Intelligence.html',
-        'ATLAS_Intelligence.html',
-        'ATLAS_Voice_Studio.html',
-        'ATLAS_Voice.html',
-    ]
-    if all((repo / name).is_file() for name in aliases):
+    if (repo / 'ATLAS_Voice.html').is_file():
         return
     subprocess.run([sys.executable, str(repo / 'build.py')], cwd=repo, check=True)
 

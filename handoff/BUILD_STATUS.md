@@ -2246,3 +2246,9 @@ Not changed, recorded: L4 SCIM lockout fails open on a store error for a subject
 - Not done by this build: page rebuild, `PAGE_SHA256.txt`, `csp.generated.js`, MANIFEST (Tony rebuilds them). No provider call: Flux latency, echo behaviour, accuracy and cost are UNVERIFIED (BLOCKED_EXTERNAL until a deployed sandbox run). No new environment variable.
 - Run summary shape change: every summary now has `turn_engine` and `counters.flux_turns`; the stored counters JSON gains both.
 
+### 2026-12-16: ATL-44 one page file (branch `atl-44/one-page`)
+
+- Plan: `/Users/tony/.claude/plans/atl-44-one-page.md`; notes in `handoff/decisions/ATL-44-one-page.md`.
+- Result: `build.py` writes only `ATLAS_Voice.html`; `ATLAS_Project_Intelligence.html`, `ATLAS_Intelligence.html` and `ATLAS_Voice_Studio.html` are removed. Same bytes, so `PAGE_SHA256.txt` is unchanged. `atlas_voice/` is untouched.
+- Touched: `build.py`, `scripts/{verify_page_build.sh,check_handoff.py,doctor.py,preview.py,capture_pr10_evidence.py,capture_v12.py,measure_journey_overflow.py,runpod_bakeoff.sh}`, the page-name tests and browser tests, `START_HERE.html`, and the live docs (CLAUDE.md, README, 00_START_HERE, REPOSITORY_MAP, ACCEPTANCE L01, CURRENT_STATUS, CODE_MAP, BUILD_PLAN, WOW docs, _relay/HANDOFF.md).
+- Not done by this build: `MANIFEST.json` (Tony regenerates it; `primary` lives in the manifest, not in `check_handoff.py`). Browser suites not run (no Playwright). Pytest files that import `aiohttp` not run.

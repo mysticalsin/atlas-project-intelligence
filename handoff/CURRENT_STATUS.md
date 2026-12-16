@@ -6,7 +6,7 @@
 
 The supplied application was rebuilt and its existing suites rerun for this handoff: **104 Node unit checks, 120 Python tests, and 151 browser assertions: 375 in total, with zero failures.** Python reports 81 existing aiohttp warnings. Provider/audio/identity fixtures are explicit test doubles; no real account, microphone or GPU evaluation was performed. New handoff-tool tests are listed separately in `verification/RESULTS.json`.
 
-The compiled primary HTML and its three aliases still match the v12 application byte-for-byte. Runtime `src/`, `atlas_voice/` and `assets/Mantu.svg` are preserved. Handoff changes are documentation, build/test entry points, dependency examples, packaging hygiene and offline diagnostics.
+The compiled page, `ATLAS_Voice.html` (the three alias files were dropped in ATL-44, same bytes), still matches the v12 application byte-for-byte. Runtime `src/`, `atlas_voice/` and `assets/Mantu.svg` are preserved. Handoff changes are documentation, build/test entry points, dependency examples, packaging hygiene and offline diagnostics.
 
 ## Capability matrix
 | Capability | Existing source | Status and remaining work |

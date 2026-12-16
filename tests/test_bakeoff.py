@@ -15,12 +15,12 @@ def test_plan_exposes_only_ssh_on_one_secure_gpu_without_secrets(tmp_path):
     assert body['gpuTypeIds']==['NVIDIA L40S'] and set(body['env'])=={'PUBLIC_KEY'}
     assert 'devel' in body['imageName']
 
-def test_upload_excludes_secrets_vault_and_duplicate_aliases():
+def test_upload_excludes_secrets_vault_and_names_no_dropped_page():
     tar=('tar','czf','-',"--exclude=.venv","--exclude=data","--exclude=.env","--exclude=*.key","--exclude=.playwright-mcp",
-         "--exclude=__pycache__","--exclude=.pytest_cache","--exclude=preview","--exclude=handoff/provenance",
-         "--exclude=ATLAS_Intelligence.html","--exclude=ATLAS_Project_Intelligence.html","--exclude=ATLAS_Voice_Studio.html",'.')
+         "--exclude=__pycache__","--exclude=.pytest_cache","--exclude=preview","--exclude=handoff/provenance",'.')
     script=(ROOT/'scripts/runpod_bakeoff.sh').read_text()
     for flag in tar[3:-1]:assert flag.split('=',1)[1] in script,flag
+    assert 'ATLAS_Intelligence' not in script and 'ATLAS_Voice_Studio' not in script and 'ATLAS_Project_Intelligence.html' not in script
     listing=subprocess.run(' '.join(f"'{a}'" for a in tar)+' | tar tzf -',shell=True,cwd=ROOT,capture_output=True,text=True).stdout.split('\n')
     names=[n.lstrip('./') for n in listing if n]
     assert 'ATLAS_Voice.html' in names and 'scripts/pod_setup.sh' in names and 'atlas_voice/cascade.py' in names
