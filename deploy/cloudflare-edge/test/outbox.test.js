@@ -479,3 +479,29 @@ test('review H1: a published story that never changed queues nothing extra on a 
   w.lib.setState(w.lib.row(id), { ...w.lib.row(id).state, ratingGen: 5 }, 'atlas', 'rated', '');
   assert.equal(rowsOf(w.raw).length, 1);
 });
+
+// ---- review fix M1: the admin views and the replay are scoped to the admin's tenant ----
+const T2 = '22222222-2222-4222-8222-222222222222';
+const seedRow = (raw, tenant, status, n) => raw.exec("INSERT INTO outbox (tenant, record_id, revision, target, op, payload_hash, idempotency_key, status, attempts, next_at, last_error, created_at) VALUES (?, ?, 1, 'fake', 'publish', 'h', ?, ?, 0, 'x', '', 'x')", tenant, 'rec' + n, 'fake:rec' + n + ':1:publish:' + n, status);
+test('review M1: in a shared store the admin counts and dead letters show only the admin\'s tenant', () => {
+  const w = world();
+  seedRow(w.raw, T1, 'dead_letter', 1); seedRow(w.raw, T1, 'pending', 2); seedRow(w.raw, T2, 'dead_letter', 3); seedRow(w.raw, T2, 'delivered', 4); seedRow(w.raw, '', 'dead_letter', 5);
+  const mine = w.lib.outboxStatus(ADMIN);
+  assert.deepEqual(mine.targets, [{ target: 'fake', pending: 1, delivered: 0, dead_letter: 1 }]);
+  assert.deepEqual(mine.deadLetters.map(d => d.recordId), ['rec1']);
+  const all = w.lib.outboxStatus({ email: 'admin@mantu.com', role: 'admin', tenant: '', tenantEnforced: false });
+  assert.equal(all.deadLetters.length, 3, 'the local sandbox (no enforcement) sees everything');
+});
+test('review M1: replay refuses another tenant\'s row and an empty-tenant row under enforcement; the sandbox may replay both', () => {
+  const w = world();
+  seedRow(w.raw, T2, 'dead_letter', 1); seedRow(w.raw, '', 'dead_letter', 2);
+  for (const id of [1, 2]) assert.throws(() => w.lib.outboxReplay(ADMIN, id), e => e.status === 404);
+  assert.deepEqual(rowsOf(w.raw).map(r => r.status), ['dead_letter', 'dead_letter']);
+  assert.equal(w.lib.outboxReplay({ email: 'a@mantu.com', role: 'admin', tenant: '', tenantEnforced: false }, 2).status, 'pending');
+});
+test('review M1: GET admin/outbox through the route is scoped too', async () => {
+  const w = world();
+  seedRow(w.raw, T1, 'dead_letter', 1); seedRow(w.raw, T2, 'dead_letter', 3);
+  const body = await (await quiet(() => adminCall(w.lib, 'admin/outbox'))).json();
+  assert.deepEqual(body.deadLetters.map(d => d.recordId), ['rec1']);
+});

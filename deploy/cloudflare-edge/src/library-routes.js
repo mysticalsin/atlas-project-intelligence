@@ -200,7 +200,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
     }
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
-    if (id === 'admin' && action === 'outbox' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.outboxStatus()); } // ATL-20: counts by target and status, dead letters (ids and codes)
+    if (id === 'admin' && action === 'outbox' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.outboxStatus(user)); } // ATL-20: counts by target and status, dead letters (ids and codes)
     if (id === 'outbox' && method === 'POST' && arg === 'replay' && parts.length === 3) { deny(user); return json(lib.outboxReplay(user, action)); } // ATL-20: admin only; origin, CSRF and the hourly budget are spent at the Worker
     if (id === 'admin' && action === 'restore') { const r = await restoreRoutes(ctx, { storage, abort, log }); return json(r.body, r.status || 200); } // ATL-112: point-in-time restore of this one object, dry run first
     if (id === 'admin' && action === 'migration') { const r = await migrationAdminRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: start, inspect, restart, lift read-only

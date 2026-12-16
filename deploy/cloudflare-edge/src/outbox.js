@@ -132,14 +132,17 @@ export async function drain(lib, { limit = DRAIN_DEFAULT, random = Math.random }
 }
 
 // ---- admin: counts and replay (numbers, ids and codes only; never a payload) ----
-export function status(lib) {
-  const targets = [];
-  for (const r of lib.rows('SELECT target, status, COUNT(*) AS n FROM outbox GROUP BY target, status ORDER BY target')) {
+// Under tenant enforcement an admin sees only the rows of their own tenant (a global object holds every tenant); a row with no tenant is never shown.
+// Without enforcement (the local sandbox) and without a user (internal callers) nothing is filtered.
+const scopeOf = user => (user?.tenantEnforced === true ? { sql: ' AND tenant = ?', args: [String(user.tenant || '').trim().toLowerCase() || '\u0000'] } : { sql: '', args: [] });
+export function status(lib, user) {
+  const scope = scopeOf(user), targets = [];
+  for (const r of lib.rows('SELECT target, status, COUNT(*) AS n FROM outbox WHERE 1 = 1' + scope.sql + ' GROUP BY target, status ORDER BY target', ...scope.args)) {
     let t = targets.find(x => x.target === r.target);
     if (!t) targets.push(t = { target: r.target, pending: 0, delivered: 0, dead_letter: 0 });
     t[r.status] = Number(r.n);
   }
-  const deadLetters = lib.rows("SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter' ORDER BY id LIMIT 50")
+  const deadLetters = lib.rows("SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter'" + scope.sql + ' ORDER BY id LIMIT 50', ...scope.args)
     .map(r => ({ ...r, revision: Number(r.revision), attempts: Number(r.attempts) }));
   return { targets, deadLetters };
 }
@@ -149,8 +152,8 @@ export function replay(lib, user, id) {
   const n = Number(id);
   if (!Number.isSafeInteger(n) || n < 1) throw Object.assign(new Error('Not found.'), { status: 404 });
   const row = lib.rows('SELECT id, tenant, status FROM outbox WHERE id = ?', n)[0];
-  const mine = String(user?.tenant || '').toLowerCase();
-  if (!row || (user?.tenantEnforced === true && row.tenant && row.tenant !== mine)) throw Object.assign(new Error('Not found.'), { status: 404 });
+  const mine = String(user?.tenant || '').trim().toLowerCase();
+  if (!row || (user?.tenantEnforced === true && (!mine || row.tenant !== mine))) throw Object.assign(new Error('Not found.'), { status: 404 });
   if (row.status !== 'dead_letter') throw Object.assign(new Error('Only a dead-lettered row can be replayed.'), { status: 409 });
   lib.recorded(() => {
     lib.exec(SQL.replay, lib.now(), n);

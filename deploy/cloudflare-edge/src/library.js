@@ -1482,7 +1482,7 @@ export class Library {
   // Vectorize proposes story ids. Every id is read again from SQLite, must be in the reader's tenant, and must pass access().
   outboxDrain(options = {}) { return ob.drain(this, options); } // ATL-20
   outboxSync(id, options = {}) { return ob.sync(this, id, options); } // ATL-20: the erasure paths (subject-rights.js)
-  outboxStatus() { return ob.status(this); }
+  outboxStatus(user) { return ob.status(this, user); }
   outboxReplay(user, id) { return ob.replay(this, user, id); }
   touchVector(id, op = 'upsert') { return vx.touch(this, id, op); }
   vectorDrain(options = {}) { return vx.drain(this, options); }
