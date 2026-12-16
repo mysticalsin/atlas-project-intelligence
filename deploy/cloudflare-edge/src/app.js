@@ -811,7 +811,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
     // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
     // ATL-46: the stored kill switches (src/switches.js). An admin of the operator tenant only; Origin and CSRF on the PUT.
     if (url.pathname.replace(/\/$/, '') === SWITCHES_PATH) {
-      return switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, respond: (body, status = 200) => json(env, body, status, { 'Cache-Control': 'no-store' }) });
+      return switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, spend: () => spend('switches', limitOf(env, 'SWITCHES_HOUR')), respond: (body, status = 200) => json(env, body, status, { 'Cache-Control': 'no-store' }) });
     }
     // ATL-130 BEGIN: admin AI provider keys (src/ai-keys.js). An admin of the operator tenant only (the restore rule); Origin and CSRF on PUT, DELETE and
     // the test; those three spend the per-admin `ai-keys` budget (RL_AI_KEYS_HOUR). The key is encrypted here and is never returned, logged or audited.

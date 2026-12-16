@@ -4,14 +4,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sqlOf } from './hold.js';
 import { tuning, SWITCH_TTL_MS } from '../src/switches.js';
+import { LIMITS } from '../src/ratelimit.js';
 import { TARGETS } from '../src/egress.js';
 import { world, as, TID, BY } from './switch-world.js';
 
 const P = '/api/admin/switches';
 const OTHER = 'dddddddd-0000-4000-8000-000000000004', HEX = 'abcdef0123456789';
-const put = (me, body, extra = {}) => me.go(P, { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body), ...extra });
+// The PUT carries the updatedAt the admin saw (M3). `put` reads it first, as the panel does; `putRaw` sends exactly the body given.
+const putRaw = (me, body, extra = {}) => me.go(P, { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body), ...extra });
+const put = async (me, body, extra = {}) => {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || 'updatedAt' in body) return putRaw(me, body, extra);
+  const g = await me.go(P); const seen = g.status === 200 ? (await g.json()).updatedAt : null;
+  return putRaw(me, { ...body, updatedAt: seen }, extra);
+};
 const audit = w => { const l = w.libs.get('global'); return l ? sqlOf(l).exec('SELECT actor, action, detail FROM audit ORDER BY seq').toArray().filter(a => a.action === 'kill switch changed') : []; };
 const reset = () => { tuning.now = () => Date.now(); tuning.ttlMs = SWITCH_TTL_MS; };
+const knownNames = () => [...new Set(Object.entries(TARGETS).filter(([, t]) => t.group !== 'auth').flatMap(([n, t]) => [n, ...(t.family ? [t.family] : [])]))];
 const by = (j, key) => j.switches.find(s => s.key === key);
 
 test('access: a non-admin gets 403 on both verbs; an admin of another tenant 403 AI_KEYS_SCOPE-style; the shape is 404; no write happens', async () => {
@@ -96,7 +104,7 @@ test('validation: unknown egress names are 400 with the known list; blocked_subs
   for (const body of [{ egress_off: ['entra'] }, { blocked_subs: ['short'] }, { blocked_subs: ['g'.repeat(16)] }, { blocked_subs: ['a'.repeat(65)] }, { ai_off: 'yes' }, { read_only: 1 }, { egress_off: 'crm' }, {}, { nope: true }, [], 'x', '{"ai_off": tru']) {
     const r = await put(me, body); assert.equal(r.status, 400, JSON.stringify(body));
   }
-  assert.equal((await put(me, 'x'.repeat(5000))).status, 413);
+  assert.equal((await put(me, 'x'.repeat(40000))).status, 413);
   for (const name of Object.keys(TARGETS).filter(k => TARGETS[k].group !== 'auth')) assert.equal((await put(me, { egress_off: [name] })).status, 200, name);
   assert.equal(audit(w).length > 0, true); assert.deepEqual((await (await me.go(P)).json()).switches.find(s => s.key === 'blocked_subs').stored, []);
 });
@@ -134,4 +142,46 @@ test('bootstrap: an admin gets securityFlags (effective, by name, as the runbook
   assert.ok(!JSON.stringify(a.securityFlags).includes('crm'), 'names, never values');
   const clean = await (await (await as(world().env, 'ATLAS.Admin')).go('/api/bootstrap')).json();
   assert.deepEqual(clean.securityFlags, [], 'an admin of a clean deployment gets an empty list');
+});
+
+// ---- review round: M3 (lost update), L7 (body cap), L6 (rate limit) ----
+test('M3: a PUT must carry the updatedAt the admin saw; a stale one is 409 stale and stores nothing, a fresh one goes through', async () => {
+  const w = world(), me = await as(w.env, 'ATLAS.Admin'), seen = async () => (await (await me.go(P)).json()).updatedAt;
+  assert.equal(await seen(), null, 'nothing stored yet');
+  const u0 = await seen();
+  assert.equal((await putRaw(me, { ai_off: true })).status, 400, 'no updatedAt at all is refused');
+  assert.equal((await putRaw(me, { ai_off: true, updatedAt: 'x' })).status, 400);
+  assert.equal((await putRaw(me, { updatedAt: null })).status, 400, 'the stamp alone changes nothing');
+  assert.equal(audit(w).length, 0);
+  const first = await putRaw(me, { ai_off: true, updatedAt: u0 }); assert.equal(first.status, 200);
+  const u1 = (await first.json()).updatedAt; assert.ok(Number.isFinite(u1)); assert.equal(u1, await seen(), 'the answer carries the stamp a later GET shows');
+  // A second admin saved from the same view: their list would overwrite the first admin's change.
+  const lost = await putRaw(me, { read_only: true, updatedAt: u0 }), lj = await lost.json();
+  assert.equal(lost.status, 409); assert.equal(lj.code, 'stale'); assert.match(lj.error, /reload/i);
+  assert.equal(audit(w).length, 1, 'nothing was written by the stale request');
+  assert.equal(by(await (await me.go(P)).json(), 'read_only').stored, false);
+  assert.equal((await putRaw(me, { read_only: true, updatedAt: u1 })).status, 200);
+  const u2 = await seen(); assert.ok(u2 > u1, 'two saves in one millisecond still move the stamp');
+  const same = await putRaw(me, { read_only: true, updatedAt: u2 }); assert.equal(same.status, 200, 'a save that changes nothing');
+  assert.equal((await same.json()).updatedAt, u2, 'and leaves the stamp as the store has it');
+  assert.equal((await putRaw(me, { ai_off: false, updatedAt: u1 })).status, 409, 'the old stamp is stale for good');
+});
+
+test('L7: the body cap fits the validator maximum (200 blocked entries of 64 characters plus every known outbound target)', async () => {
+  const w = world(), me = await as(w.env, 'ATLAS.Admin');
+  const blocked = Array.from({ length: 200 }, (_, i) => String(i + 1).padStart(4, '0').repeat(16)), body = { blocked_subs: blocked, egress_off: knownNames() };
+  assert.ok(JSON.stringify(body).length > 4096, 'larger than the old cap');
+  const r = await put(me, body); assert.equal(r.status, 200);
+  assert.equal(by(await r.json(), 'blocked_subs').stored.length, 200);
+  assert.equal((await put(me, 'x'.repeat(40000))).status, 413);
+});
+
+test('L6: the PUT spends the per-admin switches budget (30 per hour, RL_SWITCHES_HOUR overrides), then 429; reading is free', async () => {
+  assert.equal(LIMITS.SWITCHES_HOUR, 30);
+  const w = world({ RL_SWITCHES_HOUR: '2' }), me = await as(w.env, 'ATLAS.Admin');
+  assert.equal((await put(me, { ai_off: true })).status, 200); assert.equal((await put(me, { ai_off: false })).status, 200);
+  const third = await put(me, { ai_off: true }); assert.equal(third.status, 429); assert.ok(Number(third.headers.get('retry-after')) >= 1);
+  assert.equal((await me.go(P)).status, 200); assert.equal(by(await (await me.go(P)).json(), 'ai_off').stored, false, 'the refused write stored nothing');
+  assert.ok(me.logs.some(l => l.event === 'rate_limited' && l.bucket === 'switches'));
+  assert.equal((await putRaw(me, '{"nope":1}')).status, 400, 'a malformed body is refused before it costs budget');
 });

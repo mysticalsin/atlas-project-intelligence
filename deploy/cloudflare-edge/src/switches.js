@@ -219,16 +219,20 @@ export async function store({ lib, user, method, parts, body, env }) {
   if (method !== 'POST' || parts.length !== 2 || parts[1] !== 'set') throw fail(404, 'Not found.');
   const b = obj(body), by = typeof b.by === 'string' && /^[0-9a-f]{16,64}$/.test(b.by) ? b.by : '';
   if (!by) throw fail(400, 'A switch change needs the pseudonymous subject key of the admin.');
-  const patch = validPatch(b.patch), at = Date.parse(lib.now()) || Date.now();
+  const patch = validPatch(b.patch), prev = readRow(lib, tenant, false);
+  // M3: the admin saw this stamp (null: nothing stored yet). A different stamp means another admin saved since, and this write would overwrite their change.
+  if (b.expect !== undefined && (b.expect ?? null) !== (prev?.updated_at ?? null)) throw fail(409, 'The switches changed since they were read.');
+  const at = Math.max(Date.parse(lib.now()) || Date.now(), (prev?.updated_at ?? 0) + 1); // strictly after the last stamp, so two saves in one millisecond still differ
   let changed = [];
   lib.recorded(() => {
-    const old = readRow(lib, tenant, false)?.switches || EMPTY_SWITCHES, next = { ...old, ...patch };
+    const old = prev?.switches || EMPTY_SWITCHES, next = { ...old, ...patch };
     changed = Object.keys(patch).filter(k => (FLAGS.includes(k) ? old[k] !== next[k] : !sameList(old[k], next[k])));
     if (!changed.length) return;
     lib.exec('INSERT OR REPLACE INTO kill_switches (tenant, value, updated_at) VALUES (?, ?, ?)', tenant, JSON.stringify(normalizeSwitches(next)), at);
     lib.log('kill-switches', by, 'kill switch changed', changed.map(k => FLAGS.includes(k) ? `${k} ${onOff(old[k])}->${onOff(next[k])}` : `${k} ${old[k].length}->${next[k].length}`).join('; '));
   });
-  return { body: { stored: true, changed, at, switches: readRow(lib, tenant, false)?.switches || EMPTY_SWITCHES } };
+  const now = readRow(lib, tenant, false); // the stamp as stored: unchanged when the save changed nothing
+  return { body: { stored: true, changed, at: now?.updated_at ?? null, switches: now?.switches || EMPTY_SWITCHES } };
 }
 
 // ---- the admin routes (Worker): GET and PUT /api/admin/switches ---------------------------------------------------------------
@@ -236,6 +240,7 @@ export async function store({ lib, user, method, parts, body, env }) {
 // operator tenant 403, Origin+CSRF 403 on the write, body 413/400, then the store. The route is the one admin write that READ_ONLY does not refuse (app.js), so an
 // operator can always turn read-only off again; it is not an AI route either. GET reads the store itself (never the cache) so the panel shows what is stored now.
 export const SWITCHES_PATH = '/api/admin/switches';
+const BODY_MAX = 32768; // 200 blocked entries of 64 characters, up to 200 outbound names and the stamp, with room to spare
 const STOPS = Object.freeze({
   read_only: 'Stops every save and every change for everyone, and every new interview. Reading keeps working.',
   ai_off: 'Stops every model call and every AI provider request. Interviews are refused politely and running live sessions end. Notes can still be read and edited.',
@@ -268,7 +273,9 @@ const reject = (status, code, error, extra) => ({ status, body: { error, code, .
 function checkBody(raw, subjectKey) {
   let b; try { b = JSON.parse(raw); } catch { b = null; }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return reject(400, 'bad_request', 'Send the switches to change as a JSON object. Nothing was changed.');
-  const keys = Object.keys(b);
+  // M3: the stamp the admin saw (GET updatedAt, null when nothing was stored). It is not a switch.
+  if (!Object.hasOwn(b, 'updatedAt') || (b.updatedAt !== null && !Number.isSafeInteger(b.updatedAt))) return reject(400, 'bad_request', 'Send the updatedAt you read with the switches. Nothing was changed.');
+  const keys = Object.keys(b).filter(k => k !== 'updatedAt'), expect = b.updatedAt;
   if (!keys.length) return reject(400, 'bad_request', 'Name at least one switch to change. Nothing was changed.');
   const patch = {};
   for (const k of keys) {
@@ -285,9 +292,9 @@ function checkBody(raw, subjectKey) {
     }
     patch[k] = list;
   }
-  return { patch };
+  return { patch, expect };
 }
-export async function switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, respond }) {
+export async function switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, spend, respond }) {
   const method = request.method;
   if (url.pathname.replace(/\/$/, '') !== SWITCHES_PATH || (method !== 'GET' && method !== 'PUT')) return respond({ error: 'Not found.' }, 404);
   if (role !== 'admin') { slog.log('access_denied', 'FORBIDDEN', 403); return respond({ error: 'The kill switches are only for a verified admin.' }, 403); }
@@ -300,11 +307,13 @@ export async function switchRoutes(request, { env, url, role, tenant, subjectKey
     return respond(view(env, normalizeSwitches(r.body.switches), Number.isFinite(r.body.updated_at) ? r.body.updated_at : null));
   }
   const refused = sessionGuard(); if (refused) return refused;
-  const raw = await boundedText(request, 4096);
+  const raw = await boundedText(request, BODY_MAX);
   if (raw == null) return respond({ error: 'Request too large.' }, 413);
   const checked = checkBody(raw, subjectKey);
   if (checked.status) return respond(checked.body, checked.status);
-  const r = await storeCall(env, 'POST', '/set', { by: subjectKey, patch: checked.patch });
+  if (spend) { const limited = await spend(); if (limited) return limited; } // after validation: a malformed body costs no budget
+  const r = await storeCall(env, 'POST', '/set', { by: subjectKey, patch: checked.patch, expect: checked.expect });
+  if (r.status === 409) return respond({ error: 'Another admin changed the switches since you loaded them. Nothing was changed. Reload and try again.', code: 'stale' }, 409);
   if (!r.ok) return down();
   const stored = normalizeSwitches(r.body.switches);
   rememberSwitches(env, stored); // this isolate sees the change at once; the others within the TTL

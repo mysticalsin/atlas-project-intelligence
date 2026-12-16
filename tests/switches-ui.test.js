@@ -21,7 +21,7 @@ class El{
   querySelector(sel){const m=/^\[data-switch="([a-z_]+)"\]$/.exec(sel);return m?this.card(m[1])||null:null;}
   card(key){return this.find(n=>n.attrs['data-switch']===key)[0];}
 }
-const view=(over={})=>({ttlSeconds:15,switches:[
+const view=(over={})=>({ttlSeconds:15,updatedAt:1000,switches:[
   {key:'read_only',name:'ATLAS_READ_ONLY',kind:'flag',env:false,stored:false,effective:false,source:'off',locked:false,stops:'Stops every save.'},
   {key:'ai_off',name:'ATLAS_AI_OFF',kind:'flag',env:true,stored:false,effective:true,source:'env',locked:true,stops:'Stops every model call.'},
   {key:'egress_off',name:'ATLAS_EGRESS_OFF',kind:'list',env:['teams'],stored:[],effective:['teams'],source:'env',locked:false,stops:'Stops outbound.',known:['crm','hindsight','teams']},
@@ -31,7 +31,7 @@ function boot(){
   const calls=[],state={get:view(),put:null,failGet:false};
   const doc={createElement:t=>new El(t),getElementById:()=>null};
   const win={ATLAS_APP:{bootInfo:async()=>({csrf:'csrf-x'})},AtlasAuth:{fetch:async(p,o={})=>{
-    calls.push({path:p,method:o.method||'GET',body:o.body?JSON.parse(o.body):null,csrf:(o.headers||{})['X-Atlas-CSRF']});
+    calls.push({path:p,method:o.method||'GET',body:o.body?JSON.parse(o.body):null,headers:o.headers||{},csrf:(o.headers||{})['X-Atlas-CSRF']});
     if(!o.method||o.method==='GET')return state.failGet?{ok:false,status:503,json:async()=>({error:'The switch store could not be reached. Nothing was changed.'})}:{ok:true,status:200,json:async()=>state.get};
     return state.put?state.put(JSON.parse(o.body)):{ok:true,status:200,json:async()=>state.get};}}};
   vm.runInNewContext(CODE,{window:win,document:doc});
@@ -69,7 +69,8 @@ test('a switch change is confirmed first and sends one PUT with the CSRF header 
   assert.match(card.cls('switch-confirm')[0].textContent,/This will stop: Stops every save\..*within 15 seconds/);assert.equal(calls.length,1,'nothing is sent before Confirm');
   await card.cls('switch-no')[0].click();assert.equal(card.cls('switch-confirm').length,0);assert.equal(calls.length,1);
   await card.cls('switch-toggle')[0].click();await card.cls('switch-yes')[0].click();await settle();
-  const put=calls.at(-1);assert.deepEqual([put.method,put.body,put.csrf],['PUT',{read_only:true},'csrf-x']);
+  const put=calls.at(-1);assert.deepEqual([put.method,put.body,put.csrf],['PUT',{read_only:true,updatedAt:1000},'csrf-x']);
+  assert.equal(put.headers.Accept,'application/json','L4: the caller headers are merged, not substituted');assert.equal(put.headers['Content-Type'],'application/json');
   card=p.el.card('read_only');assert.equal(card.getAttribute('data-effective'),'on');assert.equal(card.cls('switch-toggle')[0].textContent,'Turn off');
   assert.match(p.el.find(n=>n.attrs.id==='switchStatus')[0].textContent,/within 15 seconds/);
 });
@@ -79,7 +80,7 @@ test('outbound targets: ticking one enables Save, the confirm names it, the whol
   const eg=p.el.card('egress_off'),save=eg.cls('switch-save')[0];assert.equal(save.disabled,true);
   const cb=eg.find(n=>n.attrs['data-name']==='hindsight')[0];cb.checked=true;cb.change();assert.equal(save.disabled,false);
   await save.click();assert.match(eg.cls('switch-confirm')[0].textContent,/Add 1 to Outbound connections off: hindsight\./);assert.equal(calls.length,1);
-  await eg.cls('switch-yes')[0].click();await settle();assert.deepEqual(calls.at(-1).body,{egress_off:['hindsight']});
+  await eg.cls('switch-yes')[0].click();await settle();assert.deepEqual(calls.at(-1).body,{egress_off:['hindsight'],updatedAt:1000});
 });
 
 test('blocked accounts: a bad key is refused in the page; a server refusal shows on that card',async()=>{
@@ -95,4 +96,18 @@ test('blocked accounts: a bad key is refused in the page; a server refusal shows
 test('a store outage on load shows the server sentence and no cards',async()=>{
   const {ui,state}=boot(),p=ui.panel();state.failGet=true;await p.show();
   assert.match(p.el.find(n=>n.attrs.id==='switchOut')[0].textContent,/could not be reached/);assert.equal(p.el.find(n=>n.classes.has('switch-card')).length,0);
+});
+
+test('M3: a 409 stale answer shows the reload message on the card and reloads the current switches',async()=>{
+  const {ui,calls,state}=boot(),p=ui.panel();await p.show();
+  const fresh=view({updatedAt:2000});fresh.switches[0]={...fresh.switches[0],stored:true,effective:true,source:'stored'};
+  state.put=()=>{state.get=fresh;return {ok:false,status:409,json:async()=>({error:'Another admin changed the switches since you loaded them. Nothing was changed. Reload and try again.',code:'stale'})};};
+  const card=p.el.card('read_only');await card.cls('switch-toggle')[0].click();await card.cls('switch-yes')[0].click();await settle();
+  assert.equal(calls.filter(c=>c.method==='GET').length,2,'the panel reloaded after the 409');
+  assert.equal(p.el.card('read_only').getAttribute('data-effective'),'on','and shows what the other admin stored');
+  assert.match(p.el.find(n=>n.attrs.id==='switchStatus')[0].textContent,/Another admin changed the switches/);
+  // the next save carries the new stamp
+  state.put=()=>({ok:true,status:200,json:async()=>fresh});
+  await p.el.card('read_only').cls('switch-toggle')[0].click();await p.el.card('read_only').cls('switch-yes')[0].click();await settle();
+  assert.equal(calls.at(-1).body.updatedAt,2000);
 });

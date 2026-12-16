@@ -18,6 +18,7 @@ export const LIMITS = Object.freeze({
   SCIM_BEARER_FAIL_HOUR: 20, // ATL-125b follow-up: failed SCIM bearers per client address (salted hash) before 429; successes are not counted
   OUTBOX_REPLAY_HOUR: 30, // ATL-20: replays of a dead-lettered approval delivery, per admin
   AI_KEYS_HOUR: 20, // ATL-130: AI provider key set, remove and connection test, per admin
+  SWITCHES_HOUR: 30, // ATL-46: stored kill switch changes, per admin (reading costs nothing)
   AI_LIVE_HOUR: 10, // ATL-130: admin live voice showcase tickets, per admin
   ADMIN_DSAR_HOUR: 10, // ATL-125b follow-up 5: an admin's export or erasure of a leaver (first pages only; later pages of an export: 200 per hour)
 });

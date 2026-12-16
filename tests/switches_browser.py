@@ -90,7 +90,7 @@ with sync_playwright() as pw:
     card(p, 'read_only').locator('.switch-toggle').click(); card(p, 'read_only').locator('.switch-yes').click()
     p.locator('#switchList [data-switch="read_only"][data-effective="on"]').wait_for()
     check('Confirm sends one PUT with the CSRF header and only that switch, then paints it on from storage',
-          len(PUTS) == 1 and PUTS[0]['body'] == {'read_only': True} and PUTS[0]['csrf'] == 'synthetic-csrf'
+          len(PUTS) == 1 and PUTS[0]['body'] == {'read_only': True, 'updatedAt': None} and PUTS[0]['csrf'] == 'synthetic-csrf'
           and card(p, 'read_only').get_attribute('data-source') == 'stored' and card(p, 'read_only').locator('.switch-toggle').inner_text() == 'Turn off'
           and 'It takes effect for everyone within 15 seconds.' in p.locator('#switchStatus').inner_text())
     # outbound list
@@ -103,7 +103,7 @@ with sync_playwright() as pw:
     check('Save asks for confirmation naming what is added', 'Add 1 to Outbound connections off: hindsight.' in card(p, 'egress_off').locator('.switch-confirm').inner_text() and len(PUTS) == 1)
     card(p, 'egress_off').locator('.switch-yes').click()
     p.locator('#switchList [data-switch="egress_off"] input[data-name="hindsight"]:checked').wait_for()
-    check('the saved list is sent whole and shown back', PUTS[-1]['body'] == {'egress_off': ['hindsight']} and card(p, 'egress_off').get_attribute('data-source') == 'both')
+    check('the saved list is sent whole and shown back', PUTS[-1]['body'] == {'egress_off': ['hindsight'], 'updatedAt': None} and card(p, 'egress_off').get_attribute('data-source') == 'both')
     # blocked accounts
     add = card(p, 'blocked_subs').locator('.switch-add'); add.fill('not-hex'); card(p, 'blocked_subs').locator('.switch-add-btn').click()
     check('a bad subject key is refused in the page before anything is sent', 'hexadecimal' in p.locator('#switchStatus').inner_text() and len(PUTS) == 2)

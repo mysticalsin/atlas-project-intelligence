@@ -20,15 +20,16 @@ function parse(d){
   if(s.kind==='list')list.push({...base,kind:'list',env:clean(s.env),stored:clean(s.stored),effective:clean(s.effective),known:clean(s.known)});
   else list.push({...base,kind:'flag',env:s.env===true,stored:s.stored===true,effective:s.effective===true});
  }
- return {switches:list,ttl:Number.isFinite(d.ttlSeconds)?d.ttlSeconds:15};
+ return {switches:list,ttl:Number.isFinite(d.ttlSeconds)?d.ttlSeconds:15,updatedAt:Number.isSafeInteger(d.updatedAt)?d.updatedAt:null};
 }
 function panel(){
  const out=h('div',{id:'switchOut'}),status=h('p',{id:'switchStatus',class:'tiny',role:'status','aria-live':'polite'});
  let view=null,loading=false,busy=false;
  async function api(path,opts){
-  const r=await window.AtlasAuth.fetch(path,{headers:{Accept:'application/json','Content-Type':'application/json',...(opts&&opts.headers||{})},...(opts||{})});
+  const o=opts||{};
+  const r=await window.AtlasAuth.fetch(path,{...o,headers:{Accept:'application/json','Content-Type':'application/json',...(o.headers||{})}});
   const d=await r.json().catch(()=>null);
-  if(!r.ok)throw Error(d&&typeof d.error==='string'?d.error.slice(0,240):r.status===503?'The switch store cannot be reached right now. Nothing was changed.':'The kill switches could not be read.');
+  if(!r.ok){const e=Error(d&&typeof d.error==='string'?d.error.slice(0,240):r.status===503?'The switch store cannot be reached right now. Nothing was changed.':'The kill switches could not be read.');e.status=r.status;e.code=d&&typeof d.code==='string'?d.code:'';throw e;}
   return d;}
  async function load(){
   if(loading)return;loading=true;
@@ -39,10 +40,13 @@ function panel(){
  async function save(key,value,note){
   if(busy)return;busy=true;status.textContent='Saving…';
   try{
-   const d=await api('/api/admin/switches',{method:'PUT',headers:{'X-Atlas-CSRF':await csrf()},body:JSON.stringify({[key]:value})});
+   const d=await api('/api/admin/switches',{method:'PUT',headers:{'X-Atlas-CSRF':await csrf()},body:JSON.stringify({[key]:value,updatedAt:view.updatedAt})});
    const p=parse(d);if(!p)throw Error('The server sent an answer this page does not understand.');
    view=p;paint();status.textContent=(note||'Saved.')+' It takes effect for everyone within '+p.ttl+' seconds.';
-  }catch(e){status.textContent='';const card=out.querySelector('[data-switch="'+key+'"]');(card||out).append(banner(e.message||'The change was not saved.'));}
+  }catch(e){
+   // 409 stale: another admin saved since this page loaded. Say so and show what is stored now; the change is not retried for the admin.
+   if(e.code==='stale'){status.textContent=e.message;await load();return;}
+   status.textContent='';const card=out.querySelector('[data-switch="'+key+'"]');(card||out).append(banner(e.message||'The change was not saved.'));}
   finally{busy=false;}}
  // The confirm step: says what happens, then Confirm or Cancel. Nothing is sent before Confirm.
  function confirmBox(text,onYes,onNo){
