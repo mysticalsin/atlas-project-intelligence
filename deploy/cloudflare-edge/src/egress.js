@@ -70,8 +70,8 @@ export const TARGETS = Object.freeze({
   // -- ai
   typesafe: { group: 'ai', breaker: true, ops: {
     rate: { timeoutMs: 0 },                       // rating.js owns the budget, the hedge, the retries and its own breaker rules
-    'jev-rank': { timeoutMs: 2500 },              // live voice path: no retry
-    'jev-memory': { timeoutMs: 2500 },            // live voice path: no retry
+    'jev-rank': { timeoutMs: 2500, breakerKey: 'typesafe:live' },    // live voice path: no retry; its own breaker (2.5 s timeouts must not fail batch ops)
+    'jev-memory': { timeoutMs: 2500, breakerKey: 'typesafe:live' },  // live voice path: no retry
     'jev-customer': { timeoutMs: 18000, retries: 2, retryOn: [429, 529], backoffMs: a => 400 * 2 ** a },
     classify: { timeoutMs: 20000, retries: 2, retryOn: [429, 529], backoffMs: a => 800 * 2 ** a },
     probe: { timeoutMs: 8000 },
