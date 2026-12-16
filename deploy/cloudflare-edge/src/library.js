@@ -21,6 +21,7 @@ import * as vx from './vectors.js';
 import * as cn from './client-names.js';
 import * as tr from './tenant-registry.js';
 import * as mg from './migration-plan.js';
+import * as inboundKeys from './inbound-keys.js';
 import { recordUsage } from './telemetry.js';
 import { publicationEffect, publicationStatus, publicationTransition, readPublication } from './publication.js';
 import { invitationTransition, noteInvitation, INVITATION_REFUSAL, OPEN_INVITATION_SQL } from './invitation.js';
@@ -121,6 +122,8 @@ const HOUSEKEEPING = freezeMap({
     'INSERT OR REPLACE INTO bid_crm_claims (bid_id, digest, token, at) VALUES (?, ?, ?, ?)',
     'DELETE FROM bid_crm_claims WHERE bid_id = ? AND token = ?',
   ],
+  // ATL-23: the key of an inbound call (src/inbound-keys.js): claim, settle, release, and the bounded retention sweep. Hashes and a status only.
+  'inbound-keys': inboundKeys.STATEMENTS,
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
   'tenant-registry': tr.HOUSEKEEPING, // ATL-107
@@ -388,6 +391,8 @@ const KNOWN_TABLES = Object.freeze([
   'bid_crm_claims',
   // swarm/once: the answer of each part of a staged directory import (src/profile.js), so a redelivered part counts once
   'directory_import_parts',
+  // ATL-23: the Idempotency-Key of an inbound trigger or directory push (src/inbound-keys.js)
+  'inbound_keys',
 ]);
 const KNOWN_INDEXES = Object.freeze([
   'refs_owner_local', 'invitations_open_scope', 'outreach_subject', 'outreach_status',
@@ -430,6 +435,8 @@ const KNOWN_INDEXES = Object.freeze([
   // ATL-125b
   'scim_users_tenant_oid',
   'scim_users_name_lc',
+  // ATL-23: retention reads the oldest keys first
+  'inbound_keys_created',
 ]);
 function schemaAllowed(statement) {
   if (splitStatements(statement).length !== 1 || hasCreateAsSelect(statement)) return false;
@@ -676,6 +683,9 @@ const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT, actor TEXT, action TEXT, at TEXT, detail TEXT)',
   `CREATE TABLE IF NOT EXISTS invitations (id TEXT PRIMARY KEY, email TEXT, project_id TEXT, title TEXT, reason TEXT, slot TEXT, reference_id TEXT,
     status TEXT, created_at TEXT, source TEXT, tenant TEXT)`,
+  // ATL-23: one row per Idempotency-Key of an inbound call (src/inbound-keys.js). Hashes, a status and a time; never a body or a name.
+  `CREATE TABLE IF NOT EXISTS inbound_keys (tenant TEXT NOT NULL, source TEXT NOT NULL, key TEXT NOT NULL, body_hash TEXT NOT NULL, status TEXT NOT NULL,
+    response_status INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE (tenant, source, key))`,
   // ATL-105: periodic jobs run in small resumable batches from the Durable Object alarm (maintenance.js).
   'CREATE TABLE IF NOT EXISTS maintenance_jobs (name TEXT PRIMARY KEY, cursor TEXT NOT NULL DEFAULT \'\', next_at TEXT NOT NULL, last_ok TEXT, last_error TEXT NOT NULL DEFAULT \'\', runs INTEGER NOT NULL DEFAULT 0, scope TEXT NOT NULL DEFAULT \'\')',
 ];
@@ -897,6 +907,7 @@ export class Library {
       this.exec("CREATE INDEX IF NOT EXISTS refs_live_tenant ON refs(lower(COALESCE(tenant, '')), updated_at DESC) WHERE merged_into IS NULL");
       this.exec('CREATE INDEX IF NOT EXISTS manager_trust_owner_lc ON manager_trust(lower(owner), lower(email))');
       this.exec('CREATE INDEX IF NOT EXISTS refs_next_review ON refs(next_review, id) WHERE merged_into IS NULL'); // ATL-105: the stale scan
+      this.exec('CREATE INDEX IF NOT EXISTS inbound_keys_created ON inbound_keys(created_at)'); // ATL-23: the retention sweep
       // ATL-103: every list branch is newest first on one of these, so a page reads a page, never the tenant.
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_upd_id ON refs(lower(COALESCE(tenant, '')), updated_at DESC, id DESC) WHERE merged_into IS NULL");
       this.exec("CREATE INDEX IF NOT EXISTS refs_t_status_upd ON refs(lower(COALESCE(tenant, '')), status, updated_at DESC, id DESC) WHERE merged_into IS NULL");
