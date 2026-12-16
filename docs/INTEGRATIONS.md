@@ -89,8 +89,8 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 
 | Target | Group | Ops and timeout | Retries | Breaker |
 |---|---|---|---|---|
-| `typesafe` | ai | `jev-rank` 2.5 s, `jev-memory` 2.5 s, `jev-customer` 18 s, `classify` 20 s, `probe` 8 s, `rate` (rating owns its budget) | `jev-customer` and `classify`: 429 and 529, twice | yes |
-| `hindsight` | ai | `recall` 3 s, `retain` 15 s, the rest 8 s | none | yes |
+| `typesafe` | ai | `jev-rank` 2.5 s, `jev-memory` 2.5 s, `jev-customer` 18 s, `classify` 20 s, `probe` 8 s, `rate` (rating owns its budget) | `jev-customer` and `classify`: 429 and 529, twice | yes: `typesafe:live` for the two 2.5 s ops, `typesafe` for the rest |
+| `hindsight` | ai | `recall` 3 s, `retain` 15 s, the rest 8 s | none | yes: `hindsight:live` for recall, `hindsight` for retain; erase and list (`forget-*`, `documents`) have none and ignore `ATLAS_AI_OFF` |
 | `elevenlabs`, `voice-provider`, `ai-keys`, `s2s` | ai | 15 s, 15 s, 5 s, 10 s (s2s is a handshake race only) | none | no |
 | `dna` | external | `lookup` 2.5 s (the pull owns its deadline) | none | yes |
 | `teams` | external | `token` 10 s, `member` 10 s, `send` 15 s | token and member: 412, 429, 502, 504, twice. Send: 429 only | no |
