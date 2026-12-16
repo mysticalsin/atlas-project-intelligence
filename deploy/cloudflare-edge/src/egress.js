@@ -194,7 +194,7 @@ export async function egress(target, op, url, init = {}, ctx = {}) {
   const store = useBreaker ? (ctx.breakers || defaultStore(ctx.fetch)) : null;
   let trial = false;
   const note = type => {
-    if (!store) return;
+    if (!store || (type === 'ignore' && !trial)) return; // only the trial may say `ignore`: it would reopen a breaker another caller is probing
     const r = transition(store.get(bkey, now()), { type, key: ctx.breakerKey, trial, now: now() });
     if (r.ok) store.set(bkey, r.state, now());
   };
