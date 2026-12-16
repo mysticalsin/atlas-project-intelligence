@@ -530,7 +530,8 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
         if any(is_git_metadata_component(x) or x in ('data', 'vault', 'knowledge-vault', 'secrets', 'credentials', 'backups', '.venv', '__pycache__') for x in p.parts):
             disallowed.append(rel)
     check('release-hygiene', not disallowed, '; '.join(disallowed[:20]) if disallowed else 'No known secret/runtime/font paths in the manifest; this is not a full content secret scan.')
-    aliases = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html', 'ATLAS_Voice.html']
+    aliases = ['ATLAS_Voice.html']
+    dropped = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html']
     try:
         contents = []
         for name in aliases:
@@ -543,7 +544,9 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
                 check('html-logo-files', False, 'missing or symlink: ' + name)
                 break
         else:
-            check('html-aliases', len(set(contents)) == 1, 'Four compatibility aliases must be byte-identical.')
+            leftover = [n for n in dropped if (root / n).exists() or (root / n).is_symlink()]
+            check('html-aliases', len(contents) == 1 and not leftover,
+                  ('Dropped page names must not exist: ' + ', '.join(leftover)) if leftover else 'The only page file is ATLAS_Voice.html.')
             try:
                 logo = read_package_bytes(root, 'assets/Mantu.svg')
             except (ValueError, OSError):
@@ -571,7 +574,7 @@ def inspect(root: Path, *, rebuild=True, dev_git_index: bool = False) -> dict:
             check('clean-build', result.returncode == 0, 'Build executed in a temporary source-only directory.')
             same = result.returncode == 0 and all(
                 (dest / p).is_file() and (dest / p).read_bytes() == read_package_bytes(root, p) for p in aliases)
-            check('clean-build-byte-match', same, 'Temporary clean source rebuild must match all delivered HTML aliases.')
+            check('clean-build-byte-match', same, 'Temporary clean source rebuild must match the delivered page.')
     return {'passed': all(c['pass'] for c in checks), 'offline_only': True, 'checks': checks,
             'scope': 'Extracted package manifest and clean rebuild; no providers, deployment, digital signature or production-security certification.'}
 

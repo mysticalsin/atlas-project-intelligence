@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, cpSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PIN = path.join(root, 'deploy/cloudflare-edge/generated/PAGE_SHA256.txt');
 const VOICE = path.join(root, 'ATLAS_Voice.html');
-const ALIASES = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html', 'ATLAS_Voice.html'];
+const DROPPED = ['ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html', 'ATLAS_Voice_Studio.html'];
 
 function assertPagePin(page, pinText) {
   const fields = String(pinText).trim().split(/\s+/);
@@ -80,9 +80,11 @@ test('PAGE_SHA256.txt matches the full sha256 of ATLAS_Voice.html', () => {
   assertPagePin(readFileSync(VOICE), readFileSync(PIN, 'utf8'));
 });
 
-test('tracked page aliases match the same pin', () => {
+test('build.py writes one page file and the dropped names are gone', () => {
   const pin = readFileSync(PIN, 'utf8');
-  for (const name of ALIASES) assertPagePin(readFileSync(path.join(root, name)), pin);
+  assertPagePin(readFileSync(VOICE), pin);
+  for (const name of DROPPED) assert.equal(existsSync(path.join(root, name)), false, name);
+  assert.ok(!/ATLAS_(Project_Intelligence|Intelligence|Voice_Studio)\.html/.test(readFileSync(path.join(root, 'build.py'), 'utf8')));
   const listed = spawn('git', ['ls-files', '--error-unmatch', 'deploy/cloudflare-edge/src/atlas.html'], { cwd: root });
   return new Promise((resolve) => {
     listed.on('close', (code) => {

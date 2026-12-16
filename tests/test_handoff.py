@@ -118,10 +118,7 @@ def test_complete_make_targets():
 
 
 HTML = b'<!doctype html><title>synthetic release</title>\n'
-ALIASES = (
-    'ATLAS_Project_Intelligence.html', 'ATLAS_Intelligence.html',
-    'ATLAS_Voice_Studio.html', 'ATLAS_Voice.html',
-)
+ALIASES = ('ATLAS_Voice.html',)
 REQUIRED = (
     '00_START_HERE.md', 'CLAUDE.md', 'CLAUDE_BUILD_PROMPT.md',
     'handoff/CURRENT_STATUS.md', 'handoff/BUILD_PLAN.md', 'handoff/CONFIGURATION.md',
@@ -232,7 +229,7 @@ def test_clean_zip_and_tar_and_wrapped_directory_pass(tmp_path):
     package = synthetic_package(tmp_path)
     assert run_verify([str(archive_of(package, tmp_path / 'release.zip', 'zip'))]) == 0
     assert run_verify([str(archive_of(package, tmp_path / 'release.tar.gz', 'tar'))]) == 0
-    wrapped = archive_of(package, tmp_path / 'wrapped.zip', 'zip', prefix='ATLAS_Project_Intelligence/')
+    wrapped = archive_of(package, tmp_path / 'wrapped.zip', 'zip', prefix='ATLAS_Voice/')
     assert run_verify([str(wrapped)]) == 0
 
 
@@ -339,10 +336,10 @@ def test_html_alias_read_through_symlinked_parent_outside_root_fails(tmp_path):
     outside = tmp_path / 'outside'
     outside.mkdir()
     escaped = b'<!doctype html><title>outside-alias</title>\n'
-    (outside / 'ATLAS_Project_Intelligence.html').write_bytes(escaped)
-    alias = package / 'ATLAS_Project_Intelligence.html'
+    (outside / 'ATLAS_Voice.html').write_bytes(escaped)
+    alias = package / 'ATLAS_Voice.html'
     alias.unlink()
-    alias.symlink_to(outside / 'ATLAS_Project_Intelligence.html')
+    alias.symlink_to(outside / 'ATLAS_Voice.html')
     result = inspect(package, rebuild=False)
     details = ' '.join(c['detail'] for c in result['checks'])
     assert not result['passed']
@@ -1454,3 +1451,12 @@ def test_write_manifest_reports_unreadable_directory(tmp_path, capsys):
         os.chmod(sealed, 0o755)
 
 
+
+
+def test_a_leftover_dropped_page_name_fails_the_single_page_check(tmp_path):
+    package = synthetic_package(tmp_path)
+    (package / 'ATLAS_Intelligence.html').write_bytes(HTML)
+    result = inspect(package, rebuild=False)
+    checks = {c['name']: c for c in result['checks']}
+    assert not checks['html-aliases']['pass']
+    assert 'ATLAS_Intelligence.html' in checks['html-aliases']['detail']

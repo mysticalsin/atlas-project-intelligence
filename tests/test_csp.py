@@ -41,9 +41,9 @@ def test_built_page_hashes_match_the_edge_generated_module_and_the_meta_policy()
     assert PAGE.count(RUNTIME_BLOCK) == 1 and '__CSP_SCRIPT_SRC__' not in PAGE
 
 
-def test_every_built_page_alias_is_identical():
+def test_only_one_page_file_is_built():
     for name in ('ATLAS_Intelligence.html', 'ATLAS_Project_Intelligence.html', 'ATLAS_Voice_Studio.html'):
-        assert (ROOT / name).read_text() == PAGE, name
+        assert not (ROOT / name).exists(), name
 
 
 @pytest.mark.skipif(shutil.which('node') is None, reason='node is needed to compare with the edge builder')
