@@ -505,3 +505,13 @@ test('review M1: GET admin/outbox through the route is scoped too', async () => 
   const body = await (await quiet(() => adminCall(w.lib, 'admin/outbox'))).json();
   assert.deepEqual(body.deadLetters.map(d => d.recordId), ['rec1']);
 });
+
+// ---- review fix L1: a replay wakes the drain ----
+test('review L1: replaying a dead letter through the route kicks outbox-drain and sets the alarm', async () => {
+  const w = world({ targets: [receiver().target] }), storage = fakeStorage();
+  seedRow(w.raw, T1, 'dead_letter', 1);
+  const res = await quiet(() => libraryRoutes(new Request('https://atlas.internal/api/library/outbox/1/replay', { method: 'POST', body: '{}', headers: { ...hdr, 'x-atlas-tenant': T1, 'x-atlas-tenant-enforced': '1' } }), w.lib, { env: { ATLAS_TENANT_ISOLATION: 'enforced' }, storage }));
+  assert.equal(res.status, 200);
+  assert.ok(job(w.lib), 'the job row exists');
+  assert.ok(storage.alarm != null, 'an alarm is set, so the replayed row is not left for the daily cron');
+});

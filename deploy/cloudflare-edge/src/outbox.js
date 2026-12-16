@@ -160,5 +160,6 @@ export function replay(lib, user, id) {
     if (Number(lib.rows('SELECT changes() AS n')[0]?.n || 0) !== 1) throw Object.assign(new Error('This row changed. Look again.'), { status: 409 });
     lib.log('library', user.email, 'outbox replay', 'outbox ' + n);
   });
+  lib.outboxDirty = true; // the route wrapper wakes the drain job, so the replayed row does not wait for the daily cron
   return { id: n, status: 'pending' };
 }
