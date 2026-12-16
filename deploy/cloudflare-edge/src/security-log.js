@@ -10,7 +10,7 @@ export const EVENTS = Object.freeze(['authn_fail', 'csrf_fail', 'origin_fail', '
 const FIELDS = ['route', 'method', 'status', 'reason', 'subj', 'role', 'ip_h', 'colo', 'ray', 'n', 'legacy', 'bucket', 'head', 'prev', 'directive', 'blocked', 'fp', 'tenant', 'bookmark', 'undo', 'from', 'ref', 'ids', 'digest', 'engine', 'model', 'ms'];
 // Limiter names only. A free-text bucket was stored with the punctuation stripped, so an email became a log field.
 const BUCKETS = new Set(['upsert', 'review', 'insights', 'recommend', 'slides', 'export', 'import', 'inbound', 'me-export', 'me-export-page', 'me-erase', 'flags', 'consent', 'submit', 'onepager', 'ask', 'bid-create', 'bid-edit', 'bid-match', 'people', 'sheet', 'classify', 'transcribe', 'translate', 'studio', 'csp-report', 'restore', 'interview-hour', 'interview-day', 'crm', 'crm-test', 'crm-write', 'ai-keys', 'ai-live', 'admin-dsar', 'admin-dsar-page']);
-const FLAG = '(?:READ_ONLY|AI_OFF|EXTERNAL_OFF|INBOUND_OFF|BLOCKED_SUBS|CSP:report-only|CSRF_BIND:sub|REPLY_GUARD:off|ADAPTERS:live|ADAPTERS:mock)';
+const FLAG = '(?:READ_ONLY|AI_OFF|EXTERNAL_OFF|INBOUND_OFF|EGRESS_OFF|BLOCKED_SUBS|CSP:report-only|CSRF_BIND:sub|REPLY_GUARD:off|ADAPTERS:live|ADAPTERS:mock)';
 const FLAG_BUCKET = new RegExp('^' + FLAG + '(?:-' + FLAG + ')*$');
 const bucketOf = v => { const s = String(v); return BUCKETS.has(s) || FLAG_BUCKET.test(s) ? s : undefined; };
 

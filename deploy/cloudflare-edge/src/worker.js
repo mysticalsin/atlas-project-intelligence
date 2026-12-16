@@ -6,6 +6,7 @@ import { jevRanker } from './jev.js';
 import { Session } from './session.js';
 import { SessionSlot } from './session-slot.js';
 import { storyRater } from './rating.js';
+import { breakerStore } from './egress.js';
 import { libraryRoutes } from './library-routes.js';
 import { alarm as maintenanceAlarm } from './maintenance.js';
 import { hindsight, recallQuery, memoryNote, jevRelevant } from './memory.js';
@@ -151,7 +152,7 @@ export class LibraryStore extends DurableObject {
     this.meter = newMeter(); // ATL-113: statements and rows read by the current request
     this.regMemo = { day: '' }; // ATL-107: the UTC day this object last told the registry about itself
     this.lib = openDurableLibrary(ctx, env, { complete: messages => ai.complete(messages), embed: text => ai.embed(text),
-      readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env), auditKey: auditKey(env),
+      readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env, undefined, { breakers: breakerStore(ctx.storage) }), auditKey: auditKey(env),
       vectors: env.VECTORS || null, vectorDimensions: Number(env.EMBED_DIMENSIONS) || 1024, vectorWake: p => ctx.waitUntil(p) }); // JEV only with TYPESAFE_API_KEY; ATL-104 Vectorize binding (absent: scan path)
     this.lib.observe(this.meter);
   }

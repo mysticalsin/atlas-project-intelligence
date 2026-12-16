@@ -27,6 +27,7 @@ const REVIEWERS = ['admin', 'reviewer'];
 const HEADER = ['project_id', 'consultant_email', 'manager_email', 'manager_name', 'project_title', 'end_date'];
 const MAX_ROWS = 2000, MAX_CHARS = 200000, DUE_AHEAD_DAYS = 7, DUE_BACK_DAYS = 30, SEEN_KEEP_MS = 2 * 864e5;
 export const REASONS = Object.freeze({
+  egressOff: 'Teams sending is switched off by the operator for now. Nothing was sent.',
   teamsOff: 'Teams is not connected: tenant app, bot credentials and TEAMS_* settings are missing.',
   notInstalled: "ATLAS is not installed in this person's Teams.",
   stopped: 'This person asked ATLAS to stop Teams messages.',
@@ -497,6 +498,7 @@ async function sendTeams(ctx, o) {
           return view(rowOf(lib, o.id));
         });
       }
+      if (['EGRESS_OFF', 'EGRESS_OPEN', 'AI_OFF'].includes(e?.code)) return setStatus(lib, rowOf(lib, o.id), 'failed', REASONS.egressOff, user, { approved: true }); // refused before any request: not an HTTP answer
       return setStatus(lib, rowOf(lib, o.id), 'failed', `Teams did not accept the message (${e?.status ? 'HTTP ' + e.status : 'no answer'}).`, user, { approved: true });
     }
     return setStatus(lib, rowOf(lib, o.id), 'sent', '', user, { approved: true, sentAt: lib.now(), activityId: str(sent?.id, 200) || null, aadObjectId: conv.aad_object_id, directoryTenant: conv.tenant_id, conversationId: conv.conversation_id });

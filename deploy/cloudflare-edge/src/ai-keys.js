@@ -10,6 +10,7 @@ import { libraryStub } from './library-stub.js';
 import { secEvent } from './security-log.js';
 import { boundedText } from './bounded.js';
 import { aiOff, AI_OFF_MESSAGE } from './kill-switches.js';
+import { egress } from './egress.js';
 import { ENGINES, OPENAI } from './s2s-engines.js';
 import { fail, obj } from './util.js';
 
@@ -120,20 +121,16 @@ export async function providerKey(env, provider, ctx = {}) {
 
 // One authenticated read: no redirect is followed, the body is never read, the answer is a code. `timeoutMs` holds even when the
 // fetch ignores its signal.
-export async function probeProvider(provider, key, { fetch: fetcher = globalThis.fetch, timeoutMs = TEST_TIMEOUT_MS } = {}) {
-  const t = PROVIDERS[provider].test, ctl = new AbortController(), t0 = Date.now();
-  let timer;
-  const late = new Promise(resolve => { timer = setTimeout(() => { ctl.abort(); resolve(null); }, timeoutMs); });
+export async function probeProvider(provider, key, { fetch: fetcher, timeoutMs = TEST_TIMEOUT_MS, env } = {}) {
+  const t = PROVIDERS[provider].test, t0 = Date.now();
   try {
-    const res = await Promise.race([fetcher(t.url, { method: 'GET', headers: t.headers(key), redirect: 'manual', signal: ctl.signal }), late]);
-    if (!res) return { ok: false, code: 'upstream' };
+    const res = await egress('ai-keys', 'probe', t.url, { method: 'GET', headers: t.headers(key), redirect: 'manual' }, { env, fetch: fetcher, timeoutMs, log: false });
     try { await res.body?.cancel(); } catch { /* nothing to release */ }
     if (res.status >= 200 && res.status < 300 && res.type !== 'opaqueredirect') return { ok: true, ms: Date.now() - t0 };
     if (res.status === 401 || res.status === 403) return { ok: false, code: 'auth' };
     if (res.status === 429) return { ok: false, code: 'rate_limited' };
     return { ok: false, code: 'upstream' };
   } catch { return { ok: false, code: 'upstream' }; }
-  finally { clearTimeout(timer); }
 }
 
 // ATL-130 live showcase: fleet-wide single use of a live ticket (ai-live.js deps.consume). One row per used ticket nonce in the operator store.
@@ -204,7 +201,7 @@ export async function aiProviderRoutes(request, { env, url, role, tenant, subjec
   const resolved = await providerKey(env, provider, { rows: items || [], log });
   if (!resolved.key) return respond({ ok: false, code: 'not_configured' });
   const limited = await spend(); if (limited) return limited;
-  const out = await probeProvider(provider, resolved.key);
+  const out = await probeProvider(provider, resolved.key, { env });
   const rec = await storeCall(env, 'POST', `/${provider}/tested`, { ok: out.ok, code: out.ok ? '' : out.code, source: resolved.source, by: subjectKey });
   if (!rec.ok) log('AI_KEYS:TEST_NOT_RECORDED');
   slog.log('audit_ai_keys', out.ok ? 'AI_KEY_TEST_OK' : 'AI_KEY_TEST_FAILED', 200, { ref: 'ai:' + provider });

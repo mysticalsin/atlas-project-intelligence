@@ -1,9 +1,14 @@
 // Operator kill switches (handoff/SECURITY_RUNBOOK.md §3). Plain environment variables read on every request; a change needs
 // a deploy (`wrangler deploy --var NAME:value` or the dashboard), so a switch is a containment tool, not a feature flag.
 //   ATLAS_READ_ONLY=1       every mutating request (anything but GET/HEAD) and every new interview answers 503
-//   ATLAS_AI_OFF=1          no model call anywhere (talker, analyst, STT/TTS, sheet, JEV, rating, review); interviews refused politely
+//   ATLAS_AI_OFF=1          no model call anywhere (talker, analyst, STT/TTS, sheet, JEV, rating, review); interviews refused politely. Since ATL-15 every
+//                           outbound HTTP client enforces it in one place: src/egress.js refuses an `ai`-group target (TypeSafe JEV, Hindsight, ElevenLabs, the voice
+//                           providers, the s2s upgrade, the ai-keys probe) before any request leaves. The Workers AI binding is not HTTP and keeps assertAiOn
 //   ATLAS_BLOCKED_SUBS=a,b  subject keys (the pseudonymous `subj` of the security log, at least 12 hex characters) answer 403
-//   ATLAS_EXTERNAL_OFF=1    the external-confirmer role and /confirm, /api/library/confirmations/* answer 403
+//   ATLAS_EXTERNAL_OFF=1    the external-confirmer role and /confirm, /api/library/confirmations/* answer 403. An INBOUND door for external people. It is NOT an outbound
+//                           switch: it does not stop Teams, the CRM connectors, Graph or the DNA pull (ATL-15 decision note)
+//   ATLAS_EGRESS_OFF=a,b    ATL-15: the named outbound targets answer EGRESS_OFF with no request sent: hindsight, typesafe, elevenlabs, ai-keys, s2s, voice-provider, dna,
+//                           teams, graph, crm (every CRM connector), or one connector (dynamics, salesforce, hubspot, odoo, rest). Auth targets (entra, teams-openid) ignore it
 //   ATLAS_INBOUND_OFF=1     the bearer-secret integrations (triggers, DNA push, Teams bot and tab) answer 503 before any secret is checked
 const on = v => /^(1|true|on|yes)$/i.test(String(v ?? '').trim());
 export const readOnly = env => on(env?.ATLAS_READ_ONLY);
@@ -14,6 +19,9 @@ export const aiOffError = () => Object.assign(new Error('AI is switched off by t
 export const assertAiOn = env => { if (aiOff(env)) throw aiOffError(); };
 export const externalOff = env => on(env?.ATLAS_EXTERNAL_OFF);
 export const inboundOff = env => on(env?.ATLAS_INBOUND_OFF);
+// ATL-15: ATLAS_EGRESS_OFF=hindsight,teams,crm stops the named outbound targets (src/egress.js TARGETS; a family name such as crm covers its members).
+// Read per request. Auth targets (Entra, Teams signing keys) are never stopped by it.
+export const egressOffNames = env => new Set(String(env?.ATLAS_EGRESS_OFF || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean));
 const blockedList = env => String(env?.ATLAS_BLOCKED_SUBS || '').toLowerCase().split(',').map(s => s.trim()).filter(s => /^[0-9a-f]{12,64}$/.test(s));
 // Prefix match so the 16-character `subj` of a log line works as well as the full 32-character key.
 // A longer entry, such as the 64-character HMAC before that cut, still blocks the same key.
@@ -27,7 +35,7 @@ export const blockedSubject = (env, subjectKey) => {
   });
 };
 // Names of the switches that are on (no values), for the once-per-isolate flag_state log line.
-export const activeSwitches = env => [['ATLAS_READ_ONLY', readOnly], ['ATLAS_AI_OFF', aiOff], ['ATLAS_EXTERNAL_OFF', externalOff], ['ATLAS_INBOUND_OFF', inboundOff]]
+export const activeSwitches = env => [['ATLAS_READ_ONLY', readOnly], ['ATLAS_AI_OFF', aiOff], ['ATLAS_EXTERNAL_OFF', externalOff], ['ATLAS_INBOUND_OFF', inboundOff], ['ATLAS_EGRESS_OFF', e => egressOffNames(e).size > 0]]
   .filter(([, f]) => f(env)).map(([n]) => n).concat(blockedList(env).length ? ['ATLAS_BLOCKED_SUBS'] : []);
 
 // X1 (red L2): every security-relevant NON-DEFAULT setting, by name (never a value), so an operator and the admin readiness view see it: the kill switches, the CSP rollout switch

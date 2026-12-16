@@ -1,6 +1,11 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-16: ATL-15 one outbound door (on `atl-15/egress`, from 96d7d889)
+- Built `src/egress.js` and moved every outbound fetch in `src/` onto it (13 sites, 20 references): TypeSafe (5 sites plus rating), Hindsight, ElevenLabs, ai-keys probe, s2s upgrade, voice providers, Teams (OpenID, JWKS, token, member, send), CRM connectorFetch and Graph, the DNA pull, Entra (JWKS, code exchange). `test/egress-door.test.js` fails on any other global `fetch` in `src/`; the one allowlisted exception is the Access certs read in `app.js`. Decision note, mapping of `ATLAS_EXTERNAL_OFF` and deviations: `handoff/decisions/ATL-15-egress.md`.
+- Intentional behaviour changes (each has a fail-first test): a Teams send retries on 429 only (was 412, 429, 502, 504); `ATLAS_AI_OFF` and `ATLAS_EGRESS_OFF` now stop Hindsight, JEV, rating, classify, customer JEV, ElevenLabs, voice providers and s2s, and `ATLAS_EGRESS_OFF` stops Teams, CRM, Graph and DNA; a breaker on Hindsight, TypeSafe and DNA; the story-rating breaker survives eviction; Entra JWKS and code exchange have a 10 s timeout (the exchange is never retried); the s2s upgrade has a 10 s handshake timeout.
+- Provider verified: nothing (fakes only, no network). Not verified: `ctx.storage.kv` on a real Durable Object (no workerd in this build, the conformance test skipped); the breaker for every target other than rating is per isolate, not persisted.
+
 ## 2026-12-15: ATL-20 approval outbox (on `atl-20/outbox`, from c56b5ab3)
 - Built the delivery mechanics only: `outbox` table, rows written in the `setState` transaction, target registry (spotlight blocked), drain on the maintenance alarm, admin counts and replay. Decision note and deviations: `handoff/decisions/ATL-20-outbox.md`. Files: `deploy/cloudflare-edge/src/{outbox,outbox-targets,library,library-routes,maintenance,app,ratelimit,migration-plan}.js`, tests `test/outbox.test.js` and `test/outbox-worker.test.js`, docs `handoff/CODE_MAP.md`, `docs/INTEGRATIONS.md`, `_relay/HANDOFF.md`. No page source touched.
 - Provider verified: nothing. Fakes only, no network. Not claimed: delivery into Spotlight (ATL-21, D6). Blocked: `BLOCKED_EXTERNAL` for the Spotlight contract.

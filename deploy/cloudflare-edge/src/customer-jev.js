@@ -6,6 +6,7 @@
 // One deliberate difference: jev.py refuses a story without `eligible: true`; here the caller has already limited
 // the stories to published references the user may see, and the story shape of §F1.5 carries no such flag.
 import { scoringConfigured, scoringTarget, SCORING_THRESHOLDS, thresholdStatusOf } from './scoring-backend.js';
+import { egress } from './egress.js';
 export const RUBRIC_VERSION = 'customer-value-v1';
 export const DIMENSIONS = {
   problem_fit: ['Does the story address this customer problem and business stakes?', 0.30],
@@ -16,7 +17,7 @@ export const DIMENSIONS = {
 };
 export const LEVELS = ['No relevant support or missing context', 'Weak or indirect match', 'Partial match with material caveats', 'Strong supported match', 'Direct supported match with transferable conditions'];
 export const REVIEW_THRESHOLD = SCORING_THRESHOLDS.typesafe.reviewThreshold; // 0.70; the table is keyed by backend
-const BODY_MAX = 65000, TIMEOUT_MS = 18000, PILOT_STATUS = 'pilot heuristic; calibrate on human-labelled customer/story pairs';
+const BODY_MAX = 65000, PILOT_STATUS = 'pilot heuristic; calibrate on human-labelled customer/story pairs';
 const CUSTOMER_KEYS = ['problem', 'buyer', 'constraints', 'desired_outcome'];
 const SCOPED = ['id', 'title', 'revision', 'content_hash', 'sections', 'sources', 'tags', 'stage', 'kind'];
 const NOTICE = 'Model-estimated relevance, not probability of customer success. Weights are proposed and uncalibrated.';
@@ -132,7 +133,7 @@ export function shortlist(stories, customer, limit = 12) {
 // customerJev(env, fetcher) -> null without a key, else async (customer, stories) -> { rankings, noStrongMatch,
 // recommendedIds, method, rubricVersion, thresholdStatus }. Transport: POST, redirect 'manual', 18 s per attempt,
 // body <= 65,000 bytes, retry on 429/529 at most twice. Any failure throws; the caller falls back and says so.
-export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+export function customerJev(env, fetcher, { today, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   if (!scoringConfigured(env)) return null;
   const target = scoringTarget(env, { model: 'jev-1.13.0' }), model = target.model, th = target.thresholds, uncalibrated = thresholdStatusOf(env);
   return async (customer, stories) => {
@@ -146,15 +147,10 @@ export function customerJev(env, fetcher = fetch, { today, sleep = ms => new Pro
       const scoped = Object.fromEntries(SCOPED.filter(k => Object.hasOwn(story, k)).map(k => [k, story[k]])); // the reviewed narrative and source metadata only
       const freshness = sourceFreshness(story, today), body = JSON.stringify(requestBody(scoped, customer, model, true));
       if (new TextEncoder().encode(body).length > BODY_MAX) throw new Error('Story exceeds ranking context budget; prepare a reviewed shorter variant');
-      let scored = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body, signal: AbortSignal.timeout(TIMEOUT_MS) });
-        if ((r.status === 429 || r.status === 529) && attempt < 2) { await sleep(400 * 2 ** attempt); continue; }
-        if (r.status !== 200) throw new Error('JEV unavailable; do not reuse a stale or synthetic rank');
-        scored = parseResult(await r.json(), freshness);
-        break;
-      }
-      if (scored === null) continue;
+      // egress keeps the transport: 18 s per attempt, 429 and 529 retried at most twice after 400 ms then 800 ms.
+      const r = await egress('typesafe', 'jev-customer', target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body }, { env, fetch: fetcher, sleep });
+      if (r.status !== 200) throw new Error('JEV unavailable; do not reuse a stale or synthetic rank');
+      const scored = parseResult(await r.json(), freshness);
       scored.freshness = freshness;
       Object.assign(scored, { id: story.id, revision: story.revision, content_hash: story.content_hash, title: story.title, review_required: scored.confidence < th.reviewThreshold || !freshness.known });
       const fit = scored.dimensions.problem_fit.score, transfer = scored.dimensions.transferability.score;

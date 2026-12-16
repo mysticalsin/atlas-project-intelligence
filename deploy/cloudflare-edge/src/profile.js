@@ -11,6 +11,7 @@ import { parseDate } from './primordials.js';
 import { entraMode } from './identity-mode.js';
 import { graphSelected, graphConfig, graphTenantOf, graphRefreshMs, graphClient } from './graph.js'; // ATL-125b
 import { placeholders, readChunks, writeChunks } from './sql-bound.js';
+import { egress } from './egress.js';
 
 // Flipped by the owning track only when the zero-config acceptance suites pass (WOW_SPEC §2.1, §2.5): flipped in Z-S2
 // after tests/zero_config_edge_browser.py and tests/zero_config_browser.py passed locally.
@@ -429,7 +430,7 @@ async function boundedText(res, max) {
 const oidOf = subject => { const m = /^[0-9a-f-]{36}:([0-9a-f-]{36})$/.exec(String(subject || '')); return m ? m[1] : ''; };
 // The timer owns this error. An awaited fetch often rejects first with the abort, so the message is not a reliable check.
 const timerTimeout = () => Object.assign(new Error('timeout'), { code: 'TIMEOUT' });
-const isTimerTimeout = (e, signal) => e?.code === 'TIMEOUT' || !!(signal?.aborted && signal.reason?.code === 'TIMEOUT' && (e?.name === 'AbortError' || e?.message === 'aborted'));
+const isTimerTimeout = (e, signal) => e?.code === 'TIMEOUT' || e?.code === 'EGRESS_TIMEOUT' || !!(signal?.aborted && signal.reason?.code === 'TIMEOUT' && (e?.name === 'AbortError' || e?.message === 'aborted'));
 async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }) {
   const t0 = Date.now(), ac = new AbortController(), last = pullState.get(lib) || {}, timeoutErr = timerTimeout();
   let status = 0, timer;
@@ -443,7 +444,9 @@ async function pull(lib, env, cfg, key, { fetcher, now, timeoutMs, tenant = '' }
   try {
     const value = key.startsWith('oid:') ? key.slice(4) : key, url = cfg.template.replace('{' + cfg.placeholder + '}', encodeURIComponent(value));
     const work = (async () => {
-      const res = await fetcher(url, { method: 'GET', redirect: 'manual', signal: ac.signal, headers: { Accept: 'application/json', [cfg.header]: env.DNA_API_KEY } });
+      // The pull owns its deadline (timer, abort and the late-write guard below), so egress adds no timeout: the signal is that deadline.
+      const res = await egress('dna', 'lookup', url, { method: 'GET', redirect: 'manual', headers: { Accept: 'application/json', [cfg.header]: env.DNA_API_KEY } },
+        { env, fetch: fetcher, signal: ac.signal, signalIsDeadline: true, timeoutMs: 0 });
       status = res.status;
       // A reply the pull does not read is cancelled, so its body does not keep downloading (cursor #150 review).
       const drop = () => { res.body?.cancel().catch(() => {}); };
@@ -554,7 +557,7 @@ function touch(lib, user, idp, now) {
   }
   return row;
 }
-async function gather(lib, env, user, idp, { fetcher = fetch, now = lib.now(), waitUntil = p => p, timeoutMs = DNA_TIMEOUT_MS, graphDeps } = {}) {
+async function gather(lib, env, user, idp, { fetcher, now = lib.now(), waitUntil = p => p, timeoutMs = DNA_TIMEOUT_MS, graphDeps } = {}) {
   demandTenant(user);
   ensure(lib);
   const row = touch(lib, user, idp, now), mail = validEmail(user.mail), signin = json(row.signin), guess = emailGuess(mail);
@@ -840,7 +843,7 @@ export async function routes(ctx) {
   if (word === 'profile' && method === 'POST' && action === 'delete' && !TENANT_ID.test(tenantKey(user))) throw fail(403, 'A verified tenant is required.');
   demandTenant(user);
   ensure(lib);
-  const opts = { fetcher: lib.services?.fetch || fetch, waitUntil: ctx.waitUntil || (p => p) };
+  const opts = { fetcher: lib.services?.fetch, waitUntil: ctx.waitUntil || (p => p) };
   if (user.role === 'system') {
     if (word !== 'directory' || method !== 'POST' || action !== 'import') throw fail(404, 'Not found.');
     const push = pushConfig(env);

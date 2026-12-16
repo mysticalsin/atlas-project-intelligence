@@ -31,7 +31,7 @@ const NEEDS = ['TEAMS_APP_ID', 'TEAMS_TENANT_ID', 'TEAMS_BOT_SECRET (Worker secr
 const configured = env => teamsStatus(env) === 'connected';
 
 const noLog = { log() {} };
-export async function teamsRoutes(request, env = {}, { waitUntil = p => p, slog = noLog } = {}, { fetcher = (...a) => fetch(...a), teamsJs = TEAMS_JS } = {}) {
+export async function teamsRoutes(request, env = {}, { waitUntil = p => p, slog = noLog } = {}, { fetcher, teamsJs = TEAMS_JS } = {}) {
   void waitUntil; // nothing runs after the response: the invoke answer is part of it
   if (!configured(env)) return json({ error: 'Teams is not connected.', status: 'BLOCKED_EXTERNAL',
     reason: 'Teams is not connected: tenant app, bot credentials and TEAMS_* settings are missing.', needs: NEEDS }, 503);

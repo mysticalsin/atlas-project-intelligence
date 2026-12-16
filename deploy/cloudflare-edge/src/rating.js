@@ -11,8 +11,9 @@ import { completeness, contactLead } from './review.js';
 import { recordView, nameMatcher, STOPLIST } from './scrub.js';
 import { NUMERIC_SRC } from './policy.generated.js';
 import { storedNames } from './profile.js';
-import { blocked as breakerBlocked, initialBreaker, transition as breakerTransition } from './breaker.js';
+import { blocked as breakerBlocked, transition as breakerTransition } from './breaker.js';
 import { scoringConfigured, scoringKey, scoringTarget } from './scoring-backend.js';
+import { memoryBreakerStore, egress, egressRefusal } from './egress.js';
 
 export const MODEL = 'jev-1.13.0'; // pinned (https://docs.typesafe.ai/models.md); JEV_MODEL is deliberately not read
 export const RUBRIC_VERSION = 'story-quality-v2';
@@ -116,7 +117,7 @@ export const METRIC_CODES = Object.freeze({
   engine: Object.freeze({ jev: 1, 'review-agent': 2, rules: 3 }),
   status: Object.freeze({ ready: 1, needs_work: 2, insufficient: 3 }),
   fallback: Object.freeze({ none: 0, no_key: 1, no_consent: 2, timeout: 3, rate_limited: 4, server_error: 5, auth: 6, rejected: 7, invalid_answer: 8, too_long: 9, guard: 10,
-    network: 11, no_story: 12, escalated: 13, circuit_open: 14 }),
+    network: 11, no_story: 12, escalated: 13, circuit_open: 14, switched_off: 15 }),
   language: Object.freeze(Object.fromEntries(Object.keys(LANGUAGE.options).map((k, i) => [k, i + 1]))),
 });
 
@@ -423,7 +424,8 @@ export async function sha256Hex(text) {
 }
 
 // ---- §6.2-§6.3: the rater. Budgets, one hedged duplicate (interactive), sequential retries (background), a circuit
-// breaker, and an auth block until the key changes. State is in memory, per LibraryStore instance.
+// breaker, and an auth block until the key changes. The breaker state lives in a store (egress.js): over the Durable Object's sync KV
+// (opts.breakers = breakerStore(ctx.storage)) it survives eviction; without one it is in memory for this rater, as before (ATL-15).
 const delay = (ms, signal) => new Promise(resolve => {
   if (signal?.aborted) return resolve(false);
   const t = setTimeout(() => resolve(true), Math.max(0, ms));
@@ -435,20 +437,21 @@ function retryAfterMs(headers) {
   if (s !== null && /^\d+$/.test(s.trim())) return Number(s.trim()) * 1000;
   return null;
 }
-export function storyRater(env, fetcher = fetch, opts = {}) {
+export function storyRater(env, fetcher, opts = {}) {
   const budgets = { interactive: { ...BUDGETS.interactive, ...(opts.budgets?.interactive || {}) }, background: { ...BUDGETS.background, ...(opts.budgets?.background || {}) } };
   const now = opts.now || (() => Date.now()), random = opts.random || Math.random, sleep = opts.sleep || (ms => delay(ms)), wait = opts.delay || delay;
-  let breaker = initialBreaker();
+  const store = opts.breakers || memoryBreakerStore(), BREAKER_TARGET = 'typesafe';
+  const same = (a, b) => a.phase === b.phase && a.fails === b.fails && a.until === b.until && a.authKey === b.authKey;
   const available = () => scoringConfigured(env);
   const emit = opts.log || (line => { try { console.warn(JSON.stringify(line)); } catch { /* logging never changes the decision */ } });
   const apply = event => {
-    const result = breakerTransition(breaker, event);
+    const before = store.get(BREAKER_TARGET, now()), result = breakerTransition(before, event);
     if (result.rejection) emit(result.rejection);
     else if (result.notice) emit(result.notice);
-    if (result.ok) breaker = result.state;
+    if (result.ok && !same(before, result.state)) store.set(BREAKER_TARGET, result.state, now());
     return result;
   };
-  const blocked = () => breakerBlocked(breaker, scoringKey(env), now());
+  const blocked = () => breakerBlocked(store.get(BREAKER_TARGET, now()), scoringKey(env), now());
   const note = (o, key, trial) => {
     const type = o.ok ? 'succeed' : o.code === 'auth' ? 'auth_fail' : (o.code === 'timeout' || o.code === 'network' || (o.http >= 500 && o.http <= 599)) ? 'fail' : 'ignore';
     apply({ type, key, trial: !!trial, now: now() });
@@ -457,6 +460,7 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
   async function rate(bodyText, referenceText, { asked, terms = [], budget = 'interactive' } = {}) {
     const t0 = now();
     guard(referenceText, terms);
+    if (egressRefusal('typesafe', env)) throw new RatingError('switched_off'); // the AI switch or ATLAS_EGRESS_OFF: nothing is sent and no breaker trial is spent
     const b0 = blocked();
     if (b0) throw new RatingError(b0);
     if (!available()) throw new RatingError('no_key');
@@ -470,7 +474,8 @@ export function storyRater(env, fetcher = fetch, opts = {}) {
     // One request. Never rejects: every ending is an outcome.
     const one = async (signal) => {
       let res;
-      try { res = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal, headers: target.headers, body: bodyText }); }
+      // This rater owns the budget, the hedge, the retries and the breaker, so egress adds none of them: no timeout of its own, no retry, no breaker.
+      try { res = await egress('typesafe', 'rate', target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body: bodyText }, { env, fetch: fetcher, signal, breaker: false, log: false }); }
       catch { return { code: signal.aborted ? 'timeout' : 'network', retryable: true, http: 0 }; }
       const http = res.status;
       if (http === 200) {

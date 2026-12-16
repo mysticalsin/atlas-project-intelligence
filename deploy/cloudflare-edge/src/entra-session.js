@@ -6,8 +6,8 @@ import { baseSecurityHeaders, DATA_CSP } from './security-headers.js';
 import { timingSafe } from './timing-safe.js';
 import { elevatedRole } from './authz.js';
 
-// Production uses the global fetch and clock, read at call time. Tests pass { fetch, now } through handle's `entra` option.
-export const DEFAULT_DEPS = Object.freeze({ fetch: (...a) => fetch(...a), now: () => Date.now() });
+// Production uses egress's default fetch (the global, read at call time) and the clock. Tests pass { fetch, now } through handle's `entra` option.
+export const DEFAULT_DEPS = Object.freeze({ fetch: undefined, now: () => Date.now() }); // fetch: egress.js reads the global fetch at call time
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const csv = v => String(v ?? '').split(',').map(s => s.trim()).filter(Boolean);

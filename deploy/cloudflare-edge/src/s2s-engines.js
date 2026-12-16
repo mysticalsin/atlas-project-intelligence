@@ -16,6 +16,7 @@
 import { NotConfigured, ProviderError, b64encode, b64decode, resample, requireSandbox } from './voice-providers.js';
 import { PROVIDER_VOICES } from './interaction.js';
 import { to16k } from './speech.js';
+import { egress } from './egress.js';
 
 const HOUR_MS = 60 * 60 * 1000, HANDSHAKE_MS = 10000;
 export const CUSTOM_MODEL = /^[a-z0-9][a-z0-9._:-]{1,80}$/;
@@ -59,8 +60,12 @@ export const ENGINES = Object.freeze({
 
 // The default connection for a Worker: an upgrade fetch. The socket is returned NOT yet accepted: the engine attaches its listeners
 // and then calls accept(), so no early frame is lost. A 401 or 403 on the upgrade is `auth`. Untested live (no network in this build).
-export async function connectWebSocket(url, headers = {}) {
-  const res = await fetch(url.replace(/^wss:/, 'https:'), { headers: { Upgrade: 'websocket', ...headers } });
+export async function connectWebSocket(url, headers = {}, { env, fetch: fetcher, timeoutMs } = {}) {
+  // Through egress with a handshake timeout, no retry and no breaker. The signal is not handed to the upgrade fetch (aborting it after the
+  // upgrade would close the socket): egress only races the timeout, and a socket that arrives after it is closed, not leaked.
+  let res;
+  try { res = await egress('s2s', 'upgrade', url.replace(/^wss:/, 'https:'), { headers: { Upgrade: 'websocket', ...headers } }, { env, fetch: fetcher, timeoutMs, raceOnly: true, onLate: r => { try { r?.webSocket?.accept?.(); r?.webSocket?.close?.(1000, 'late'); } catch { /* already closed */ } } }); }
+  catch (e) { if (e?.code === 'AI_OFF') throw e; throw new ProviderError('network'); }
   const ws = res?.webSocket;
   if (!ws) throw new ProviderError(res?.status === 401 || res?.status === 403 ? 'auth' : 'network');
   return ws;
@@ -140,7 +145,7 @@ export function createEngine(kind, env, h = {}) {
   const language = langOf(h.language);
   // The language sentence goes before the SERVER RULES block: the rules stay last on purpose.
   const instructions = withLanguage(h.instructions, language);
-  const connect = h.connect || connectWebSocket, maxMs = h.maxSessionMs ?? spec.maxSessionMs;
+  const connect = h.connect || ((u, hd) => connectWebSocket(u, hd, { env })), maxMs = h.maxSessionMs ?? spec.maxSessionMs;
   const onAudio = safe(h.onAudio), onTranscript = safe(h.onTranscript), onInterrupt = safe(h.onInterrupt), onError = safe(h.onError), onClose = safe(h.onClose);
 
   let sock = null, ready = false, closed = false, startPromise = null, resolveStart = null, limitTimer = null, handshakeTimer = null;

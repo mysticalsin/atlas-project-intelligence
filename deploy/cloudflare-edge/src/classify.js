@@ -4,6 +4,7 @@
 // Categories are a starting taxonomy from Tony's examples; replace with Mantu's official practice list when available.
 
 import { scoringTarget } from './scoring-backend.js';
+import { egress, EgressError } from './egress.js';
 
 export const CATEGORIES = {
   data_ai: { label: 'Data & AI', what: 'data platforms, analytics and BI, data engineering, machine learning, generative AI, data governance' },
@@ -91,15 +92,14 @@ export function impact(scores, weights = Object.fromEntries(Object.entries(DIMEN
   return Math.round(total * 1000) / 10; // 0–100
 }
 
-export async function classify(env, rawProject, fetcher = fetch) {
+export async function classify(env, rawProject, fetcher) {
   const state = projectState(rawProject); // invalid input is a 400 even when JEV is not configured
   const target = scoringTarget(env, { model: 'jev-latest' }); // typed 503 when the selected backend is not configured or not approved
   const body = requestBody(target.model, state);
-  for (let attempt = 0; ; attempt++) {
-    const r = await fetcher(target.url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
-      headers: target.headers, body: JSON.stringify(body) });
-    if ((r.status === 429 || r.status === 529) && attempt < 2) { await new Promise(res => setTimeout(res, 800 * 2 ** attempt)); continue; }
-    if (!r.ok) { const e = new Error('JEV request failed (HTTP ' + r.status + ')'); e.status = 502; throw e; }
-    return parse(await r.json());
-  }
+  // egress keeps what this loop did: 20 s per attempt, 429 and 529 retried at most twice after 800 ms then 1600 ms.
+  let r;
+  try { r = await egress('typesafe', 'classify', target.url, { method: 'POST', redirect: 'manual', headers: target.headers, body: JSON.stringify(body) }, { env, fetch: fetcher }); }
+  catch (e) { throw e instanceof EgressError ? new Error('JEV is unavailable') : e; } // a refusal or timeout answers the route's generic 502, never the egress text
+  if (!r.ok) { const e = new Error('JEV request failed (HTTP ' + r.status + ')'); e.status = 502; throw e; }
+  return parse(await r.json());
 }

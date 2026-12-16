@@ -4,6 +4,7 @@
 // free choice, and only overrides the default when clearly better and confident. No key or bad answer = no change.
 import { FIELDS } from './policy.generated.js';
 import { scoringConfigured, scoringTarget, SCORING_THRESHOLDS, thresholdStatusOf } from './scoring-backend.js';
+import { egress } from './egress.js';
 
 export const LEVELS = ['Adds nothing useful now', 'Minor value', 'Useful, not the priority', 'Strong next step', 'The single most valuable next question'];
 const FREE_CHOICE = 'Find the most decision-useful detail, not a bigger claim.';
@@ -53,14 +54,14 @@ export function choose(plan, guidance, scores, thresholds = SCORING_THRESHOLDS.t
     ...(status ? { thresholdStatus: status } : {}) };
 }
 
-export function jevRanker(env, fetcher = fetch) {
+export function jevRanker(env, fetcher) {
   if (!scoringConfigured(env)) return null;
   return async (plan, guidance) => {
     const fields = candidates(plan);
     if (fields.length < 2) return null;
     const t = scoringTarget(env, { model: 'jev-latest' });
-    const r = await fetcher(t.url, { method: 'POST', redirect: 'manual', headers: t.headers,
-      body: JSON.stringify(requestBody(t.model, plan, fields)), signal: AbortSignal.timeout(2500) });
+    const r = await egress('typesafe', 'jev-rank', t.url, { method: 'POST', redirect: 'manual', headers: t.headers,
+      body: JSON.stringify(requestBody(t.model, plan, fields)) }, { env, fetch: fetcher });
     if (!r.ok) throw new Error('JEV HTTP ' + r.status);
     return choose(plan, guidance, parse(await r.json(), fields), t.thresholds, thresholdStatusOf(env));
   };

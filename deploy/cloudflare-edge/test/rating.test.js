@@ -98,7 +98,7 @@ test('constants: weights sum to 1, labels and fields fit the stored issue vocabu
   assert.equal(R.STATE_TOKENS_MAX, 24000); assert.equal(R.RESPONSE_MAX, 65536);
   assert.deepEqual(Object.keys(R.LANGUAGE.options), LANGS);
   assert.ok(Object.isFrozen(R.METRIC_CODES) && Object.isFrozen(R.METRIC_CODES.fallback));
-  assert.deepEqual(Object.values(R.METRIC_CODES.fallback), [...Array(15).keys()]);
+  assert.deepEqual(Object.values(R.METRIC_CODES.fallback), [...Array(16).keys()]);
 });
 
 test('R1 request contract: one request, the asked ids and types, pinned model, the notice, the exact headers, manual redirects', async () => {

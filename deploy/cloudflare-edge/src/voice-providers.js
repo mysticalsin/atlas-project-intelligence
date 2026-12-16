@@ -6,6 +6,7 @@
 // never a response body, a URL or a key. Facts and UNVERIFIED marks: handoff/decisions/ATL-74-openai-google-voices.md.
 import { wav, to16k } from './speech.js';
 import { PROVIDER_VOICES, PROVIDER_TTS_MODELS, HEARING_ALLOWLIST } from './interaction.js';
+import { egress, EgressError } from './egress.js';
 
 export class ProviderError extends Error {
   constructor(code, message) { super(message || 'voice provider error: ' + code); this.name = 'ProviderError'; this.code = code; }
@@ -14,7 +15,7 @@ export class NotConfigured extends ProviderError {
   constructor(secret) { super('not_configured', `${secret} is not set`); this.name = 'NotConfigured'; this.blocked = 'BLOCKED_EXTERNAL'; this.secret = secret; }
 }
 
-const TIMEOUT_MS = 15000, MAX_AUDIO = 20 * 1024 * 1024, RATE = 24000;
+const MAX_AUDIO = 20 * 1024 * 1024, RATE = 24000;
 const MAX_B64 = Math.ceil(MAX_AUDIO / 3) * 4 + 4;  // the longest base64 text that can hold MAX_AUDIO bytes
 const MAX_JSON_AUDIO = MAX_B64 + 4096;               // a JSON reply that carries base64 audio
 const MAX_TEXT = 256 * 1024;                          // a transcript reply
@@ -106,12 +107,6 @@ export function keyOf(env, name, given) {
   return k.trim();
 }
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
-function anySignal(signals) {
-  if (typeof AbortSignal.any === 'function') return AbortSignal.any(signals);
-  const ctl = new AbortController();
-  for (const s of signals) { if (s.aborted) { ctl.abort(); break; } s.addEventListener('abort', () => ctl.abort(), { once: true }); }
-  return ctl.signal;
-}
 // Settle at once when the caller's signal aborts, even if the provider call never settles.
 function raceAbort(work, signal) {
   if (!signal) return work;
@@ -122,15 +117,16 @@ function raceAbort(work, signal) {
     work.then(v => { signal.removeEventListener('abort', stop); resolve(v); }, e => { signal.removeEventListener('abort', stop); reject(e); });
   });
 }
-// One provider request. Redirects are not followed. Failures become a coded ProviderError with a fixed message.
-async function send(fetcher, url, init, signal) {
+// One provider request, through egress (15 s, no retry, no breaker; ATLAS_AI_OFF and ATLAS_EGRESS_OFF apply). `via` is { env, fetch, op }.
+// Redirects are not followed. Failures become a coded ProviderError with a fixed message.
+async function send(via, url, init, signal) {
   if (signal?.aborted) throw abortError();
-  const timeout = AbortSignal.timeout(TIMEOUT_MS), sig = anySignal(signal ? [signal, timeout] : [timeout]);
   let r;
-  try { r = await raceAbort(fetcher(url, { ...init, redirect: 'manual', signal: sig }), signal); }
+  try { r = await egress('voice-provider', via.op, url, { ...init, redirect: 'manual' }, { env: via.env, fetch: via.fetch, signal, log: false }); }
   catch (e) {
-    if (signal?.aborted || e?.name === 'AbortError' && !timeout.aborted) throw abortError();
-    throw new ProviderError(timeout.aborted ? 'timeout' : 'network');
+    if (e?.code === 'AI_OFF') throw e;
+    if (signal?.aborted || e?.name === 'AbortError') throw abortError();
+    throw new ProviderError(e instanceof EgressError && e.code === 'EGRESS_TIMEOUT' ? 'timeout' : 'network');
   }
   if (!r.ok) { try { r.body?.cancel().catch(() => {}); } catch { /* the body is never read */ } throw new ProviderError(errorCodeFor(r.status)); }
   return r;
@@ -211,7 +207,7 @@ function notAllowed(what) { return new ProviderError('not_allowed', `${what} is 
 // `instructions` is used by OpenAI only (the Google adapters ignore it: a style prompt there would be read aloud).
 export function providerTTS(env, opts = {}) {
   requireSandbox(opts);
-  const { provider, model, voice, instructions, key: given, fetch: fetcher = globalThis.fetch } = opts;
+  const { provider, model, voice, instructions, key: given } = opts, fetcher = { env, fetch: opts.fetch, op: 'tts' };
   if (!PROVIDER_VOICES.some(v => v.provider === provider && v.voice === voice)) throw notAllowed('this provider voice');
   if (!PROVIDER_TTS_MODELS[provider]?.includes(model)) throw notAllowed('this model');
   const o = { model, voice, instructions };
@@ -247,7 +243,7 @@ async function googleTranscribe(fetcher, key, { model }, pcm, signal, language) 
 // providerSTT(env, {provider, model, fetch?}) -> async (pcm24k, signal, language?) => {text}. Neither provider reports a language here.
 export function providerSTT(env, opts = {}) {
   requireSandbox(opts);
-  const { provider, model, key: given, fetch: fetcher = globalThis.fetch } = opts;
+  const { provider, model, key: given } = opts, fetcher = { env, fetch: opts.fetch, op: 'stt' };
   if (!HEARING_ALLOWLIST.some(h => h.provider === provider && h.model === model)) throw notAllowed('this hearing model');
   const o = { model };
   if (provider === 'openai') { const key = keyOf(env, 'OPENAI_API_KEY', given); return (pcm, signal, language) => openaiTranscribe(fetcher, key, o, pcm, signal, langOf(language)); }

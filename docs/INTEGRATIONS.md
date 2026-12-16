@@ -77,6 +77,35 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
   approved Teams row ends `blocked_external` with the reason until Teams is connected; phone is always
   `blocked_external`; a row whose invitation or request is no longer open is dismissed, never sent.
 
+## Outbound calls: one door (ATL-15, `deploy/cloudflare-edge/src/egress.js`)
+- Every outbound HTTP call goes through `egress(target, op, url, init, ctx)`. `test/egress-door.test.js` fails if any other file in `src/` names the global
+  `fetch`; the one exception is the Cloudflare Access certs read in `app.js` `verifyAccess` (the identity door, which must work when every target is off).
+  Durable Object stubs, Workers AI (`env.AI.run`) and Vectorize are bindings, not fetch, and are out of scope.
+- Egress does the kill-switch check, the breaker, a per-attempt timeout, bounded retries and one log line (`atlas_metric: egress`, target, op, code, status;
+  never a URL, query, header, body or key). It returns the Response untouched: the caller still reads the body and decides what a status means. A refusal
+  throws `AI_OFF`, `EGRESS_OFF` or `EGRESS_OPEN` (status 503); a timeout throws `EGRESS_TIMEOUT`; any other fetch failure rethrows the original error.
+- Each call site keeps the timeout, retry count and retry statuses it had; the registry (`TARGETS`) centralises them and tunes nothing. A write
+  (`idempotent: false`) retries only on 429. The live voice path gains no retry.
+
+| Target | Group | Ops and timeout | Retries | Breaker |
+|---|---|---|---|---|
+| `typesafe` | ai | `jev-rank` 2.5 s, `jev-memory` 2.5 s, `jev-customer` 18 s, `classify` 20 s, `probe` 8 s, `rate` (rating owns its budget) | `jev-customer` and `classify`: 429 and 529, twice | yes: `typesafe:live` for the two 2.5 s ops, `typesafe` for the rest |
+| `hindsight` | ai | `recall` 3 s, `retain` 15 s, the rest 8 s | none | yes: `hindsight:live` for recall, `hindsight` for retain; erase and list (`forget-*`, `documents`) have none and ignore `ATLAS_AI_OFF` |
+| `elevenlabs`, `voice-provider`, `ai-keys`, `s2s` | ai | 15 s, 15 s, 5 s, 10 s (s2s is a handshake race only) | none | no |
+| `dna` | external | `lookup` 2.5 s (the pull owns its deadline) | none | yes |
+| `teams` | external | `token` 10 s, `member` 10 s, `send` 15 s | token and member: 412, 429, 502, 504, twice. Send: 429 only | no |
+| `dynamics`, `salesforce`, `hubspot`, `odoo`, `rest`, `graph` (family `crm`) | external | 8 s | 429 and 503, twice, Retry-After honoured; a `.write` op never | no |
+| `entra`, `teams-openid` | auth | 10 s | none (a code exchange is never retried) | no |
+
+- **Switches.** `ATLAS_AI_OFF` stops every `ai` target. `ATLAS_EGRESS_OFF=a,b` (read per request) stops the named targets or a family (`crm`). Neither stops an
+  `auth` target (Entra, Teams signing keys): that would lock everyone out. `ATLAS_EXTERNAL_OFF` is the external-confirmer inbound door, not an outbound switch, so
+  it does not stop Teams, CRM, Graph or DNA. `ATLAS_EGRESS_OFF` shows in the flag_state line and the admin readiness view by name only.
+- **Breaker.** `breaker.js` transitions (3 failures, 60 s open, one trial). A 5xx, a timeout or a network failure counts; a 2xx or a 4xx other than 401, 403, 408 and
+  429 closes it; the others are ignored. The story-rating breaker lives in the LibraryStore object's sync KV (`ctx.storage.kv`, key `egress:breaker:typesafe`), so it
+  survives eviction; a trial that never settled reads back as an elapsed window after 120 s. Every other breaker is per isolate (a Worker or an object without that
+  store): it resets when the isolate does. There is no Durable Object hop on a hot path. Not yet proven on a real Durable Object (no workerd in this build).
+- A Teams send has no idempotency key (Bot Framework offers none); that is why a 502 or 504 is not retried.
+
 ## Teams (F4): built, not connected
 - Pre-Access endpoints: `POST /api/teams/messages` (Bot Framework activities, verified signature, issuer, audience,
   tenant, service URL and size) and `GET /teams/tab` (a launcher tab whose "Open ATLAS" opens `<ORIGIN>/go/start` in the
@@ -95,7 +124,7 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
   provider that is not fully configured is `BLOCKED_EXTERNAL` with the missing setting and secret NAMES. There is no fallback
   to a second provider. Setting and secret names per vendor, and what IT must create: `handoff/CONFIGURATION.md`.
 - Code: `deploy/cloudflare-edge/src/connectors/`. `model.js` is the only shape ATLAS sees (`Account`, `Opportunity`, each with
-  `ref {provider, id}`; strings bounded, unknown fields dropped). `http.js` is the shared plumbing: an 8 s timeout, at most two
+  `ref {provider, id}`; strings bounded, unknown fields dropped). `http.js` is the shared plumbing (a thin wrapper over `egress.js`, ATL-15): an 8 s timeout, at most two
   retries on 429 and 503 (Retry-After honoured, capped at 10 s), redirects never followed, typed errors (`not_configured`,
   `auth`, `forbidden`, `not_found`, `rate_limited`, `timeout`, `upstream`, `bad_response`, `host_refused`) whose message never
   holds a response body, URL, query or token, one `{atlas_metric:'connector', provider, op, status, ms, retries}` line per call,

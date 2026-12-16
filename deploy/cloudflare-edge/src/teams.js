@@ -2,12 +2,13 @@
 // an injectable `fetcher`; tests use fakes only. Nothing here sends on its own: outreach.js calls `send` only for a row an
 // admin or reviewer approved, and only when teamsStatus(env) === 'connected' (never in this build: no tenant exists).
 import { str, uuidish } from './util.js';
+import { egress } from './egress.js';
 
 export const BOT_ISSUER = 'https://api.botframework.com'; // the only accepted issuer (Q5): no Entra first-party, no emulator
 export const OPENID_URL = 'https://login.botframework.com/v1/.well-known/openidconfiguration';
 export const SERVICE_HOSTS = Object.freeze(['smba.trafficmanager.net']); // extend with TEAMS_SERVICE_HOSTS (comma-separated host names)
 const DAY_MS = 864e5, REFETCH_MS = 5 * 60e3, SKEW_S = 300, MAX_BODY = 262144, LINK_MAX = 2048;
-const SCOPE = 'https://api.botframework.com/.default', RETRY = new Set([429, 412, 502, 504]);
+const SCOPE = 'https://api.botframework.com/.default';
 const enc = new TextEncoder(), dec = new TextDecoder();
 
 // The bot's app id: TEAMS_BOT_APP_ID, which defaults to TEAMS_APP_ID (one app registration serves both; WOW_ZERO_CONFIG §4).
@@ -47,15 +48,15 @@ const b64url = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_
 // attempted at most once per 5 minutes, whatever the outcome, so a flood of bad kids never becomes a flood of fetches.
 let cache = { at: -Infinity, tried: -Infinity, keys: [], crypto: new Map() };
 export function resetBotKeyCache() { cache = { at: -Infinity, tried: -Infinity, keys: [], crypto: new Map() }; } // tests only
-async function fetchJson(fetcher, url) {
-  const r = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+async function fetchJson(fetcher, url, op) {
+  const r = await egress('teams-openid', op, url, { redirect: 'manual' }, { fetch: fetcher, log: false }); // auth target: 10 s, no retry, never switched off
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 async function refresh(fetcher, now) {
-  const meta = await fetchJson(fetcher, OPENID_URL), u = new URL(String(meta?.jwks_uri || ''));
+  const meta = await fetchJson(fetcher, OPENID_URL, 'metadata'), u = new URL(String(meta?.jwks_uri || ''));
   if (u.protocol !== 'https:' || !(u.hostname === 'login.botframework.com' || u.hostname.endsWith('.botframework.com'))) throw new Error('Unexpected jwks_uri host.');
-  const jwks = await fetchJson(fetcher, u.href);
+  const jwks = await fetchJson(fetcher, u.href, 'jwks');
   const keys = (Array.isArray(jwks?.keys) ? jwks.keys : []).filter(k => k && k.kty === 'RSA' && typeof k.kid === 'string' && typeof k.n === 'string' && typeof k.e === 'string')
     .map(k => ({ kid: k.kid, jwk: { kty: 'RSA', n: k.n, e: k.e }, endorsements: Array.isArray(k.endorsements) ? k.endorsements.map(String) : [] }));
   cache = { ...cache, at: now, keys, crypto: new Map() };
@@ -73,7 +74,7 @@ async function keyFor(kid, fetcher, now) {
 
 // Bot Framework connector authentication (WOW_SPEC §F4.3, checks 1-9). PURE apart from the key cache: no dedupe, no
 // storage, no side effect. Returns {ok: true, status: 200, activity, claims} or {ok: false, status, error}.
-export async function verifyBotActivity(request, bodyText, env = {}, fetcher = (...a) => fetch(...a), { now = Date.now() } = {}) {
+export async function verifyBotActivity(request, bodyText, env = {}, fetcher, { now = Date.now() } = {}) {
   const deny = (status, error) => ({ ok: false, status, error });
   const text = String(bodyText ?? '');
   if (enc.encode(text).length > MAX_BODY) return deny(413, 'Request too large.');                                       // 9
@@ -107,25 +108,19 @@ export async function verifyBotActivity(request, bodyText, env = {}, fetcher = (
 }
 
 // ---- Outbound client (only when connected): tenant-specific client-credentials token cached until exp - 300 s;
-// POST {serviceUrl}v3/conversations/{id}/activities; 429/412/502/504 retried at most twice with backoff. The activity
-// is built from the approved row only (no random parts), so a retry resends the same content.
-export function teamsClient(env = {}, fetcher = (...a) => fetch(...a), { now = () => Date.now(), sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+// POST {serviceUrl}v3/conversations/{id}/activities. Retries live in egress.js (TARGETS.teams): the token and member reads retry
+// 429/412/502/504 at most twice; a SEND retries on 429 only (ATL-15: Bot Framework has no idempotency key, and a 502 or 504 can follow a
+// post that already landed). The activity is built from the approved row only (no random parts), so a retry resends the same content.
+export function teamsClient(env = {}, fetcher, { now = () => Date.now(), sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
   if (teamsStatus(env) !== 'connected') return null;
   let token = null;
-  const retrying = async make => {
-    for (let attempt = 0; ; attempt++) {
-      const r = await make();
-      if (!RETRY.has(r.status) || attempt >= 2) return r;
-      const after = Number(r.headers.get('Retry-After'));
-      await sleep(Number.isFinite(after) && after > 0 ? Math.min(after, 10) * 1000 : 500 * 2 ** attempt);
-    }
-  };
+  const via = (op, url, init) => egress('teams', op, url, init, { env, fetch: fetcher, sleep, now }); // retries, timeouts and the switches live in egress.js
   const failure = async (r, what) => { const j = await r.json().catch(() => ({})); return Object.assign(new Error(`${what}: HTTP ${r.status}`), { status: r.status, code: String(j?.error?.code || j?.error || '') }); };
   async function bearer() {
     if (token && now() < token.exp - 300e3) return token.value;
-    const r = await retrying(() => fetcher(`https://login.microsoftonline.com/${encodeURIComponent(env.TEAMS_TENANT_ID)}/oauth2/v2.0/token`, {
-      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: botAppId(env), client_secret: env.TEAMS_BOT_SECRET, scope: SCOPE }).toString() }));
+    const r = await via('token', `https://login.microsoftonline.com/${encodeURIComponent(env.TEAMS_TENANT_ID)}/oauth2/v2.0/token`, {
+      method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: botAppId(env), client_secret: env.TEAMS_BOT_SECRET, scope: SCOPE }).toString() });
     if (!r.ok) throw await failure(r, 'Teams token');
     const j = await r.json();
     if (typeof j?.access_token !== 'string' || !j.access_token) throw Object.assign(new Error('Teams token: no access_token'), { status: 502 });
@@ -140,8 +135,7 @@ export function teamsClient(env = {}, fetcher = (...a) => fetch(...a), { now = (
   return {
     async send(ref, activity) {
       const url = target(ref, '/activities'), body = JSON.stringify(activity);
-      const r = await retrying(async () => fetcher(url, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
-        headers: { Authorization: 'Bearer ' + await bearer(), 'Content-Type': 'application/json' }, body }));
+      const r = await via('send', url, { method: 'POST', redirect: 'manual', headers: { Authorization: 'Bearer ' + await bearer(), 'Content-Type': 'application/json' }, body });
       if (!r.ok) throw await failure(r, 'Teams send');
       const j = await r.json().catch(() => ({}));
       return { id: str(j?.id, 200) };
@@ -149,7 +143,7 @@ export function teamsClient(env = {}, fetcher = (...a) => fetch(...a), { now = (
     // Member lookup at install time, for routing outreach by email only (never for authorisation).
     async member(ref, userId) {
       const url = target(ref, '/members/' + encodeURIComponent(str(userId, 256)));
-      const r = await retrying(async () => fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { Authorization: 'Bearer ' + await bearer() } }));
+      const r = await via('member', url, { redirect: 'manual', headers: { Authorization: 'Bearer ' + await bearer() } });
       if (!r.ok) throw await failure(r, 'Teams member');
       const j = await r.json().catch(() => ({}));
       return { email: String(j?.email || j?.userPrincipalName || '') };
