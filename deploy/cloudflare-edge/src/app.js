@@ -448,7 +448,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
         voices: ['atlas'], defaultVoice: 'atlas', captureRequired: true, codecAvailable: true, busy: false, capacity: 1, maxSeconds: MAX_SECONDS, speakingSeconds: SPEAKING_LIMIT_S,
         memory: memoryConfigured(env), wiki: false, jev: scoringConfigured(env), jevClassify: scoringConfigured(env), library: !!env.LIBRARY, libraryRole: role, sheet: true, transcription: true, structuredNotes: true, liveLedger: true, playbackAck: true,
         ...(readOnly(env) ? { readOnly: true } : {}), ...(aiOff(env) ? { aiOff: true } : {}),
-        ...(admin ? { securityFlags: securityFlags(env) } : {}), // ATL-46: the effective non-default settings by name, for admins only (the runbook always said so)
+        ...(admin && vaultOperator(env, tenant) ? { securityFlags: securityFlags(env), switchAdmin: true } : {}), // ATL-46: the effective non-default settings by name, and the Kill switches tab, for admins of the operator tenant only (the route checks the same rule)
         readiness: env.DATA_MODE === 'production' ? 'production' : 'edge-deployment-test-data-only', privilege: privilegeReadiness(env), email: mail, features: flagsOf(env) });
     }
     if (url.pathname === '/api/consent' && request.method === 'POST') {

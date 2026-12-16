@@ -211,7 +211,7 @@ async function renderAdmin(){const root=$('admin');if(!root)return;
   {id:'scale',label:'Scale',title:'Scale.',intro:'How near ATLAS is to each measured limit. Numbers only. Not measured yet means no data, never healthy.',hash:'#admin/scale'},
   {id:'integrations',label:'Integrations',title:'Integrations.',intro:'What ATLAS is connected to, and what IT still has to provide. Names only; secrets are never shown.',hash:'#admin/integrations'},
   {id:'ai',label:'AI providers',title:'AI providers.',intro:'Provider keys for the admin sandbox and Studio Try live. A saved key is never shown again.',hash:'#admin/ai'},
-  {id:'switches',label:'Kill switches',title:'Kill switches.',intro:'Stop writes, AI, outside connections or an account in seconds, with no deploy. Each change says what stops and is recorded.',hash:'#admin/switches'}];
+  {id:'switches',label:'Kill switches',title:'Kill switches.',intro:'Stop writes, AI, outside connections or an account in seconds, with no deploy. Each change says what stops and is recorded.',hash:'#admin/switches'}].filter(t=>t.id!=='switches'||(boot&&boot.switchAdmin===true)); // ATL-46: the tab is for admins of the operator tenant (the server checks again)
  const title=h('h1',{id:'adminTitle',text:TABS[0].title}),intro=h('p',{text:TABS[0].intro});
  const tablist=h('div',{role:'tablist','aria-label':'Admin sections',id:'adminTabs',class:'admin-tabs'});
  const panels={},tabEls={};

@@ -37,7 +37,7 @@ def view():
 def boot(role):
     return {'protocol': 'atlas-personaplex-pcm-v1', 'provider': 'workers', 'providerLabel': 'ATLAS voice', 'csrf': 'synthetic-csrf',
             'identity': {'name': 'synthetic@example.com', 'mode': 'access', 'subjectKey': 'synthetic'},
-            'library': True, 'libraryRole': role, 'voices': ['atlas'], 'defaultVoice': 'atlas', 'captureRequired': True,
+            'library': True, 'libraryRole': 'admin' if role == 'admin-other' else role, **({'switchAdmin': True} if role == 'admin' else {}), 'voices': ['atlas'], 'defaultVoice': 'atlas', 'captureRequired': True,
             'codecAvailable': True, 'busy': False, 'capacity': 1, 'maxSeconds': 900, 'speakingSeconds': 600,
             'memory': False, 'transcription': True, 'playbackAck': True}
 def route_for(role):
@@ -127,6 +127,11 @@ with sync_playwright() as pw:
     d.route('**/*', route_for('user')); d.goto('https://atlas.test/')
     d.locator('#adminNav').wait_for(state='attached')
     check('a consultant does not see the Admin control, so not the tab either', d.locator('#adminNav').is_hidden() and d.locator('#adminTab-switches').count() == 0)
+    # an admin of another tenant sees the Admin control but not the tab (bootstrap carries no switchAdmin for them)
+    third = b.new_context(viewport={'width': 1366, 'height': 1000}); e = third.new_page(); e.on('pageerror', lambda x: ERR.append('other admin: ' + str(x)))
+    e.route('**/*', route_for('admin-other')); e.goto('https://atlas.test/')
+    e.locator('#adminNav').wait_for(state='visible'); e.locator('#adminNav').click(); e.locator('#adminTab-ops').wait_for()
+    check('an admin of another tenant has no Kill switches tab', e.locator('#adminTab-switches').count() == 0 and e.locator('#adminTab-ai').count() == 1)
     check('no page errors', not ERR)
     if ERR: print(ERR)
     b.close()

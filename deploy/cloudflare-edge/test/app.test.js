@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { isSwitchRead, answerSwitchRead } from './switch-skip.js';
+import { resetSwitchCache } from '../src/switches.js';
 import assert from 'node:assert/strict';
 import { handle, verifyAccess, workersAI } from '../src/app.js';
 
@@ -681,8 +682,9 @@ test('tenant and persona headers from the browser are overwritten; a custom tena
 });
 
 test('production refuses local-synthetic and demo identity before any library fetch', async () => {
-  let fetches = 0;
-  const stub = { idFromName: () => 'g', get: () => ({ fetch: r => { if (isSwitchRead(r)) return answerSwitchRead(); fetches += 1; return new Response('{"opened":true}'); } }) };
+  resetSwitchCache(); // the cache is per isolate, shared by every test of this file: start with none so the count below is real
+  let fetches = 0, switchReads = 0; // ATL-46 L9: the stored-switch read is counted apart, and a misconfigured production must make none either
+  const stub = { idFromName: () => 'g', get: () => ({ fetch: r => { if (isSwitchRead(r)) { switchReads += 1; return answerSwitchRead(); } fetches += 1; return new Response('{"opened":true}'); } }) };
   const base = { ...ENV, LIBRARY: stub, INTERVIEW: stub };
   const synthetic = await handle(await signed('/api/library'), { ...base, DATA_MODE: 'production', ATLAS_TENANT_ISOLATION: 'local-synthetic' }, '');
   assert.equal(synthetic.status, 503);
@@ -695,13 +697,14 @@ test('production refuses local-synthetic and demo identity before any library fe
   assert.match((await localTenant.json()).error, /ATLAS_LOCAL_TENANT/);
   const both = await handle(await signed('/api/voice', { headers: { Upgrade: 'websocket' } }), { ...base, DATA_MODE: 'production', ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: 'yes' }, '');
   assert.equal(both.status, 503);
-  assert.equal(fetches, 0, 'the durable object is not asked');
+  assert.equal(fetches, 0, 'the durable object is not asked'); assert.equal(switchReads, 0, 'and neither is the operator store for the stored switches');
   const trigger = await handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: '{}', headers: { Authorization: 'Bearer secret' } }), { ...base, DATA_MODE: 'production', ATLAS_TENANT_ISOLATION: 'local-synthetic', TRIGGER_SECRET: 'secret' }, '');
   assert.equal(trigger.status, 503);
-  assert.equal(fetches, 0);
+  assert.equal(fetches, 0); assert.equal(switchReads, 0);
   const local = await handle(await signed('/api/library'), { ...base, ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_DEV_IDENTITY: '1' }, '');
   assert.equal(local.status, 200);
   assert.equal(fetches, 1, 'the local demo, without DATA_MODE=production, still reaches the library');
+  assert.equal(switchReads, 1, 'and reads the stored switches once (control: the count is live, so the zeros above mean something)');
 });
 
 test('accepted privacy and profile delete variants without a subject tenant do not call the library', async () => {

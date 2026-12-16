@@ -138,7 +138,8 @@ test('bootstrap: an admin gets securityFlags (effective, by name, as the runbook
   const admin = await as(w.env, 'ATLAS.Admin'), user = await as(w.env, 'ATLAS.Presales');
   const a = await (await admin.go('/api/bootstrap')).json(), u = await (await user.go('/api/bootstrap')).json();
   assert.deepEqual(a.securityFlags, ['ATLAS_AI_OFF', 'ATLAS_EGRESS_OFF', 'ATLAS_CSP:report-only']);
-  assert.equal(Object.hasOwn(u, 'securityFlags'), false);
+  assert.equal(Object.hasOwn(u, 'securityFlags'), false); assert.equal(Object.hasOwn(u, 'switchAdmin'), false);
+  assert.equal(a.switchAdmin, true, 'the page shows the Kill switches tab to this admin');
   assert.ok(!JSON.stringify(a.securityFlags).includes('crm'), 'names, never values');
   const clean = await (await (await as(world().env, 'ATLAS.Admin')).go('/api/bootstrap')).json();
   assert.deepEqual(clean.securityFlags, [], 'an admin of a clean deployment gets an empty list');
@@ -184,4 +185,16 @@ test('L6: the PUT spends the per-admin switches budget (30 per hour, RL_SWITCHES
   assert.equal((await me.go(P)).status, 200); assert.equal(by(await (await me.go(P)).json(), 'ai_off').stored, false, 'the refused write stored nothing');
   assert.ok(me.logs.some(l => l.event === 'rate_limited' && l.bucket === 'switches'));
   assert.equal((await putRaw(me, '{"nope":1}')).status, 400, 'a malformed body is refused before it costs budget');
+});
+
+test('L5: an admin of another tenant, and anyone who is not an admin, gets neither the switchAdmin flag (no tab) nor securityFlags in bootstrap', async () => {
+  const w = world({ ATLAS_CSP: 'report-only' }); await w.setStored({ ai_off: true });
+  for (const [who, role, tid] of [['admin of another tenant', 'ATLAS.Admin', OTHER], ['presales', 'ATLAS.Presales', TID], ['reviewer', 'ATLAS.Reviewer', TID]]) {
+    const b = await (await (await as(w.env, role, tid)).go('/api/bootstrap')).json();
+    assert.equal(Object.hasOwn(b, 'securityFlags'), false, who); assert.equal(Object.hasOwn(b, 'switchAdmin'), false, who);
+  }
+  const op = await (await (await as(w.env, 'ATLAS.Admin')).go('/api/bootstrap')).json();
+  assert.equal(op.switchAdmin, true); assert.ok(Array.isArray(op.securityFlags));
+  const local = world({ ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_SYSTEM_TENANT: '' });
+  assert.equal((await (await (await as(local.env, 'ATLAS.Admin')).go('/api/bootstrap')).json()).switchAdmin, true, 'the no-Entra sandbox has one blank tenant: its admin is the operator');
 });

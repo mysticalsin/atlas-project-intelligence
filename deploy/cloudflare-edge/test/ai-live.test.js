@@ -421,7 +421,7 @@ test('ATL-46: a STORED ai-off set during a session ends it with reason ai_off wi
   const { world, TID } = await import('./switch-world.js');
   const { liveEnv, loadSwitches } = await import('../src/switches.js');
   const w = world(), base = { ...w.env, ORIGIN, CSRF_SECRET: 'csrf-secret-for-tests-0123456789abcdef' }, live = liveEnv(base);
-  const r = rig({ capMs: 5000, idleMs: 5000, extra: { env: live, aiCheckMs: 10, refresh: () => loadSwitches(base) } });
+  const r = rig({ capMs: 5000, idleMs: 5000, extra: { env: live, aiCheckMs: 10, refresh: () => loadSwitches(base, { wait: true }) } });
   const s = await liveSession(r);
   s.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) });
   await wait(30);
