@@ -1479,6 +1479,7 @@ export class Library {
 
   // ---- ATL-104: Vectorize candidates (src/vectors.js, handoff/decisions/ATL-104-vectorize.md) ----
   // Vectorize proposes story ids. Every id is read again from SQLite, must be in the reader's tenant, and must pass access().
+  outboxDrain(options = {}) { return ob.drain(this, options); } // ATL-20
   touchVector(id, op = 'upsert') { return vx.touch(this, id, op); }
   vectorDrain(options = {}) { return vx.drain(this, options); }
   vectorBackfill(limit) { return vx.backfillSlice(this, limit); }

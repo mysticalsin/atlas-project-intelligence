@@ -133,3 +133,191 @@ test('step 3: a library without injected targets queues for the registered ones'
   lib.setState(lib.row(id), { ...lib.row(id).state, ...APPROVED }, 'rev@mantu.com', 'validated', '');
   assert.deepEqual(rowsOf(raw).map(r => [r.target, r.op, r.status]), [['spotlight', 'publish', 'pending']]);
 });
+
+// ---- step 4: the drain ----
+import { MAX_ATTEMPTS, BLOCKED_MS, DRAIN_DEFAULT } from '../src/outbox.js';
+
+// A fake receiver that dedupes by idempotency key, like the real one must. `script` decides each call's answer.
+function receiver(script = () => ({ ok: true })) {
+  const calls = [], accepted = new Set();
+  const target = { name: 'fake', deliver: async (row, ctx) => {
+    calls.push(row.idempotency_key);
+    const answer = await script(row, ctx, calls.length);
+    if (answer?.ok) accepted.add(row.idempotency_key);
+    return answer;
+  } };
+  return { target, calls, accepted };
+}
+const one = (raw, id) => raw.exec('SELECT * FROM outbox WHERE id = ?', id).toArray()[0];
+const published = async w => { const id = await draft(w, 'S' + w.clock.ms); approve(w, id); return id; };
+const fixed = { random: () => 0.5 }; // jitter factor 1.0
+
+test('step 4: a due row is delivered once with its idempotency key, then left alone', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
+  const out = await w.lib.outboxDrain(fixed);
+  assert.equal(out.delivered, 1);
+  assert.deepEqual(r.calls, [`fake:${id}:1:publish`]);
+  const row = rowsOf(w.raw)[0];
+  assert.equal(row.status, 'delivered');
+  assert.equal(row.delivered_at, new Date(w.clock.ms).toISOString());
+  assert.equal(row.attempts, 0);
+  await w.lib.outboxDrain(fixed);
+  assert.equal(r.calls.length, 1, 'a delivered row is never sent again');
+});
+test('step 4: a retry backs off 30 s, 60 s, 120 s and is not tried before its time', async () => {
+  const r = receiver(() => ({ retry: true, code: 'timeout' })), w = world({ targets: [r.target] }), id = await published(w);
+  const delays = [];
+  for (let i = 0; i < 3; i++) {
+    await w.lib.outboxDrain(fixed);
+    const row = rowsOf(w.raw)[0];
+    delays.push(Date.parse(row.next_at) - w.clock.ms);
+    assert.equal(row.attempts, i + 1); assert.equal(row.status, 'pending'); assert.equal(row.last_error, 'timeout');
+    const before = r.calls.length; await w.lib.outboxDrain(fixed); assert.equal(r.calls.length, before, 'not due yet');
+    w.clock.ms = Date.parse(row.next_at);
+  }
+  assert.deepEqual(delays, [30000, 60000, 120000]);
+  assert.ok(id);
+});
+test('step 4: the backoff has jitter and stays under an hour', async () => {
+  const r = receiver(() => ({ retry: true, code: 'timeout' })), w = world({ targets: [r.target] });
+  await published(w);
+  await w.lib.outboxDrain({ random: () => 0 });
+  assert.equal(Date.parse(rowsOf(w.raw)[0].next_at) - w.clock.ms, 24000, 'low jitter: 0.8 of 30 s');
+  w.raw.exec("UPDATE outbox SET attempts = 7, next_at = ?", new Date(w.clock.ms).toISOString());
+  await w.lib.outboxDrain({ random: () => 1 });
+  assert.ok(Date.parse(rowsOf(w.raw)[0].next_at) - w.clock.ms <= 3600000 * 1.2);
+});
+test('step 4: after MAX_ATTEMPTS the row is dead-lettered and no longer drained; an error message never lands in the row', async () => {
+  const r = receiver(() => { throw new Error('Zebracorp contact lee@zebracorp.example refused'); }), w = world({ targets: [r.target] });
+  await published(w);
+  for (let i = 0; i < MAX_ATTEMPTS + 2; i++) { await w.lib.outboxDrain(fixed); w.clock.ms += 3600000 * 2; }
+  const row = rowsOf(w.raw)[0];
+  assert.equal(row.status, 'dead_letter');
+  assert.equal(row.attempts, MAX_ATTEMPTS);
+  assert.equal(row.last_error, 'target_error');
+  assert.equal(r.calls.length, MAX_ATTEMPTS);
+  assert.ok(!JSON.stringify(row).includes('Zebracorp'));
+});
+test('step 4: a blocked target keeps the row pending, counts no attempt, and waits an hour', async () => {
+  const r = receiver(() => ({ blocked: 'not_configured' })), w = world({ targets: [r.target] });
+  await published(w);
+  const out = await w.lib.outboxDrain(fixed);
+  assert.equal(out.blocked, 1);
+  let row = rowsOf(w.raw)[0];
+  assert.deepEqual([row.status, row.attempts, row.last_error], ['pending', 0, 'not_configured']);
+  assert.equal(Date.parse(row.next_at) - w.clock.ms, BLOCKED_MS);
+  for (let i = 0; i < 12; i++) { w.clock.ms += BLOCKED_MS; await w.lib.outboxDrain(fixed); }
+  row = rowsOf(w.raw)[0];
+  assert.deepEqual([row.status, row.attempts], ['pending', 0], 'twelve blocked hours later nothing is lost and nothing is dead');
+});
+test('step 4: the real registry target (spotlight) is blocked, not failed', async () => {
+  const w = world({ targets: undefined, lib: { outboxTargets: undefined } });
+  const id = await draft(w); approve(w, id);
+  assert.equal((await w.lib.outboxDrain(fixed)).blocked, 1);
+  assert.equal(rowsOf(w.raw)[0].last_error, 'not_configured');
+});
+test('step 4: a publish row whose story was withdrawn meanwhile is closed as superseded without calling the target', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
+  w.tick(); w.lib.withdraw(OWNER, id, {});
+  await w.lib.outboxDrain(fixed);
+  const [pub, wd] = rowsOf(w.raw);
+  assert.deepEqual([pub.op, pub.status, pub.last_error], ['publish', 'delivered', 'superseded']);
+  assert.deepEqual([wd.op, wd.status, wd.last_error], ['withdraw', 'delivered', '']);
+  assert.deepEqual(r.calls, [`fake:${id}:1:withdraw`], 'a withdrawn story is never shipped from a stale copy');
+});
+test('step 4: older rows of the same story and target are superseded by the newest one', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
+  w.lib.withdraw(OWNER, id, {});
+  w.lib.reinstate({ email: 'rev@mantu.com', role: 'reviewer', tenant: T1, tenantEnforced: true }, id);
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(rowsOf(w.raw).map(x => [x.op, x.status, x.last_error]), [['publish', 'delivered', 'superseded'], ['withdraw', 'delivered', 'superseded'], ['publish', 'delivered', '']]);
+  assert.deepEqual(r.calls, [`fake:${id}:1:publish:1`], 'only the newest state reaches the target');
+});
+test('step 4: a story edited after publication (new revision) does not ship the old revision', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await draft(w, 'Claims routing');
+  approve(w, id);
+  w.tick(); await w.lib.upsert(OWNER, { localId: 'Claims routing', reference: { ...ref('Claims routing'), answers: ['Edited text of the story about payouts.', '', '', '', '', ''] } });
+  assert.equal(w.lib.row(id).revision, 2);
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(r.calls, []);
+  assert.equal(rowsOf(w.raw)[0].last_error, 'superseded');
+});
+test('step 4: a drain handles at most the batch size, and a limit lowers it', async () => {
+  const r = receiver(), w = world({ targets: [r.target] });
+  for (let i = 0; i < DRAIN_DEFAULT + 5; i++) await published(w);
+  assert.equal((await w.lib.outboxDrain({ ...fixed, limit: 3 })).delivered, 3);
+  assert.equal((await w.lib.outboxDrain(fixed)).delivered, DRAIN_DEFAULT);
+  const rest = await w.lib.outboxDrain(fixed);
+  assert.equal(rest.delivered, 2, '30 rows: 3, then 25, then the last 2');
+  assert.equal(rest.pending, 0);
+  assert.equal(r.calls.length, DRAIN_DEFAULT + 5);
+  assert.equal(new Set(r.calls).size, r.calls.length, 'no key was sent twice');
+});
+test('step 4: a row of a target that is no longer registered waits, it is not lost or failed', async () => {
+  const r = receiver(), w = world({ targets: [r.target] });
+  await published(w);
+  const gone = world({ raw: w.raw, targets: [{ name: 'other', deliver: async () => ({ ok: true }) }] });
+  gone.clock.ms = w.clock.ms;
+  const out = await gone.lib.outboxDrain(fixed);
+  assert.deepEqual([out.blocked, rowsOf(w.raw)[0].status, rowsOf(w.raw)[0].last_error, rowsOf(w.raw)[0].attempts], [1, 'pending', 'unknown_target', 0]);
+});
+test('step 4: two drains at once never deliver a row twice', async () => {
+  let release; const hold = new Promise(res => { release = res; });
+  const r = receiver(async () => { await hold; return { ok: true }; }), w = world({ targets: [r.target] });
+  await published(w);
+  const a = w.lib.outboxDrain(fixed), b = w.lib.outboxDrain(fixed);
+  release();
+  const [x, y] = await Promise.all([a, b]);
+  assert.equal(x.delivered + y.delivered, 1);
+  assert.equal(r.calls.length, 1);
+});
+
+// ---- step 4b: the maintenance job on the store's alarm ----
+import * as maintenance from '../src/maintenance.js';
+const SYSTEM = { email: 'atlas-cron', role: 'system', tenant: T1, tenantEnforced: true };
+const BUDGET = { rows: 50, ms: 200, gapMs: 1000 };
+const quiet = async fn => { const o = console.log; console.log = () => {}; try { return await fn(); } finally { console.log = o; } };
+const job = lib => maintenance.status(lib).find(j => j.name === 'outbox-drain');
+
+test('step 4: outbox-drain is a maintenance job: the alarm delivers, and a retry comes back when it is due, not a day later', async () => {
+  assert.ok(maintenance.ORDER.includes('outbox-drain'));
+  let n = 0;
+  const r = receiver(() => (++n === 1 ? { retry: true, code: 'timeout' } : { ok: true })), w = world({ targets: [r.target] });
+  await published(w);
+  maintenance.ensureAll(w.lib, SYSTEM, { now: new Date(w.clock.ms).toISOString() });
+  await quiet(() => maintenance.runDue(w.lib, { budget: BUDGET, now: w.clock.ms, env: {} }));
+  assert.equal(rowsOf(w.raw)[0].status, 'pending');
+  assert.equal(job(w.lib).lastError, '');
+  const next = Date.parse(job(w.lib).nextAt) - w.clock.ms;
+  assert.ok(next >= 20000 && next <= 40000, 'the job is back when the 30 s backoff ends, was ' + next);
+  w.clock.ms += next;
+  await quiet(() => maintenance.runDue(w.lib, { budget: BUDGET, now: w.clock.ms, env: {} }));
+  assert.equal(rowsOf(w.raw)[0].status, 'delivered');
+  assert.ok(Date.parse(job(w.lib).nextAt) - w.clock.ms >= 10 * 60000, 'idle: the regular interval');
+});
+test('step 4: a store with nothing queued runs the job as a cheap no-op', async () => {
+  const w = world();
+  maintenance.ensureAll(w.lib, SYSTEM, { now: new Date(w.clock.ms).toISOString() });
+  await quiet(() => maintenance.runDue(w.lib, { budget: BUDGET, now: w.clock.ms, env: {} }));
+  assert.deepEqual([job(w.lib).runs, job(w.lib).lastError], [1, '']);
+});
+
+// ---- step 4c: a write that queued a row wakes the job (no waiting for the daily cron) ----
+import { libraryRoutes } from '../src/library-routes.js';
+const hdr = { 'x-atlas-user': 'admin@mantu.com', 'x-atlas-role': 'admin', 'x-atlas-tenant': '', 'x-atlas-tenant-enforced': '0', 'Content-Type': 'application/json' };
+const fakeStorage = () => { const s = { alarm: null, sets: 0, getAlarm: async () => s.alarm, setAlarm: async at => { s.alarm = at; s.sets++; } }; return s; };
+
+test('step 4: an admin publish through the route kicks outbox-drain and sets the alarm; a plain read does not', async () => {
+  const w = world({ targets: [receiver().target] }), storage = fakeStorage();
+  const s = await w.lib.upsert({ email: 'owner@mantu.com', role: 'user' }, { localId: 'wake', reference: ref('Wake story') });
+  w.lib.setState(w.lib.row(s.id), { ...w.lib.row(s.id).state, quality: { status: 'ready', score: 90 } }, 'atlas', 'rated', '');
+  const env = { ATLAS_TENANT_ISOLATION: 'local-synthetic' };
+  await quiet(() => libraryRoutes(new Request('https://atlas.internal/api/library?limit=5', { headers: hdr }), w.lib, { env, storage }));
+  assert.equal(storage.sets, 0);
+  const res = await quiet(() => libraryRoutes(new Request('https://atlas.internal/api/library/admin/publish', { method: 'POST', headers: hdr, body: JSON.stringify({ id: s.id }) }), w.lib, { env, storage }));
+  assert.equal(res.status, 200);
+  assert.equal(w.lib.row(s.id).status, 'published');
+  assert.equal(rowsOf(w.raw).length, 1);
+  assert.ok(job(w.lib), 'the job row exists');
+  assert.ok(storage.alarm != null && storage.alarm <= Date.now() + 60000, 'an alarm is set within a minute');
+});

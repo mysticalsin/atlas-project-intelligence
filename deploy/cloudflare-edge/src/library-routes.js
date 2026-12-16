@@ -67,8 +67,20 @@ async function failed(e, request, url, env, log) {
 export async function libraryRoutes(request, lib, options = {}) {
   const response = await routeLibrary(request, lib, options);
   // ATL-104: a write that succeeded may have queued a vector; push it after the response (one drain at a time, handed to waitUntil).
-  if (request.method !== 'GET' && response.status < 400) lib.wakeVectors?.();
+  if (request.method !== 'GET' && response.status < 400) { lib.wakeVectors?.(); await wakeOutbox(lib, request, options); }
   return response;
+}
+// ATL-20: a committed write that queued an outbox row makes the drain job due now and sets the alarm, so delivery does not wait for the daily cron.
+// Without alarms (Node tests, dev/local-edge.mjs) the full maintenance pass drains it instead. Never fails the request.
+async function wakeOutbox(lib, request, { storage = null, env = {} } = {}) {
+  if (!lib.outboxDirty) return;
+  lib.outboxDirty = false;
+  if (!maintenance.alarmCapable(storage)) return;
+  try {
+    const user = { tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: resolveTenantEnforcement(env, request.headers.get('x-atlas-tenant-enforced')) };
+    maintenance.kick(lib, 'outbox-drain', user);
+    await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+  } catch { /* the cron and the next alarm still run the job */ }
 }
 async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null, abort = null } = {}) {
   const demoConflict = productionDemoConflict(env);
