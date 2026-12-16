@@ -18,7 +18,7 @@ const KEY = /^[\x21-\x7e]{1,200}$/, HEX64 = /^[0-9a-f]{64}$/;
 export const validKey = v => typeof v === 'string' && KEY.test(v);
 export const IN_PROGRESS_MS = 60000;
 export const RETENTION_MS = 7 * 86400000; // a sender that retries for longer than a week is a new request
-export const PRUNE_BATCH = 500; // rows one sweep may delete; the daily job runs again tomorrow
+export const PRUNE_BATCH = 500; // rows one slice may delete; the 'inbound-keys-prune' job repeats slices (after the budget gap) until a slice is short, so a backlog clears the same day
 
 const PRUNE = 'DELETE FROM inbound_keys WHERE rowid IN (SELECT rowid FROM inbound_keys WHERE created_at < ? ORDER BY created_at LIMIT ?)';
 const CLAIM = "INSERT INTO inbound_keys (tenant, source, key, body_hash, status, response_status, created_at) VALUES (?, ?, ?, ?, 'processing', 0, ?)";
@@ -89,7 +89,7 @@ export async function staged(lib, id, work) {
   return out;
 }
 
-// Delete up to `limit` keys older than the retention. Returns how many went. Oldest first, so a backlog is worked off in order.
+// Delete up to `limit` (at most PRUNE_BATCH) keys older than the retention. Returns how many went. Oldest first, so a backlog is worked off in order.
 export function prune(lib, now = lib.now(), limit = PRUNE_BATCH) {
   const cutoff = new Date(Date.parse(now) - RETENTION_MS).toISOString(), batch = Math.max(1, Math.min(Math.trunc(Number(limit)) || PRUNE_BATCH, PRUNE_BATCH));
   const due = Math.min(batch, Number(lib.rows('SELECT COUNT(*) AS n FROM (SELECT 1 FROM inbound_keys WHERE created_at < ? LIMIT ?)', cutoff, batch)[0].n));

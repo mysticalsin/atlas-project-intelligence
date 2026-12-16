@@ -16,6 +16,7 @@ import { walkStep } from './tenant-registry.js';
 import { migrationStep } from './tenant-migration.js';
 import { frozen } from './migration-plan.js';
 import { invitationSuppressor } from './scim.js';
+import * as inboundKeys from './inbound-keys.js';
 
 export const DAY_MS = 86400000;
 export const DEFAULTS = Object.freeze({ rows: 2000, ms: 200, gapMs: 1000, errorBackoffMs: 300000, blockedBackoffMs: 3600000 });
@@ -74,6 +75,8 @@ export const JOBS = Object.freeze({
     return { done: r.done, rows: r.examined, cursor: r.done ? {} : { after: r.last }, out: { invited: r.invited } };
   } },
   'outreach-daily': { every: DAY_MS, step: ({ lib, env, user }) => ({ done: true, rows: 1, cursor: {}, out: outreach.daily(lib, user, { skip: invitationSuppressor(lib, env, scopedTenant(user)) }) }) }, // not row-sliced: see the decision note
+  // ATL-23 review fix: expired Idempotency-Keys, one bounded batch a slice; a full batch means more may remain, so the job is back after budget.gapMs the same day.
+  'inbound-keys-prune': { every: DAY_MS, step: ({ lib, now }) => { const n = inboundKeys.prune(lib, now); return { done: n < inboundKeys.PRUNE_BATCH, rows: Math.max(1, n), cursor: {}, out: n ? { inboundKeysPruned: n } : {} }; } },
   'profile-daily': { every: DAY_MS, step: ({ lib, user, now }) => ({ done: true, rows: 1, cursor: {}, out: profile.READY ? profile.daily(lib, now, user) : {} }) }, // not row-sliced
   'retention': { every: DAY_MS, step: ({ lib, user, budget, cursor }) => {
     const r = retentionSweep(lib, { tenant: user.tenantEnforced === true ? user.tenant : '', consent: false, budget: budget.rows, cursor });
@@ -106,7 +109,7 @@ export const JOBS = Object.freeze({
   } },
 });
 // The order a full pass runs in (the old scan-stale route's order, the chain check last).
-export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'retention', 'consent-retention', 'ref-people', 'vector-sync', 'chain-verify']);
+export const ORDER = Object.freeze(['scan-stale', 'outreach-daily', 'profile-daily', 'inbound-keys-prune', 'retention', 'consent-retention', 'ref-people', 'vector-sync', 'chain-verify']);
 
 const iso = ms => new Date(ms).toISOString();
 const msOf = s => { const t = Date.parse(s); return Number.isFinite(t) ? t : 0; };

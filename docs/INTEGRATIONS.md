@@ -61,7 +61,7 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 - **Still running:** `409` `IDEMPOTENCY_IN_PROGRESS` (a duplicate arrived while the first was being processed). Retry after a moment. A claim that a crash left behind is taken over after 60 seconds.
 - **Only success is remembered.** A call that fails (`400`, `403`, `409` such as `PARTS_MISSING` or the shrink guard, `5xx`) frees its key, so the sender can retry the same key after fixing the cause.
 - **Scope:** per tenant and per dock. The same key on the trigger and on the push are two keys.
-- **Retention:** 7 days. The daily job deletes older keys, at most 500 a day. After that the same key is a new request (the natural keys still apply: an open invitation, a part receipt).
+- **Retention:** 7 days. The daily `inbound-keys-prune` maintenance job deletes older keys in slices of at most 500 and runs again after the short maintenance gap until none are left, so a backlog clears the same day. After that the same key is a new request (the natural keys still apply: an open invitation, a part receipt).
 - **What is stored:** a SHA-256 of the key, a SHA-256 of the body, a status and a time. No body, address or name.
 - **Atomicity:** for a trigger the key and the invitation are written in one transaction. The push cannot be (its refusals must persist), so its key is claimed first as `processing`; the push is idempotent on its `batch` and `part` as before.
 - **No live consumer is documented** (the project-management connection is External and the DNA push is BLOCKED_EXTERNAL), so nothing in production had to change. A sender must add the header before it is connected. Decision note: `handoff/decisions/ATL-23-idempotent-docks.md`.

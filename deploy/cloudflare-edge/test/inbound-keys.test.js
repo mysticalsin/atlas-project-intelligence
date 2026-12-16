@@ -4,7 +4,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Library, sqlOf } from './hold.js';
 import { memorySql } from './sqlite.js';
-import * as outreach from '../src/outreach.js';
 import * as inbound from '../src/inbound-keys.js';
 import { PLAN, NOT_COPIED } from '../src/migration-plan.js';
 
@@ -46,14 +45,4 @@ test('prune: keys older than the retention go, in a bounded batch; younger keys 
   assert.equal(inbound.prune(lib, new Date(now).toISOString(), 5), 0);
   assert.equal(count(lib), 3);
   assert.ok(inbound.PRUNE_BATCH > 0 && inbound.PRUNE_BATCH <= 1000, 'the default batch is bounded');
-});
-
-test('the daily outreach job prunes old keys and reports the count only when there is one', () => {
-  const { lib } = make();
-  assert.deepEqual(outreach.daily(lib), {});
-  seed(lib, T, 'trigger', H('b'), new Date(Date.parse(lib.now()) - inbound.RETENTION_MS - DAY).toISOString());
-  seed(lib, T, 'trigger', H('c'), lib.now());
-  assert.deepEqual(outreach.daily(lib), { inboundKeysPruned: 1 });
-  assert.equal(count(lib), 1);
-  assert.deepEqual(outreach.daily(lib), {});
 });

@@ -16,7 +16,6 @@ import { invitationTransition, noteInvitation, INVITATION_CLOSED, INVITATION_REF
 import { profileFold } from './profile.js';
 import { placeholders, readChunks } from './sql-bound.js';
 import { invitationSuppressor } from './scim.js';
-import * as inboundKeys from './inbound-keys.js';
 
 export const READY = true;
 
@@ -577,8 +576,7 @@ export function daily(lib, user = {}, { skip = null } = {}) {
   const { invited, queued, suppressed } = inviteDue(lib, due, today, skip);
   const cutoff = new Date(Date.parse(now) - SEEN_KEEP_MS).toISOString(), pruned = lib.rows('SELECT COUNT(*) AS n FROM teams_seen WHERE at < ?', cutoff)[0].n;
   if (pruned) lib.housekeeping('teams-seen', () => lib.exec('DELETE FROM teams_seen WHERE at < ?', cutoff));
-  const inboundKeysPruned = inboundKeys.prune(lib, now); // ATL-23: Idempotency-Keys past their retention, one bounded batch
-  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, scimSuppressed: suppressed, teamsSeenPruned: pruned, inboundKeysPruned }).filter(([, n]) => n));
+  return Object.fromEntries(Object.entries({ gapsExpired, claimsExpired, staffingInvited: invited, outreachQueued: queued, scimSuppressed: suppressed, teamsSeenPruned: pruned }).filter(([, n]) => n));
 }
 
 // The seen row and the audit line commit together. A 503 from lib.log rolls both back.
