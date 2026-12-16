@@ -148,3 +148,16 @@ test('the library object runs an internal trigger with no key as before (the key
   assert.equal(res.status, 201);
   assert.equal(w.q('SELECT COUNT(*) AS n FROM inbound_keys')[0].n, 0);
 });
+
+// ---- review fix L2: the library hashes the bytes it parsed, whatever x-atlas-body-hash says ----
+const direct = (w, body, key, extra = {}) => libraryRoutes(new Request('https://atlas.internal/api/library/trigger', { method: 'POST', body: JSON.stringify(body),
+  headers: { 'x-atlas-user': 'pm-system', 'x-atlas-role': 'system', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1', 'x-atlas-idp': 'e30', 'Idempotency-Key': key, ...extra } }), w.lib, { env: w.env });
+test('a forwarded x-atlas-body-hash is not trusted: two bodies under one key with the same forged hash are still 409 IDEMPOTENCY_KEY_REUSED', async () => {
+  const w = edge(), forged = { 'x-atlas-body-hash': 'f'.repeat(64) };
+  assert.equal((await direct(w, EVENT, 'k-forge', forged)).status, 201);
+  const other = await direct(w, { ...EVENT, projectId: 'PRJ-9' }, 'k-forge', forged);
+  assert.equal(other.status, 409); assert.equal((await other.json()).code, 'IDEMPOTENCY_KEY_REUSED');
+  assert.equal(w.q('SELECT COUNT(*) AS n FROM invitations')[0].n, 1);
+  const same = await direct(w, EVENT, 'k-forge', { 'x-atlas-body-hash': '0'.repeat(64) }); // the same bytes with another header: a replay
+  assert.deepEqual(await same.json(), { replayed: true });
+});

@@ -58,11 +58,11 @@ function sqliteRefusal(e) {
   if (/unique constraint failed/i.test(message) || code === 'SQLITE_CONSTRAINT_UNIQUE' || errcode === 2067) return { status: 409, body: { error: 'That reference conflicts with one already stored.', code: 'SQLITE_CONSTRAINT' } };
   return null;
 }
-// ATL-23: the Idempotency-Key the Worker forwarded with a system call (the key and a hash of the body it read). null when there is none.
-async function inboundIdentity(request, user, source) {
+// ATL-23: the Idempotency-Key the Worker forwarded with a system call, with the hash of the body this object received. null when there is no key.
+async function inboundIdentity(request, user, source, bodyHash) {
   const key = request.headers.get('idempotency-key');
   if (key === null) return null;
-  const id = await inboundKeys.identify({ tenant: user.tenant, source, key, bodyHash: request.headers.get('x-atlas-body-hash') });
+  const id = await inboundKeys.identify({ tenant: user.tenant, source, key, bodyHash });
   return id ?? { refuse: json({ error: 'The Idempotency-Key or the body hash was not accepted.', code: 'IDEMPOTENCY_KEY_INVALID' }, 400) };
 }
 async function failed(e, request, url, env, log) {
@@ -116,6 +116,8 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
   // Insights and reinstate equate an empty body with {}. Reinstate does not read the
   // body; the role check stays in reinstate() so a missing row is still 404.
   // Every other POST still rejects an empty body as invalid JSON.
+  // ATL-23: a system call carrying an Idempotency-Key is identified by a hash of the bytes this object received, never by a header the caller sent.
+  const bodyHash = method === 'POST' && user.role === 'system' && request.headers.has('idempotency-key') ? await inboundKeys.sha256Hex(await request.clone().arrayBuffer()) : null;
   if (method === 'POST' && (parts[0] === 'insights' || parts[1] === 'reinstate')) {
     const raw = await request.text();
     if (!String(raw || '').trim()) body = {};
@@ -145,7 +147,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
         outreach.ensure(lib);
         const skip = scim.invitationSuppressor(lib, env, user.tenantEnforced === true ? user.tenant : '');
         const run = () => { const out = outreach.onTrigger(lib, user, body, undefined, { skip }); return { status: out?.scimSuppressed ? 200 : 201, body: out }; };
-        const idem = await inboundIdentity(request, user, 'trigger'); // ATL-23: the Worker requires the key; a call inside the object without one runs as before
+        const idem = await inboundIdentity(request, user, 'trigger', bodyHash); // ATL-23: the Worker requires the key; a call inside the object without one runs as before
         if (idem?.refuse) return idem.refuse;
         const r = idem ? inboundKeys.atomic(lib, idem, run) : run();
         return json(r.body, r.status);
@@ -186,7 +188,7 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
       if (id === 'scim') { const r = scim.storeRoutes(ctx); return json(r.body, r.status || 200); } // ATL-125b: the SCIM user table of this tenant (the Worker's /scim/v2 and its lockout check)
       if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
-      const idem = method === 'POST' && id === 'directory' && action === 'import' ? await inboundIdentity(request, user, 'directory') : null;
+      const idem = method === 'POST' && id === 'directory' && action === 'import' ? await inboundIdentity(request, user, 'directory', bodyHash) : null;
       if (idem?.refuse) return idem.refuse;
       const run = async () => { const sys = await featureRoutes(ctx); return sys ? { status: sys.status || 200, body: sys.body } : { status: 404, body: { error: 'Not found.' } }; };
       const r = idem ? await inboundKeys.staged(lib, idem, run) : await run();

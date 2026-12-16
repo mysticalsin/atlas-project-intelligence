@@ -22,7 +22,7 @@ import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
 import { graphTestPlan } from './graph.js'; // ATL-125b
-import { keyHeader, sha256Hex } from './inbound-keys.js'; // ATL-23
+import { keyHeader } from './inbound-keys.js'; // ATL-23
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
 import { VOICE_ALLOWLIST, productionTalker, sandboxTalker } from './interaction.js';
@@ -210,7 +210,7 @@ function continuityScope(env, sub, tenant) {
 }
 function systemForwardHeaders(user, scope, idem = null) {
   return { 'Content-Type': 'application/json', 'x-atlas-user': user, 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-idp': 'e30', 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': scope.flag,
-    ...(idem ? { 'Idempotency-Key': idem.key, 'x-atlas-body-hash': idem.bodyHash } : {}) };
+    ...(idem ? { 'Idempotency-Key': idem.key } : {}) };
 }
 // ATL-23: the two inbound docks need an Idempotency-Key. The refusal is logged as a code and a status only, never the key or the payload.
 function idempotencyRefusal(request, env, slog) {
@@ -314,7 +314,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (unkeyed) return unkeyed;
       const idem = idempotencyRefusal(request, env, slog);
       if (idem.response) return idem.response;
-      const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope, { key: idem.key, bodyHash: await sha256Hex(raw) }) });
+      const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope, { key: idem.key }) });
       const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
@@ -334,7 +334,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (unkeyed) return unkeyed;
       const idem = idempotencyRefusal(request, env, slog);
       if (idem.response) return idem.response;
-      const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope, { key: idem.key, bodyHash: await sha256Hex(bytes) }) });
+      const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope, { key: idem.key }) });
       const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
