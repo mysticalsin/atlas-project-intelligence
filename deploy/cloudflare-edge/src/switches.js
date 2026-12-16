@@ -8,6 +8,7 @@ import { TENANT_ID, tenantEnforced } from './authz.js';
 import { libraryStub } from './library-stub.js';
 import { secEvent } from './security-log.js';
 import { SWITCHES, effectiveValue } from './kill-switches.js';
+import { fail, obj } from './util.js';
 
 const lc = v => String(v ?? '').trim().toLowerCase();
 export const SWITCH_TTL_MS = 15000;      // the longest another isolate can lag behind a stored change
@@ -113,4 +114,62 @@ export function liveEnv(env) {
 export async function switchedEnv(env, opts) {
   await loadSwitches(env, opts);
   return liveEnv(env);
+}
+
+// ---- the store (LibraryStore side): system word `kill-switches` --------------------------------------------------------------
+// Reached only with role system (features.js SYSTEM_WORDS; the Worker overwrites the role of every person's request) and only for the operator tenant. One row in
+// `kill_switches`, the whole JSON value. GET answers the normalised value. POST set { by, patch } merges the named keys into it inside lib.recorded and writes one
+// hash-chained audit row per change that names each switch with its old and new value (counts for the lists); the actor is the admin's pseudonymous subject key.
+export const READY = true; // the features.js readiness flag of the system word
+const DDL = 'CREATE TABLE IF NOT EXISTS kill_switches (tenant TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at INTEGER NOT NULL)';
+const ensured = new WeakSet();
+export function ensure(lib) {
+  if (ensured.has(lib)) return;
+  lib.schema(() => lib.exec(DDL));
+  ensured.add(lib);
+}
+// null when nothing was ever stored.
+function readRow(lib, tenant) {
+  const row = lib.rows('SELECT value, updated_at FROM kill_switches WHERE tenant = ?', tenant)[0];
+  if (!row) return null;
+  let v = null; try { v = JSON.parse(row.value); } catch { v = null; }
+  return { switches: normalizeSwitches(v), updated_at: row.updated_at };
+}
+// A patch is strict: only the six known keys, flags are booleans, lists are arrays of valid entries. Anything else is a 400 and nothing is written.
+export function validPatch(patch) {
+  const p = obj(patch), keys = Object.keys(p);
+  if (!keys.length) throw fail(400, 'A switch change needs at least one switch.');
+  const out = {};
+  for (const k of keys) {
+    if (!Object.hasOwn(SWITCHES, k)) throw fail(400, 'Unknown switch: ' + k.slice(0, 40) + '.');
+    if (FLAGS.includes(k)) { if (typeof p[k] !== 'boolean') throw fail(400, k + ' must be true or false.'); out[k] = p[k]; continue; }
+    if (!Array.isArray(p[k]) || p[k].length > 200 || p[k].some(x => typeof x !== 'string' || !(k === 'blocked_subs' ? HEX_SUB : EGRESS_NAME).test(lc(x)))) throw fail(400, k + ' holds an invalid entry.');
+    out[k] = [...new Set(p[k].map(lc))].sort();
+  }
+  return out;
+}
+const onOff = v => (v ? 'on' : 'off');
+const sameList = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
+export async function store({ lib, user, method, parts, body, env }) {
+  if (user?.role !== 'system') throw fail(404, 'Not found.');
+  const tenant = lc(user.tenant);
+  if (user.tenantEnforced === true && (!TENANT_ID.test(tenant) || tenant !== lc(env?.ATLAS_SYSTEM_TENANT))) throw fail(403, 'The kill switches are kept in the operator tenant only.');
+  ensure(lib);
+  if (method === 'GET' && parts.length === 1) {
+    const row = readRow(lib, tenant);
+    return { body: { switches: row?.switches || EMPTY_SWITCHES, updated_at: row?.updated_at ?? null } };
+  }
+  if (method !== 'POST' || parts.length !== 2 || parts[1] !== 'set') throw fail(404, 'Not found.');
+  const b = obj(body), by = typeof b.by === 'string' && /^[0-9a-f]{16,64}$/.test(b.by) ? b.by : '';
+  if (!by) throw fail(400, 'A switch change needs the pseudonymous subject key of the admin.');
+  const patch = validPatch(b.patch), at = Date.parse(lib.now()) || Date.now();
+  let changed = [];
+  lib.recorded(() => {
+    const old = readRow(lib, tenant)?.switches || EMPTY_SWITCHES, next = { ...old, ...patch };
+    changed = Object.keys(patch).filter(k => (FLAGS.includes(k) ? old[k] !== next[k] : !sameList(old[k], next[k])));
+    if (!changed.length) return;
+    lib.exec('INSERT OR REPLACE INTO kill_switches (tenant, value, updated_at) VALUES (?, ?, ?)', tenant, JSON.stringify(normalizeSwitches(next)), at);
+    lib.log('kill-switches', by, 'kill switch changed', changed.map(k => FLAGS.includes(k) ? `${k} ${onOff(old[k])}->${onOff(next[k])}` : `${k} ${old[k].length}->${next[k].length}`).join('; '));
+  });
+  return { body: { stored: true, changed, at } };
 }

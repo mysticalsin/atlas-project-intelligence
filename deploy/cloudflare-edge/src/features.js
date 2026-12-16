@@ -8,6 +8,7 @@ import { entraMode } from './identity-mode.js';
 import { scoringConfigured } from './scoring-backend.js';
 import * as profile from './profile.js';
 import * as aiKeys from './ai-keys.js';
+import * as switches from './switches.js';
 
 // profile, people and directory (WOW_ZERO_CONFIG §6) work in both identity modes (keyed by x-atlas-user); externals get 403.
 export const WORDS = { bids: bids.routes, ask: ask.routes, wins: winloop.routes, gaps: gaps.routes,
@@ -16,11 +17,12 @@ export const WORDS = { bids: bids.routes, ask: ask.routes, wins: winloop.routes,
 // `directory`: the DNA push forward (POST directory/import only; the Worker checked the bearer secret).
 // `crm-sent`: the Worker's record of an approved CRM note the CRM accepted (bids.crmSent; never a person's request).
 // `ai-keys`: the operator tenant's encrypted AI provider keys (ATL-130, ai-keys.store; the Worker's admin routes only, never a browser).
-export const SYSTEM_WORDS = { 'teams-event': outreach.system, directory: profile.routes, 'crm-sent': bids.crmSent, 'ai-keys': aiKeys.store };
+// `kill-switches`: the operator tenant's stored kill switches (ATL-46, switches.store; the Worker's loader and admin routes only, never a browser).
+export const SYSTEM_WORDS = { 'teams-event': outreach.system, directory: profile.routes, 'crm-sent': bids.crmSent, 'ai-keys': aiKeys.store, 'kill-switches': switches.store };
 export const EXTERNAL_WORDS = new Set(['confirmations']);      // the only word an 'external' role may reach
 export const EMAIL_AUTH_WORDS = new Set(['gaps', 'claims', 'confirmations']); // Access mode only (Q6)
 const MODULE = { bids, ask, wins: winloop, gaps, claims, confirmations: claims, outreach, staffing: outreach, 'teams-event': outreach,
-  profile, people: profile, directory: profile, 'crm-sent': bids, 'ai-keys': aiKeys };
+  profile, people: profile, directory: profile, 'crm-sent': bids, 'ai-keys': aiKeys, 'kill-switches': switches };
 // D1 (WOW_ZERO_CONFIG §4): spoken Ask is a per-user consent prompt at the moment of use, not a deployment variable.
 // A code constant like READY. Approved by Tony ("it should just work and ask for consent and that's it"): on wherever
 // Ask is on. Every recording still needs the consent prompt's header, and `always` a stored consent (app.js).
