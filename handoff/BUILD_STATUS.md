@@ -2209,3 +2209,10 @@ Not changed, recorded: L4 SCIM lockout fails open on a store error for a subject
 - Open: the Voice health aggregate does not split by `counters.streamed`; ElevenLabs is not streamed.
 - Run summary shape change: `counters.streamed` (0 or 1) is now always present in every run summary (it was absent before ATL-71), and sits after the tallies so a tally cannot overwrite it.
 
+### 2026-12-15: ATL-73 flux-en turn engine, sandbox only (branch `atl-73/flux-turn-engine`, stacked on `atl-71/streaming-speech`)
+
+- Plan: `/Users/tony/.claude/plans/atl-73-flux-turn-engine.md`; notes in `handoff/decisions/ATL-60-interaction-studio.md` (ATL-73 build notes).
+- Touched: `deploy/cloudflare-edge/src/app.js` (`openFlux`), `interaction.js` (publish refuses `flux-en`), `session.js` (engine selection, Flux turns, fallbacks, run summary), `voice-runs.js` (`turn_engine`, `counters.flux_turns`), new `test/flux-adapter.test.js`, `flux-config.test.js`, `session-flux.test.js`; `test/interaction.test.js` and `test/studio.test.js` now assert the publish refusal (they used to expect flux-en to publish after three sandbox runs). `src/studio-ui.js` unchanged: its label already reads "Flux, English (sandbox)".
+- Not done by this build: page rebuild, `PAGE_SHA256.txt`, `csp.generated.js`, MANIFEST (Tony rebuilds them). No provider call: Flux latency, echo behaviour, accuracy and cost are UNVERIFIED (BLOCKED_EXTERNAL until a deployed sandbox run). No new environment variable.
+- Run summary shape change: every summary now has `turn_engine` and `counters.flux_turns`; the stored counters JSON gains both.
+

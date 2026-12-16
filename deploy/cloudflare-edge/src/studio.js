@@ -149,7 +149,7 @@ async function saveDraft(lib, user, id, body) {
 }
 function validateDraft(lib, user, id, body) {
   const row = draftRow(lib, user, id), data = parse(row.data);
-  const r = validate(data, { forPublish: body.forPublish === true });
+  const r = validate(data, { forPublish: body.forPublish === true, publishing: body.forPublish === true });
   let preview = null;
   if (!r.errors.length) {
     const { talkerPolicy, opening } = assemble(data, { version: 1 });
@@ -167,7 +167,7 @@ async function publishDraft(lib, user, id, body, env = {}) {
   if (row.hash !== want) throw fail(409, 'The draft changed since you loaded it. Reload and try again.');
   const data = parse(row.data);
   if (!data || await hashConfig(data) !== row.hash) throw fail(409, 'The stored draft does not match its hash.');
-  const r = validate(data, { forPublish: true });
+  const r = validate(data, { forPublish: true, publishing: true });
   if (r.errors.length) return rejected('The config cannot be published.', r);
   // ATL-110: the published talker serves every interview the voice gate admits, so its account rate limit must carry the gate cap.
   try { if (data.talker?.model) assertTalkerCanCarry(data.talker.model, env); } catch (e) { throw Object.assign(fail(409, e.message + ' Pick a talker whose limit can carry it, or lower VOICE_GATE_CAP.'), { code: e.code || 'talker_capacity' }); }

@@ -2,10 +2,10 @@
 project: atlas-project-intelligence
 shift: 5
 agent: claude-code
-updated: 2026-12-15 09:00 America/Toronto
+updated: 2026-12-15 19:30 America/Toronto
 status: in-progress
-branch: atl-71/streaming-speech (base main f2b8df73; built in a worktree branch, Tony moves it)
-head: f2b8df73 (main)
+branch: atl-73/flux-turn-engine (PR #188, base main)
+head: c56b5ab3 (main, #187 merged)
 ---
 
 # Handoff: ATLAS project intelligence
@@ -19,7 +19,8 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - `main` at `f2b8df73`: #182 to #184 (cursor work) and #186 (ATL-68) are merged. Nothing deployed.
 - Cursor PRs #1 to #169 are all triaged and every viable fix is on main. Still open for Tony: the 20 decision PRs listed in #184's body, #183's three questions (#115, #118, #109), and closing the applied, merged-equivalent and obsolete cursor PRs.
 - #186 merged 2026-12-13: ATL-68 Studio Try live runs a sandbox voice interview on a draft config; sandbox on for every verified admin. Provider verified: nothing.
-- ATL-71 (streaming aura-2 speech) in progress on `atl-71/streaming-speech`: a Studio config switch `voice.streaming`, default off, published only through the 3-run sandbox gate. Plan: `/Users/tony/.claude/plans/atl-71-streaming-speech.md`. Progressive arrival of the stream is UNVERIFIED until a live sandbox run.
+- #187 merged 2026-12-15: ATL-71 (streaming aura-2 speech): a Studio config switch `voice.streaming`, default off, published only through the 3-run sandbox gate. Plan: `/Users/tony/.claude/plans/atl-71-streaming-speech.md`. Progressive arrival of the stream is UNVERIFIED until a live sandbox run.
+- ATL-73 (`flux-en` turn engine, sandbox only) is PR #188 (`atl-73/flux-turn-engine`, base main), reviewed, 6 review findings fixed: Flux ends the turn and supplies the transcript for a sandbox draft in English; publish refuses it; every failure falls back to classic with one `turn_engine_switch`. Plan: `/Users/tony/.claude/plans/atl-73-flux-turn-engine.md`. Page unchanged, MANIFEST refreshed. Flux behaviour is UNVERIFIED until a live sandbox run.
 - Group 6 (frozen Python gateway: #152, #143, #141, #136, #135) not applied: the gateway is frozen; needs Tony's word.
 - Swarm `swarm/bounds` (8f9a912) and session commit eb21cda still excluded; `swarm/*` branches kept locally.
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
@@ -48,7 +49,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 2. Tony's decisions: bounds erasure scope, DC-1, Studio config per tenant, voice gate lease, F9/F10, rats, PERF-5, D2/ATL-44, group 6. After bounds: rebase `swarm/bounds` (8f9a912), fix the privacy-log pseudonymisation regression and the PLATFORM_CLOCK false positive.
 3. Product gap: telemetry is purged only when an admin runs it, but the disclosure states a retention period. Decide: schedule it or change the disclosure.
 4. When applying an old PR, never write its whole test file: apply only its diff (`git diff mb pr/N -- f | git apply -3`), or newer tests vanish.
-5. ATL-71 is in progress (see Current state), then ATL-73 (flux-en turn engine, sandbox only). First real check after deploy: an admin runs Try live; compare `first_ms` and `counters.streamed` between streamed and whole-path sandbox runs. ATL-74 provider voices in the sandbox run path stay later.
+5. Tony: merge #188 when CI is green. First real check after deploy: an admin runs Try live; compare `first_ms` and `counters.streamed` between streamed and whole-path sandbox runs. ATL-74 provider voices in the sandbox run path stay later.
 
 ## Decisions made (don't relitigate)
 - Voice: Cloudflare Workers AI, ElevenLabs for languages Workers AI cannot speak. Python gateway frozen. Decision note: `handoff/decisions/ATL-60-interaction-studio.md`.
