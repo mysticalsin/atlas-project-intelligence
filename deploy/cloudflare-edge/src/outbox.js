@@ -108,12 +108,13 @@ export async function drain(lib, { limit = DRAIN_DEFAULT, random = Math.random }
       if (!current(lib, row)) { lib.housekeeping('outbox', () => lib.exec(SQL.done, 'superseded', now, row.id)); result.superseded++; continue; }
       const target = lib.outboxTargets.find(x => x.name === row.target);
       let outcome;
-      if (typeof target?.deliver !== 'function') outcome = { kind: 'blocked', code: 'unknown_target' };
+      if (typeof target?.deliver !== 'function') outcome = { kind: 'dead', code: 'unknown_target' }; // the code no longer knows this target: waiting would never end, so an admin sees it and decides
       else {
         try { outcome = settle(await target.deliver({ ...row, attempt: row.attempts + 1 }, { now })); }
         catch { outcome = { kind: 'retry', code: 'target_error' }; }
       }
-      if (outcome.kind === 'ok') { lib.housekeeping('outbox', () => lib.exec(SQL.done, '', now, row.id)); result.delivered++; }
+      if (outcome.kind === 'dead') { lib.housekeeping('outbox', () => lib.exec(SQL.retry, row.attempts, now, outcome.code, 'dead_letter', row.id)); result.dead++; }
+      else if (outcome.kind === 'ok') { lib.housekeeping('outbox', () => lib.exec(SQL.done, '', now, row.id)); result.delivered++; }
       else if (outcome.kind === 'blocked') { lib.housekeeping('outbox', () => lib.exec(SQL.wait, iso(t + BLOCKED_MS), outcome.code, row.id)); result.blocked++; }
       else {
         const attempts = row.attempts + 1, dead = attempts >= MAX_ATTEMPTS;

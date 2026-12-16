@@ -258,13 +258,17 @@ test('step 4: a drain handles at most the batch size, and a limit lowers it', as
   assert.equal(r.calls.length, DRAIN_DEFAULT + 5);
   assert.equal(new Set(r.calls).size, r.calls.length, 'no key was sent twice');
 });
-test('step 4: a row of a target that is no longer registered waits, it is not lost or failed', async () => {
+test('review L2: a row of a target that is no longer registered is dead-lettered at once with unknown_target, not retried hourly forever', async () => {
   const r = receiver(), w = world({ targets: [r.target] });
   await published(w);
   const gone = world({ raw: w.raw, targets: [{ name: 'other', deliver: async () => ({ ok: true }) }] });
   gone.clock.ms = w.clock.ms;
   const out = await gone.lib.outboxDrain(fixed);
-  assert.deepEqual([out.blocked, rowsOf(w.raw)[0].status, rowsOf(w.raw)[0].last_error, rowsOf(w.raw)[0].attempts], [1, 'pending', 'unknown_target', 0]);
+  const row = rowsOf(w.raw)[0];
+  assert.deepEqual([out.dead, out.blocked, row.status, row.last_error, row.attempts], [1, 0, 'dead_letter', 'unknown_target', 0]);
+  gone.clock.ms += 5 * 3600000;
+  assert.equal((await gone.lib.outboxDrain(fixed)).dead, 0, 'it is not looked at again');
+  assert.equal(r.calls.length, 0);
 });
 test('step 4: two drains at once never deliver a row twice', async () => {
   let release; const hold = new Promise(res => { release = res; });
