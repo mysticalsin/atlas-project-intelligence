@@ -212,6 +212,14 @@ function systemForwardHeaders(user, scope, idem = null) {
   return { 'Content-Type': 'application/json', 'x-atlas-user': user, 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-idp': 'e30', 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': scope.flag,
     ...(idem ? { 'Idempotency-Key': idem.key } : {}) };
 }
+// ATL-23: an Idempotency-Key refusal made inside the library object (reuse, in progress, a bad key) is logged here as a code and a status, then passed on unchanged.
+async function relayInbound(res, env, slog) {
+  if (res.status !== 400 && res.status !== 409) return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+  const text = await res.text();
+  let code = ''; try { code = String(JSON.parse(text)?.code || ''); } catch { /* not JSON: nothing to log */ }
+  if (/^IDEMPOTENCY_[A-Z_]+$/.test(code)) slog.log('inbound_reject', code, res.status);
+  return new Response(text, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+}
 // ATL-23: the two inbound docks need an Idempotency-Key. The refusal is logged as a code and a status only, never the key or the payload.
 function idempotencyRefusal(request, env, slog) {
   const k = keyHeader(request);
@@ -315,8 +323,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const idem = idempotencyRefusal(request, env, slog);
       if (idem.response) return idem.response;
       const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope, { key: idem.key }) });
-      const res = await libraryFetch(env, scope.tenant, fwd, slog);
-      return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+      return relayInbound(await libraryFetch(env, scope.tenant, fwd, slog), env, slog);
     }
     // DNA push (WOW_ZERO_CONFIG §5.4): the same pattern as /api/triggers, with its own bearer secret (Access bypass on
     // this path only). Production deployments only; forwarded as role `system` to the directory import (source dna).
@@ -335,8 +342,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       const idem = idempotencyRefusal(request, env, slog);
       if (idem.response) return idem.response;
       const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope, { key: idem.key }) });
-      const res = await libraryFetch(env, scope.tenant, fwd, slog);
-      return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
+      return relayInbound(await libraryFetch(env, scope.tenant, fwd, slog), env, slog);
     }
     // Teams bot endpoint and launcher tab (pre-Access, like /api/triggers): exactly these two; every other
     // /api/teams/* path falls through to the signed-in handling. BLOCKED_EXTERNAL until Teams is connected.

@@ -161,3 +161,26 @@ test('a forwarded x-atlas-body-hash is not trusted: two bodies under one key wit
   const same = await direct(w, EVENT, 'k-forge', { 'x-atlas-body-hash': '0'.repeat(64) }); // the same bytes with another header: a replay
   assert.deepEqual(await same.json(), { replayed: true });
 });
+
+// ---- review fix L4: refusals made inside the library object reach the security log, as a code and a status only ----
+test('a reuse refusal from the library is logged as inbound_reject with its code and 409, never the key or the body', async () => {
+  const w = edge();
+  await w.trigger(EVENT, 'k-log-1');
+  assert.equal((await w.trigger({ ...EVENT, projectId: 'PRJ-9' }, 'k-log-1')).status, 409);
+  const line = w.logs.find(l => l.reason === 'IDEMPOTENCY_KEY_REUSED');
+  assert.ok(line, 'logged'); assert.equal(line.event, 'inbound_reject'); assert.equal(line.status, 409);
+  const text = JSON.stringify(w.logs);
+  assert.ok(!text.includes('k-log-1') && !text.includes('example.com') && !text.includes('PRJ-9'));
+});
+test('an in-progress refusal on the push is logged the same way, and an ordinary 409 is not', async () => {
+  const w = edge(), batch = 'e'.repeat(32), part = { batch, part: 1, final: false, rows: [{ email: 'p1@example.com' }] };
+  const early = await w.push({ batch, part: 2, final: true, rows: [{ email: 'p2@example.com' }] }, 'k-log-2'); // PARTS_MISSING
+  assert.equal(early.status, 409);
+  assert.ok(!w.logs.some(l => l.event === 'inbound_reject'), 'a PARTS_MISSING 409 is not an idempotency refusal');
+  const { sha256Hex, identify } = await import('../src/inbound-keys.js');
+  const id = await identify({ tenant: TID, source: 'directory', key: 'k-log-3', bodyHash: await sha256Hex(JSON.stringify(part)) });
+  w.lib.recorded(() => w.lib.exec("INSERT INTO inbound_keys (tenant, source, key, body_hash, status, response_status, created_at) VALUES (?, ?, ?, ?, 'processing', 0, ?)", id.tenant, id.source, id.key, id.bodyHash, w.lib.now()));
+  const r = await w.push(part, 'k-log-3');
+  assert.equal(r.status, 409); assert.equal(r.body.code, 'IDEMPOTENCY_IN_PROGRESS');
+  assert.ok(w.logs.some(l => l.event === 'inbound_reject' && l.reason === 'IDEMPOTENCY_IN_PROGRESS' && l.status === 409));
+});
