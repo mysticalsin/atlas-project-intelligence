@@ -113,3 +113,6 @@ Valid server story audiences are `internal` and `customer-anonymized`. Local aut
 
 ## Added 2026-12-15 (ATL-20 approval outbox)
 - `deploy/cloudflare-edge/src/outbox.js`: table DDL, `queue` (called from `Library.setState` inside its transaction), `drain`, `status`, `replay`. `src/outbox-targets.js`: the target registry (only `spotlight`, blocked until ATL-21). `src/maintenance.js` job `outbox-drain` is the alarm side; `src/library-routes.js` `wakeOutbox`, `GET admin/outbox`, `POST outbox/:id/replay`; `src/app.js` spends `OUTBOX_REPLAY_HOUR` before the forward. Decision note: `handoff/decisions/ATL-20-outbox.md`. Tests: `test/outbox.test.js`, `test/outbox-worker.test.js`.
+
+## Added 2026-12-15 (ATL-73 flux-en turn engine, sandbox only)
+- `deploy/cloudflare-edge/src/app.js` `workersAI(env).openFlux` opens the Flux socket; `session.js` `chooseEngine`, `onFlux`, `fluxWatch`, `switchEngine`, `fluxLost` run it only for a sandbox draft with `turnEngine: 'flux-en'` (English, adapter present); `interaction.js` `validate` refuses it for publish; `voice-runs.js` stores `turn_engine` and `counters.flux_turns`. Tests: `deploy/cloudflare-edge/test/flux-adapter.test.js`, `flux-config.test.js`, `session-flux.test.js`.

@@ -1096,6 +1096,33 @@ export function workersAI(env) {
       // No boolean verdict is no verdict (the session logs it as NoVerdict and uses the silence rule), never "unfinished".
       return typeof r?.is_complete === 'boolean' ? { complete: r.is_complete, probability: Number(r.probability) || 0 } : null;
     },
+    // ATL-73 (sandbox only): Deepgram Flux turn detection and transcription over a socket from the binding. The caller sends 16 kHz linear16 PCM and
+    // gets the JSON turn events (Update, StartOfTurn, EagerEndOfTurn, TurnResumed, EndOfTurn). A malformed frame is dropped; no transcript is logged.
+    async openFlux({ eotThreshold, eotTimeoutMs } = {}) {
+      assertAiOn(env);
+      const input = { encoding: 'linear16', sample_rate: '16000' };
+      if (Number.isFinite(eotThreshold)) input.eot_threshold = eotThreshold;
+      if (Number.isFinite(eotTimeoutMs)) input.eot_timeout_ms = eotTimeoutMs;
+      const res = await env.AI.run('@cf/deepgram/flux', input, { websocket: true });
+      const ws = res?.webSocket;
+      if (!ws) throw new Error('flux: the binding returned no socket');
+      let onEvent = null, onClose = null, closed = false;
+      const gone = reason => { if (closed) return; closed = true; try { onClose?.(reason); } catch { /* a host bug never breaks the adapter */ } };
+      ws.addEventListener('message', ev => {
+        if (closed || typeof ev?.data !== 'string') return;
+        let e; try { e = JSON.parse(ev.data); } catch { return; }
+        if (e && typeof e === 'object' && !Array.isArray(e)) { try { onEvent?.(e); } catch { /* ditto */ } }
+      });
+      ws.addEventListener('error', () => gone('error'));
+      ws.addEventListener('close', () => gone('closed'));
+      ws.accept?.();
+      return {
+        send(pcm16k) { if (!closed) { try { ws.send(pcm16k); } catch { gone('error'); } } },
+        close() { if (closed) return; closed = true; try { ws.close(1000, 'done'); } catch { /* already closed */ } },
+        onEvent(fn) { onEvent = fn; },
+        onClose(fn) { onClose = fn; },
+      };
+    },
     speaks(lang) { return NATIVE_VOICES.includes(lang) || (!!env.ELEVENLABS_API_KEY && !!normalize(lang)); },
     // signal: aborting it rejects the call (a hung provider); the Session aborts it after its timeout.
     async synthesize(text, speaker = 'atlas', lang = 'en', { signal } = {}) { // 'atlas' = the configured voice; the browser never sees its real name

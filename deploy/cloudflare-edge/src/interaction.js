@@ -333,7 +333,9 @@ function validateSkills(r, list) {
   if (sound && used > SKILL_PROMPT_CHARS) r.errors.push({ path: 'skills', msg: `The enabled skills use ${used} characters of the prompt; the limit is ${SKILL_PROMPT_CHARS}. Switch some off or shorten them.` });
 }
 
-export function validate(config, { forPublish = false } = {}) {
+// forPublish: the config must be usable by a consultant (no sandbox-only voice or talker). publishing: the act of publishing a draft, which also refuses
+// settings that are sandbox only by decision but harmless to run (turnEngine flux-en: the runtime ignores it outside the sandbox, so a stored version stays usable).
+export function validate(config, { forPublish = false, publishing = false } = {}) {
   const r = { errors: [], warnings: [] };
   let bytes = 0;
   try { bytes = new TextEncoder().encode(canonical(config)).length; } catch { r.errors.push({ path: '', msg: 'The config could not be read.' }); return r; }
@@ -455,7 +457,8 @@ export function validate(config, { forPublish = false } = {}) {
   if (Object.hasOwn(c, 'personality')) validatePersonality(r, c.personality);
   if (Object.hasOwn(c, 'skills')) validateSkills(r, c.skills);
   if (Object.hasOwn(c, 'turnEngine') && oneOf(r, c.turnEngine, 'turnEngine', TURN_ENGINES) && c.turnEngine === 'flux-en') {
-    r.warnings.push({ path: 'turnEngine', msg: 'flux-en is English only and echo sensitive: try it in the sandbox first.' });
+    if (forPublish && publishing) r.errors.push({ path: 'turnEngine', msg: 'flux-en is sandbox only until the ATL-61 numbers decide production, so it cannot be published.' });
+    else r.warnings.push({ path: 'turnEngine', msg: 'flux-en is English only and echo sensitive: try it in the sandbox first.' });
   }
   return r;
 }
