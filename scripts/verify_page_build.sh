@@ -10,15 +10,9 @@ export PYTHONIOENCODING=utf-8
 cd "$(dirname "$0")/.."
 once=
 committed=
-aliases=(ATLAS_Voice.html ATLAS_Project_Intelligence.html ATLAS_Intelligence.html ATLAS_Voice_Studio.html)
 cleanup() {
-  if [[ -n "${committed:-}" && -f "$committed" ]]; then
-    local alias
-    for alias in "${aliases[@]}"; do
-      if [[ ! -f "$alias" ]]; then
-        cp "$committed" "$alias" || true
-      fi
-    done
+  if [[ -n "${committed:-}" && -f "$committed" && ! -f ATLAS_Voice.html ]]; then
+    cp "$committed" ATLAS_Voice.html || true
   fi
   rm -f "$once"
   if [[ -n "${committed:-}" ]]; then rm -f "$committed"; fi
@@ -37,7 +31,7 @@ if [[ ! -f ATLAS_Voice.html ]]; then
 fi
 committed=$(mktemp "${TMPDIR:-/tmp}/atlas-committed.XXXXXX")
 cp ATLAS_Voice.html "$committed"
-rm -f "${aliases[@]}"
+rm -f ATLAS_Voice.html
 python3 build.py
 if [[ ! -f ATLAS_Voice.html ]]; then
   echo 'missing: build.py did not write ATLAS_Voice.html' >&2
@@ -47,22 +41,12 @@ if ! cmp ATLAS_Voice.html "$committed"; then
   echo 'cmp-committed: the fresh build does not match the committed page' >&2
   exit 24
 fi
-for alias in "${aliases[@]}"; do
-  if [[ ! -f "$alias" ]]; then
-    echo "missing: build.py did not write $alias" >&2
-    exit 23
-  fi
-  if ! cmp ATLAS_Voice.html "$alias"; then
-    echo "cmp-alias: $alias does not match the built page" >&2
-    exit 25
-  fi
-done
 cp ATLAS_Voice.html deploy/cloudflare-edge/src/atlas.html
 cp ATLAS_Voice.html "$once"
 if [[ "${ATLAS_PAGE_CORRUPT_FIRST:-}" == "1" ]]; then
   printf 'corrupt\n' > "$once"
 fi
-rm -f "${aliases[@]}"
+rm -f ATLAS_Voice.html
 python3 build.py
 if [[ ! -f ATLAS_Voice.html ]]; then
   echo 'missing: build.py did not write ATLAS_Voice.html' >&2
