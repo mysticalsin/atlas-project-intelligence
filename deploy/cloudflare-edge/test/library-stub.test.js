@@ -70,7 +70,7 @@ const sitesIn = async (env, box) => {
   await hit('me export', () => me.go('/api/me/export', { headers: { Origin: ORIGIN, 'X-Atlas-CSRF': me.csrf } }));
   await hit('me erase', () => me.go('/api/me/erase', { method: 'POST', body: '{"confirmed":true}', headers: json }));
   const system = ev => ({ ...env, ...ev });
-  await hit('trigger', async () => { const r = new Request(ORIGIN + '/api/triggers', { method: 'POST', body: '{}', headers: { Authorization: 'Bearer s3cret', ...json } }); await handle(r, system({ TRIGGER_SECRET: 's3cret', ATLAS_SYSTEM_TENANT: A }), '<html></html>', { log() {} }); });
+  await hit('trigger', async () => { const r = new Request(ORIGIN + '/api/triggers', { method: 'POST', body: '{}', headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret', ...json } }); await handle(r, system({ TRIGGER_SECRET: 's3cret', ATLAS_SYSTEM_TENANT: A }), '<html></html>', { log() {} }); });
   await hit('cron', async () => { const w = []; await scheduled({}, system({ ATLAS_SYSTEM_TENANT: A }), { waitUntil: p => w.push(p) }); await Promise.all(w); });
   const identity = { user: A + ':' + OID, role: 'user', mail: 'ada@example.test', tenant: A, tenantEnforced: true };
   await hit('gaps', () => resolveForInterview(env, identity, 'a'.repeat(32)));
@@ -118,7 +118,7 @@ test('a tenant named by a header, query or body never picks the object: only the
 
 test('a system ingress in tenant mode uses ATLAS_SYSTEM_TENANT and refuses a caller-named tenant', async () => {
   const lib = ns(), env = tenantEnv({ LIBRARY: lib, TRIGGER_SECRET: 's3cret', ATLAS_SYSTEM_TENANT: A });
-  const post = (headers, body = '{}') => handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body, headers: { Authorization: 'Bearer s3cret', ...json, ...headers } }), env, '<html></html>', { log() {} });
+  const post = (headers, body = '{}') => handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body, headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret', ...json, ...headers } }), env, '<html></html>', { log() {} });
   assert.equal((await post({})).status, 200);
   assert.equal((await post({ 'x-atlas-tenant': B })).status, 403);
   assert.equal((await post({}, JSON.stringify({ tenant: B }))).status, 403);

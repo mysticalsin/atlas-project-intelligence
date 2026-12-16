@@ -18,6 +18,7 @@ import { productionDemoConflict, resolveTenantEnforcement } from './authz.js';
 import { sha256Hex } from './audit-chain.js';
 import { obj } from './util.js';
 import * as maintenance from './maintenance.js';
+import * as inboundKeys from './inbound-keys.js'; // ATL-23
 import { reportChain } from './maintenance.js';
 import { registryRoutes } from './registry-routes.js';
 import { migrationAdminRoutes, migrationSystemRoutes } from './migration-routes.js';
@@ -56,6 +57,13 @@ function sqliteRefusal(e) {
   if (/database is locked/i.test(message) || code === 'SQLITE_BUSY' || code === 'ERR_SQLITE_BUSY' || errcode === 5) return { status: 503, body: { error: 'The library is temporarily unavailable.', code: 'SQLITE_BUSY' } };
   if (/unique constraint failed/i.test(message) || code === 'SQLITE_CONSTRAINT_UNIQUE' || errcode === 2067) return { status: 409, body: { error: 'That reference conflicts with one already stored.', code: 'SQLITE_CONSTRAINT' } };
   return null;
+}
+// ATL-23: the Idempotency-Key the Worker forwarded with a system call (the key and a hash of the body it read). null when there is none.
+async function inboundIdentity(request, user, source) {
+  const key = request.headers.get('idempotency-key');
+  if (key === null) return null;
+  const id = await inboundKeys.identify({ tenant: user.tenant, source, key, bodyHash: request.headers.get('x-atlas-body-hash') });
+  return id ?? { refuse: json({ error: 'The Idempotency-Key or the body hash was not accepted.', code: 'IDEMPOTENCY_KEY_INVALID' }, 400) };
 }
 async function failed(e, request, url, env, log) {
   if (e?.status) return json({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
@@ -132,8 +140,15 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
         return json({ error: 'ATLAS_SYSTEM_TENANT is not a verified tenant id. Maintenance was not run.' }, 403);
       }
       if (method === 'POST' && id === 'trigger') { // ATL-125b review fix: a SCIM-deprovisioned person gets no invitation (200, scimSuppressed)
-        const out = outreach.onTrigger(lib, user, body, undefined, { skip: scim.invitationSuppressor(lib, env, user.tenantEnforced === true ? user.tenant : '') });
-        return json(out, out?.scimSuppressed ? 200 : 201);
+        // Lazy schema (the outreach tables, the profile indexes the suppressor builds) is created BEFORE the transaction: a failed trigger rolls its
+        // transaction back, and a table created inside it would be gone while the module still believes it exists.
+        outreach.ensure(lib);
+        const skip = scim.invitationSuppressor(lib, env, user.tenantEnforced === true ? user.tenant : '');
+        const run = () => { const out = outreach.onTrigger(lib, user, body, undefined, { skip }); return { status: out?.scimSuppressed ? 200 : 201, body: out }; };
+        const idem = await inboundIdentity(request, user, 'trigger'); // ATL-23: the Worker requires the key; a call inside the object without one runs as before
+        if (idem?.refuse) return idem.refuse;
+        const r = idem ? inboundKeys.atomic(lib, idem, run) : run();
+        return json(r.body, r.status);
       }
       // ATL-105: with a Durable Object alarm the system routes only enqueue the jobs and make sure the alarm is set; the work runs
       // in small slices from alarm(). Without one (Node tests, dev/local-edge.mjs) the same jobs are drained in this call.
@@ -171,9 +186,11 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
       if (id === 'studio') { const r = await studioRoutes(ctx, parts.slice(1), 'plain'); return json(r.body, r.status || 200); } // the Interview object reads the active config here
       if (id === 'scim') { const r = scim.storeRoutes(ctx); return json(r.body, r.status || 200); } // ATL-125b: the SCIM user table of this tenant (the Worker's /scim/v2 and its lockout check)
       if (method === 'POST' && id === 'voice-runs' && parts.length === 1) return json(insertRun(lib, user, body), 201); // the Interview object's one summary per session
-      const sys = await featureRoutes(ctx);
-      if (sys) return json(sys.body, sys.status || 200);
-      return json({ error: 'Not found.' }, 404);
+      const idem = method === 'POST' && id === 'directory' && action === 'import' ? await inboundIdentity(request, user, 'directory') : null;
+      if (idem?.refuse) return idem.refuse;
+      const run = async () => { const sys = await featureRoutes(ctx); return sys ? { status: sys.status || 200, body: sys.body } : { status: 404, body: { error: 'Not found.' } }; };
+      const r = idem ? await inboundKeys.staged(lib, idem, run) : await run();
+      return json(r.body, r.status);
     }
     const f = await featureRoutes(ctx);
     if (f) return json(f.body, f.status || 200);

@@ -28,11 +28,23 @@ const RELEASE = "DELETE FROM inbound_keys WHERE tenant = ? AND source = ? AND ke
 // The statements the 'inbound-keys' housekeeping door allows. Nothing here reads or writes any other table.
 export const STATEMENTS = Object.freeze([PRUNE, CLAIM, TAKEOVER, SETTLE, RELEASE]);
 
+export async function sha256Hex(data) {
+  const bytes = await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data);
+  return [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The Idempotency-Key header of a request: { key } when it is acceptable, otherwise the 400 answer to give ({ code, message }).
+export function keyHeader(request) {
+  const given = request.headers.get('idempotency-key');
+  if (given === null) return { code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'This call needs an Idempotency-Key header: a unique value (1 to 200 printable characters, for example a UUID) that you reuse when you retry the same request.' };
+  if (!validKey(given)) return { code: 'IDEMPOTENCY_KEY_INVALID', message: 'The Idempotency-Key must be 1 to 200 printable characters with no spaces.' };
+  return { key: given };
+}
+
 // The row id of one call: the key and the body are reduced to hashes. null when the key, the body hash or the source is not acceptable.
 export async function identify({ tenant, source, key, bodyHash }) {
   if (!validKey(key) || !HEX64.test(String(bodyHash)) || !SOURCES.includes(source)) return null;
-  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-  return { tenant: String(tenant ?? '').toLowerCase(), source, key: [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join(''), bodyHash };
+  return { tenant: String(tenant ?? '').toLowerCase(), source, key: await sha256Hex(key), bodyHash };
 }
 
 const refusal = (message, code) => Object.assign(fail(409, message), { code });

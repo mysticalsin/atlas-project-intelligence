@@ -562,14 +562,14 @@ test('claims decisions, gap context and system ingress stay on the verified tena
   const origin = 'https://atlas.example.workers.dev';
   const library = { idFromName: n => n, get: () => ({ fetch: req => libraryRoutes(req, l, { env: { DATA_MODE: 'production', ORIGIN: origin, CSRF_SECRET: 'test-secret', ATLAS_SYSTEM_TENANT: A } }) }) };
   const env = { ORIGIN: origin, CSRF_SECRET: 'test-secret', DATA_MODE: 'production', LOG_SALT: 'synthetic-log-salt', TRIGGER_SECRET: 's3cret-value', ATLAS_SYSTEM_TENANT: A, LIBRARY: library };
-  const forged = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-FORGE', tenant: B }), headers: { Authorization: 'Bearer s3cret-value' } }), env, '');
+  const forged = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-FORGE', tenant: B }), headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret-value' } }), env, '');
   assert.equal(forged.status, 403);
   assert.equal(l.rows("SELECT COUNT(*) AS n FROM invitations WHERE project_id = 'PRJ-FORGE'")[0].n, 0);
-  const accepted = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS', tenant: B }), headers: { Authorization: 'Bearer s3cret-value', 'x-atlas-tenant': A } }), env, '');
+  const accepted = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS', tenant: B }), headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret-value', 'x-atlas-tenant': A } }), env, '');
   assert.equal(accepted.status, 403);
-  const stored = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS' }), headers: { Authorization: 'Bearer s3cret-value', 'x-atlas-tenant': B } }), env, '');
+  const stored = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS' }), headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret-value', 'x-atlas-tenant': B } }), env, '');
   assert.equal(stored.status, 403);
-  const clean = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS' }), headers: { Authorization: 'Bearer s3cret-value' } }), env, '');
+  const clean = await handle(new Request(origin + '/api/triggers', { method: 'POST', body: JSON.stringify({ email: 'ada@example.test', reason: 'manual', projectId: 'PRJ-SYS' }), headers: { 'Idempotency-Key': 'test-key-1', Authorization: 'Bearer s3cret-value' } }), env, '');
   assert.equal(clean.status, 201);
   assert.equal(l.rows("SELECT tenant FROM invitations WHERE project_id = 'PRJ-SYS'")[0].tenant, A);
 });

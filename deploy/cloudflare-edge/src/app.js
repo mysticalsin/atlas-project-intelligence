@@ -22,6 +22,7 @@ import { baseSecurityHeaders, DATA_CSP, secure } from './security-headers.js';
 import { aiOff, assertAiOn, blockedSubject, externalOff, inboundOff, readOnly, securityFlags, AI_OFF_MESSAGE, BLOCKED_MESSAGE, EXTERNAL_OFF_MESSAGE, INBOUND_OFF_MESSAGE, INTERVIEW_PAUSED_MESSAGE, READ_ONLY_MESSAGE } from './kill-switches.js';
 import { limitOf } from './ratelimit.js';
 import { graphTestPlan } from './graph.js'; // ATL-125b
+import { keyHeader, sha256Hex } from './inbound-keys.js'; // ATL-23
 import { crmReadPlan, crmTestPlan, crmTenantRefusal, integrationsReport } from './connectors/routes.js';
 import { crmPublicStatus, crmOutcomePlan, crmNoteSendPlan, writeOff as crmWriteOff } from './connectors/routes.js'; // ATL-122/123
 import { VOICE_ALLOWLIST, productionTalker, sandboxTalker } from './interaction.js';
@@ -207,8 +208,16 @@ function continuityScope(env, sub, tenant) {
   if (!TENANT_ID.test(tid)) return { ok: false };
   return { ok: true, objectName: `${tid}:${sub}`, tenant: tid };
 }
-function systemForwardHeaders(user, scope) {
-  return { 'Content-Type': 'application/json', 'x-atlas-user': user, 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-idp': 'e30', 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': scope.flag };
+function systemForwardHeaders(user, scope, idem = null) {
+  return { 'Content-Type': 'application/json', 'x-atlas-user': user, 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-idp': 'e30', 'x-atlas-tenant': scope.tenant, 'x-atlas-tenant-enforced': scope.flag,
+    ...(idem ? { 'Idempotency-Key': idem.key, 'x-atlas-body-hash': idem.bodyHash } : {}) };
+}
+// ATL-23: the two inbound docks need an Idempotency-Key. The refusal is logged as a code and a status only, never the key or the payload.
+function idempotencyRefusal(request, env, slog) {
+  const k = keyHeader(request);
+  if (k.key !== undefined) return { key: k.key };
+  slog.log('inbound_reject', k.code, 400);
+  return { response: json(env, { error: k.message, code: k.code }, 400) };
 }
 
 const noopLog = { log() {}, identify() {}, async flush() {} };
@@ -303,7 +312,9 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (callerNamedTenant(request, raw).some(t => t !== scope.tenant)) return json(env, { error: 'A system ingress uses only the configured tenant. The tenant on this request was not accepted.' }, 403);
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
-      const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope) });
+      const idem = idempotencyRefusal(request, env, slog);
+      if (idem.response) return idem.response;
+      const fwd = new Request(new URL('/api/library/trigger', request.url), { method: 'POST', body: raw, headers: systemForwardHeaders('pm-system', scope, { key: idem.key, bodyHash: await sha256Hex(raw) }) });
       const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
@@ -321,7 +332,9 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       if (callerNamedTenant(request, bytes).some(t => t !== scope.tenant)) return json(env, { error: 'A system ingress uses only the configured tenant. The tenant on this request was not accepted.' }, 403);
       const unkeyed = rejectUnkeyedAudit(env);
       if (unkeyed) return unkeyed;
-      const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope) });
+      const idem = idempotencyRefusal(request, env, slog);
+      if (idem.response) return idem.response;
+      const fwd = new Request(new URL('/api/library/directory/import', request.url), { method: 'POST', body: bytes, headers: systemForwardHeaders('dna-push', scope, { key: idem.key, bodyHash: await sha256Hex(bytes) }) });
       const res = await libraryFetch(env, scope.tenant, fwd, slog);
       return new Response(res.body, { status: res.status, headers: headers(env, { 'Content-Type': 'application/json' }) });
     }
