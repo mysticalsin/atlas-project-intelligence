@@ -34,7 +34,7 @@ export function crmStatus(env = {}) {
 export function crmClient(env = {}, deps = {}) {
   const s = crmStatus(env);
   if (s.status !== 'on') throw notConfigured(s.provider, s.needs);
-  return PROVIDERS[s.provider].client(env, withDefaults(deps));
+  return PROVIDERS[s.provider].client(env, withDefaults({ env, ...deps })); // env names the egress switches (ATLAS_EGRESS_OFF)
 }
 
 // ATL-122: a stored CRM account reference ({ provider, id }) is checked against the adapter's own id shape, so a crafted id never

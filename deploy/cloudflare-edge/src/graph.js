@@ -45,7 +45,7 @@ const object = (v, op) => { if (!v || typeof v !== 'object' || Array.isArray(v))
 export function graphClient(env = {}, deps = {}) {
   const cfg = graphConfig({ ...env, DIRECTORY_SOURCE: 'graph' }); // the client itself never depends on the selector
   if (cfg.status !== 'on') throw notConfigured(P, cfg.needs);
-  const tenant = graphTenantOf(env), d = deps;
+  const tenant = graphTenantOf(env), d = { env, ...deps }; // env names the egress switches (ATLAS_EGRESS_OFF=graph)
   const mint = async () => {
     const j = await connectorFetch(d, { provider: P, op: 'token', rule: 'dynamics-token', maxRetries: 1, url: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
       init: { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },

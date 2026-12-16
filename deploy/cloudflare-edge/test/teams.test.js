@@ -135,7 +135,7 @@ test('interviewCard: Adaptive Card 1.5, OpenUrl to /go/invitation/<id> within 2,
   assert.deepEqual(messageCard({ title: 'T', text: 'x', url: 'javascript:alert(1)' }).actions, undefined);
 });
 
-test('teamsClient: null unless connected; tenant token cached until exp - 300 s; retries 429/412/502/504 at most twice', async () => {
+test('teamsClient: null unless connected; tenant token cached until exp - 300 s; a send retries 429 only, at most twice (ATL-15: not 412, 502 or 504)', async () => {
   assert.equal(teamsClient(ENV), null);
   const env = { ...ENV, TEAMS_BOT_SECRET: 'secret-value' }, log = [], slept = [];
   let clock = T0, sendStatus = [200];
@@ -158,10 +158,14 @@ test('teamsClient: null unless connected; tenant token cached until exp - 300 s;
   clock = T0 + 3301e3;
   await c.send(ref, { type: 'message' });
   assert.equal(log.filter(x => x.url.includes('login.microsoftonline.com')).length, 2, 'refreshed after exp - 300 s');
-  log.length = 0; sendStatus = [429, 502, 200];
+  log.length = 0; sendStatus = [429, 429, 200];
   assert.deepEqual(await c.send(ref, { type: 'message' }), { id: 'sent-1' });
-  assert.equal(log.length, 3); assert.deepEqual(slept, [2000, 1000], 'Retry-After honoured, then backoff');
-  log.length = 0; sendStatus = [504, 412, 429, 200];
+  assert.equal(log.length, 3); assert.deepEqual(slept, [2000, 2000], 'Retry-After honoured on each 429');
+  log.length = 0; sendStatus = [429, 502, 200];
+  await assert.rejects(c.send(ref, { type: 'message' }), e => e.status === 502);
+  assert.equal(log.length, 2, 'a 502 is not retried: the activity may already have been posted');
+  for (const status of [412, 504]) { log.length = 0; sendStatus = [status, 200]; await assert.rejects(c.send(ref, { type: 'message' }), e => e.status === status); assert.equal(log.length, 1, status + ' is not retried'); }
+  log.length = 0; sendStatus = [429, 429, 429, 200];
   await assert.rejects(c.send(ref, { type: 'message' }), e => e.status === 429);
   assert.equal(log.length, 3, 'at most two retries');
   log.length = 0; sendStatus = [500];

@@ -5,6 +5,7 @@
 //  3. Signed session and transient (pre-login) cookies, plus the cookie attribute builder.
 // Errors are EntraError with a short `code` and a fixed message: never a token, claim, secret or response body.
 import { timingSafe } from './timing-safe.js';
+import { egress } from './egress.js';
 
 const enc = new TextEncoder(), dec = new TextDecoder();
 const AUTHORITY = 'https://login.microsoftonline.com';
@@ -31,7 +32,7 @@ const nowMs = n => (typeof n === 'function' ? n() : typeof n === 'number' ? n : 
 // including braces, urn:uuid: or bare hex, must match exactly.
 const sameAudience = (heard, configured) => heard === configured || (UUID.test(heard) && UUID.test(configured) && heard.toLowerCase() === configured.toLowerCase());
 
-export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audiences, cacheMs = 3_600_000, minRefetchMs = 30_000 } = {}) {
+export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audiences, cacheMs = 3_600_000, minRefetchMs = 30_000, timeoutMs } = {}) {
   const allowed = new Set(list(tenants));
   const auds = (Array.isArray(audiences) ? audiences : String(audiences ?? '').split(',')).map(a => String(a).trim()).filter(Boolean);
   const states = new Map(); // tid -> { keys: Map kid -> jwk, crypto: Map kid -> CryptoKey, at, lastFetch, lastFail, inflight }
@@ -40,7 +41,7 @@ export function entraVerifier({ fetch: doFetch, now = Date.now, tenants, audienc
     const t = now();
     s.lastFetch = t;
     try {
-      const r = await doFetch(`${AUTHORITY}/${tid}/discovery/v2.0/keys`);
+      const r = await egress('entra', 'jwks', `${AUTHORITY}/${tid}/discovery/v2.0/keys`, {}, { fetch: doFetch, timeoutMs, log: false }); // ATL-15: 10 s, no retry, never switched off
       const keys = r && r.ok ? (await r.json())?.keys : null;
       const usable = Array.isArray(keys) ? keys.filter(k => k && k.kty === 'RSA' && typeof k.kid === 'string' && (!k.alg || k.alg === 'RS256')) : [];
       if (!usable.length) throw new Error('empty');
@@ -134,12 +135,13 @@ export function authorizeUrl({ tenantSegment, clientId, redirectUri, state, nonc
 }
 
 // Returns the id token string only. The caller verifies it with entraVerifier (kind 'id', the stored nonce).
-export async function exchangeCode({ fetch: doFetch, tokenUrl: url, clientId, clientSecret, code, redirectUri, codeVerifier } = {}) {
+export async function exchangeCode({ fetch: doFetch, tokenUrl: url, clientId, clientSecret, code, redirectUri, codeVerifier, timeoutMs } = {}) {
   if (typeof url !== 'string' || !url.startsWith('https://') || !clientId || !clientSecret || !code || !redirectUri || !codeVerifier) fail('bad_config');
   const body = new URLSearchParams({ client_id: clientId, client_secret: clientSecret, grant_type: 'authorization_code', code, redirect_uri: redirectUri, code_verifier: codeVerifier }).toString();
   let idToken;
   try {
-    const r = await doFetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body });
+    // ATL-15: 10 s timeout, never retried (a code is single use), never switched off.
+    const r = await egress('entra', 'token', url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' }, body }, { fetch: doFetch, timeoutMs, log: false });
     if (r && r.ok) idToken = (await r.json())?.id_token;
   } catch { /* fall through to the single generic error: the cause could contain the secret */ }
   if (typeof idToken !== 'string' || idToken.split('.').length !== 3) fail('token_exchange_failed');

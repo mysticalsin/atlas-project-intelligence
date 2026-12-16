@@ -496,7 +496,7 @@ async function rankRun(lib, env, { pool, query, reqs, customer, limit, jev, user
       const stories = kept.map((k, i) => ({ id: k.row.id, title: views[i].title, revision: k.row.revision, content_hash: k.row.content_hash,
         sections: { challenge: cards[i].challenge, contribution: cards[i].contribution, outcome: cards[i].outcome, customer_fit: cards[i].relevance },
         sources: (views[i].sources || []).map(s => ({ name: s.name, version: s.version })) }));
-      const out = await customerJev(env, lib.services?.fetch || fetch, { today: String(lib.now()).slice(0, 10) })(customer, stories);
+      const out = await customerJev(env, lib.services?.fetch, { today: String(lib.now()).slice(0, 10) })(customer, stories);
       // Swarm rats: jev.py classes a low-confidence or undated story 'review-first' before it looks at fit, so the poor-fit rule is
       // applied here to every class: a story JEV scores under 2 on problem fit or transferability is never shown as proof.
       const poorFit = s => s.fit_class === 'poor-contextual-fit' || Math.min(s.dimensions.problem_fit.score, s.dimensions.transferability.score) < 2;
