@@ -4,7 +4,8 @@
 //
 // This file: the loader every entry point calls (Worker fetch and scheduled, the Interview and LibraryStore objects, the ai-live poll), then the admin routes, then the
 // LibraryStore side (system word `kill-switches`, kept in the operator tenant's store next to the AI key vault and read only by the Worker).
-import { TENANT_ID, tenantEnforced } from './authz.js';
+import { TENANT_ID, tenantEnforced, productionDemoConflict } from './authz.js';
+import { auditKey } from './audit-chain.js';
 import { libraryStub } from './library-stub.js';
 import { secEvent } from './security-log.js';
 import { SWITCHES, effectiveValue } from './kill-switches.js';
@@ -38,6 +39,8 @@ const stateOf = env => {
   if (!c) caches.set(key, c = { stored: EMPTY_SWITCHES, at: null, inflight: null, logged: false, wait: 0 });
   return c;
 };
+// A deployment that refuses every request anyway (production with no LOG_SALT, or production with a demo identity switch) opens no store for this either.
+const misconfigured = env => auditKey(env) == null || !!productionDemoConflict(env);
 // Where the operator store lives: the operator tenant's LibraryStore. null: storage cannot be used on this deployment (an enforced deployment with no operator tenant),
 // which is the plain env-only case, not a fault.
 export function storeTenant(env) {
@@ -73,7 +76,7 @@ async function readOnce(env, local) {
 // its own table (a store must not call its own stub).
 export async function loadSwitches(env, { local } = {}) {
   const c = stateOf(env);
-  if (!c || storeTenant(env) === null) return EMPTY_SWITCHES;
+  if (!c || storeTenant(env) === null || misconfigured(env)) return EMPTY_SWITCHES;
   const t = tuning.now();
   if (c.at !== null && t - c.at < c.wait) return c.stored;
   if (c.inflight) return c.inflight;

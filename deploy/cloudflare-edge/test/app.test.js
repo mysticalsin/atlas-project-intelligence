@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { isSwitchRead, answerSwitchRead } from './switch-skip.js';
 import assert from 'node:assert/strict';
 import { handle, verifyAccess, workersAI } from '../src/app.js';
 
@@ -169,7 +170,7 @@ test('library routes: identity and role come only from the verified sign-in; POS
 test('PM trigger endpoint: bearer secret only (constant-time), system role only via the Worker; browsers cannot claim it', async () => {
   let forwarded = null;
   const tid = '11111111-1111-4111-8111-111111111111';
-  const env = { ...ENV, TRIGGER_SECRET: 's3cret-value', ATLAS_SYSTEM_TENANT: tid, LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => { forwarded = r; return new Response('{"id":"x"}', { status: 201 }); } }) } };
+  const env = { ...ENV, TRIGGER_SECRET: 's3cret-value', ATLAS_SYSTEM_TENANT: tid, LIBRARY: { idFromName: n => n, get: () => ({ fetch: r => { if (isSwitchRead(r)) return answerSwitchRead(); forwarded = r; return new Response('{"id":"x"}', { status: 201 }); } }) } };
   const trig = (auth, e = env, extra = {}) => handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body: extra.body || '{"email":"a@b.co","reason":"project_end"}', headers: { 'Idempotency-Key': 'test-key-1', ...(auth ? { Authorization: auth } : {}), ...(extra.headers || {}) } }), e, '');
   assert.equal((await trig()).status, 401); assert.equal((await trig('Bearer wrong-value!')).status, 401); assert.equal((await trig('Bearer s3cret-value', { ...env, TRIGGER_SECRET: '' })).status, 401);
   assert.equal((await trig('Bearer ' + tid)).status, 401, 'the tenant id is not a system token');
@@ -249,7 +250,7 @@ import { Library } from '../src/library.js';
 import { libraryRoutes } from '../src/library-routes.js';
 import { memorySql } from './sqlite.js';
 const FEATURE_KEYS = ['bids', 'ask', 'spokenAsk', 'wins', 'customerJev', 'pdfBriefs', 'gaps', 'gapInterview', 'claims', 'clientConfirm', 'outreach', 'staffing', 'teams', 'phone', 'profile'];
-const capture = () => { const c = { req: null, body: null }; c.stub = { idFromName: n => n, get: () => ({ fetch: async r => { c.req = r; c.body = r.body ? await r.text() : null; return new Response('{"ok":true}'); } }) }; return c; };
+const capture = () => { const c = { req: null, body: null }; c.stub = { idFromName: n => n, get: () => ({ fetch: async r => { if (isSwitchRead(r)) return answerSwitchRead(); c.req = r; c.body = r.body ? await r.text() : null; return new Response('{"ok":true}'); } }) }; return c; };
 const signed = async (path, claims = {}, init = {}) => new Request(ORIGIN + path, { ...init, headers: { 'cf-access-jwt-assertion': await jwt(claims), ...(init.headers || {}) } });
 
 test('T1-S0 bootstrap: verified email and every feature flag, conservative by default; existing keys unchanged', async () => {
@@ -541,7 +542,7 @@ test('Z /api/directory/push: bearer secret (constant-time), BLOCKED_EXTERNAL in 
 test('system ingress uses only ATLAS_SYSTEM_TENANT: missing, malformed, mismatch and a tenant-shaped token never reach the library', async () => {
   const tid = '11111111-1111-4111-8111-111111111111', other = '22222222-2222-4222-8222-222222222222';
   let calls = 0;
-  const stub = { idFromName: n => n, get: () => ({ fetch: () => { calls += 1; return new Response('{"id":"x"}', { status: 201 }); } }) };
+  const stub = { idFromName: n => n, get: () => ({ fetch: r => { if (isSwitchRead(r)) return answerSwitchRead(); calls += 1; return new Response('{"id":"x"}', { status: 201 }); } }) };
   const base = { ...ENV, TRIGGER_SECRET: 's3cret-value', DIRECTORY_PUSH_SECRET: 'push-secret', DATA_MODE: 'production', LIBRARY: stub };
   const trigger = (env, { auth = 'Bearer s3cret-value', body = '{"email":"a@b.co","reason":"project_end"}', headers = {} } = {}) =>
     handle(new Request(ORIGIN + '/api/triggers', { method: 'POST', body, headers: { 'Idempotency-Key': 'test-key-1', Authorization: auth, ...headers } }), env, '');
@@ -681,7 +682,7 @@ test('tenant and persona headers from the browser are overwritten; a custom tena
 
 test('production refuses local-synthetic and demo identity before any library fetch', async () => {
   let fetches = 0;
-  const stub = { idFromName: () => 'g', get: () => ({ fetch: () => { fetches += 1; return new Response('{"opened":true}'); } }) };
+  const stub = { idFromName: () => 'g', get: () => ({ fetch: r => { if (isSwitchRead(r)) return answerSwitchRead(); fetches += 1; return new Response('{"opened":true}'); } }) };
   const base = { ...ENV, LIBRARY: stub, INTERVIEW: stub };
   const synthetic = await handle(await signed('/api/library'), { ...base, DATA_MODE: 'production', ATLAS_TENANT_ISOLATION: 'local-synthetic' }, '');
   assert.equal(synthetic.status, 503);
