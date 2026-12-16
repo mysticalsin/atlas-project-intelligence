@@ -89,10 +89,10 @@ const setPointer = (lib, user, version, reason) => {
   else lib.exec('INSERT INTO interaction_active (id, version, set_by, set_at, reason) VALUES (1, ?, ?, ?, ?)', version, user.email, at, reason);
 };
 
-// Changes the audio path (a voice, a timing, the turn engine) need sandbox runs; wording and the time plan do not.
+// Changes the audio path (a voice, speech streaming, a timing, the turn engine) need sandbox runs; wording and the time plan do not.
 const AUDIO_PACING = ['earlyPause', 'turnProbability', 'endSilence', 'thinkingPause', 'fillerWords'];
 export function audioPathChanged(from, to) {
-  const pick = c => ({ voice: c.voice, turnEngine: c.turnEngine, pacing: Object.fromEntries(AUDIO_PACING.map(k => [k, c.pacing?.[k]])) });
+  const pick = c => ({ voice: { ...c.voice, streaming: c.voice?.streaming === true }, turnEngine: c.turnEngine, pacing: Object.fromEntries(AUDIO_PACING.map(k => [k, c.pacing?.[k]])) });
   return canonical(pick(from)) !== canonical(pick(to));
 }
 
@@ -175,7 +175,7 @@ async function publishDraft(lib, user, id, body, env = {}) {
   const current = activeOf(lib), live = await configOf(lib, current.version);
   if (audioPathChanged((live || { data: DEFAULT_V0 }).data, data)) {
     const runs = Number(await hooks.sandboxRunsFor(lib, row.hash)) || 0;
-    if (runs < SANDBOX_RUNS_NEEDED) throw fail(409, `This changes the voice, the pacing timings or the turn engine, so it needs at least ${SANDBOX_RUNS_NEEDED} sandbox runs of this exact draft that ended with no failure (found ${runs}).`);
+    if (runs < SANDBOX_RUNS_NEEDED) throw fail(409, `This changes the voice, speech streaming, the pacing timings or the turn engine, so it needs at least ${SANDBOX_RUNS_NEEDED} sandbox runs of this exact draft that ended with no failure (found ${runs}).`);
   }
   const out = lib.recorded(() => {
     // Everything the publish depends on is read again here, in the transaction: the evaluation and the active version can change while

@@ -423,7 +423,8 @@ export function validate(config, { forPublish = false } = {}) {
     }
   }
   if (Object.hasOwn(c, 'voice')) {
-    const v = plain(r, c.voice, 'voice', ['en', 'es']);
+    const v = plain(r, c.voice, 'voice', ['en', 'es'], ['streaming']); // ATL-71: streaming is optional (absent = off), so v0 and every stored config stay as they were
+    if (v && Object.hasOwn(v, 'streaming') && typeof v.streaming !== 'boolean') r.errors.push({ path: 'voice.streaming', msg: 'Expected true or false.' });
     if (v) for (const l of ['en', 'es']) {
       if (!Object.hasOwn(v, l)) continue;
       const pvoice = typeof v[l] === 'string' && providerVoice(v[l]);

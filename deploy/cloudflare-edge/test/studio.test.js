@@ -595,3 +595,14 @@ test('ATL-61: an audio-path change publishes after three clean sandbox runs of t
   const ok = await publish(lib, v);
   assert.equal(ok.status, 200, JSON.stringify(ok.body));
 });
+
+// ATL-71: speech streaming is part of the audio path: changing it needs the sandbox runs, like a voice or a timing.
+test('ATL-71: audioPathChanged treats voice.streaming as an audio-path change (absent and false are the same)', async () => {
+  const { audioPathChanged } = await import('../src/studio.js'), on = clone(DEFAULT_V0), off = clone(DEFAULT_V0);
+  on.voice.streaming = true; off.voice.streaming = false;
+  assert.equal(audioPathChanged(DEFAULT_V0, on), true);
+  assert.equal(audioPathChanged(on, DEFAULT_V0), true);
+  assert.equal(audioPathChanged(on, off), true);
+  assert.equal(audioPathChanged(DEFAULT_V0, off), false, 'false is the same as absent');
+  assert.equal(audioPathChanged(on, clone(on)), false);
+});

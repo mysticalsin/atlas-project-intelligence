@@ -1073,6 +1073,8 @@ export function workersAI(env) {
   const bytesOf = async r => r instanceof Uint8Array ? r : r instanceof ArrayBuffer ? new Uint8Array(r)
     : r instanceof ReadableStream || r instanceof Response ? new Uint8Array(await new Response(r.body ?? r).arrayBuffer())
     : r?.audio ? Uint8Array.from(atob(r.audio), c => c.charCodeAt(0)) : new Uint8Array(0);
+  // The Workers AI speech call, shared by synthesize and synthesizeStream (a ReadableStream of linear16 PCM at 24 kHz).
+  const speechRun = (text, speaker, lang) => { const es = lang === 'es'; return env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (VOICE_ALLOWLIST.es.includes(speaker) ? speaker : env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }); };
   return {
     // Automatic language detection (Nova-3 "multi"): returns the text and the utterance's language.
     async transcribe(pcm) {
@@ -1096,11 +1098,31 @@ export function workersAI(env) {
       assertAiOn(env);
       const work = (async () => {
         if (lang !== 'en' && lang !== 'es' && env.ELEVENLABS_API_KEY) return elevenLabs(env, text, lang, signal);
-        const es = lang === 'es';
-        const pcm = await bytesOf(await env.AI.run(es ? (env.TTS_MODEL_ES || '@cf/deepgram/aura-2-es') : env.TTS_MODEL, { text, speaker: es ? (VOICE_ALLOWLIST.es.includes(speaker) ? speaker : env.TTS_VOICE_ES || 'celeste') : speaker === 'atlas' ? env.TTS_VOICE : speaker, encoding: 'linear16', container: 'none', sample_rate: 24000 }));
+        const pcm = await bytesOf(await speechRun(text, speaker, lang));
         return pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm;
       })();
       return abortable(work, signal);
+    },
+    // ATL-71: the same synthesis, handed over as it arrives (whole 16-bit samples per chunk; an odd byte rides with the next chunk and a
+    // final odd byte is dropped, as in synthesize). Aborting the signal rejects the read in progress and cancels the provider stream.
+    // ElevenLabs and any answer that is not a stream come as one whole chunk (no streaming there).
+    async *synthesizeStream(text, speaker = 'atlas', lang = 'en', { signal } = {}) {
+      assertAiOn(env);
+      if (lang !== 'en' && lang !== 'es' && env.ELEVENLABS_API_KEY) { const pcm = await abortable(elevenLabs(env, text, lang, signal), signal); if (pcm.length) yield pcm; return; }
+      const r = await abortable(Promise.resolve(speechRun(text, speaker, lang)), signal, late => { (late instanceof ReadableStream ? late : late?.body)?.cancel?.().catch(() => {}); });
+      const body = r instanceof ReadableStream ? r : r instanceof Response ? r.body : null;
+      if (!body) { const pcm = await bytesOf(r), whole = pcm.length % 2 ? pcm.subarray(0, pcm.length - 1) : pcm; if (whole.length) yield whole; return; }
+      const reader = body.getReader(); let carry = -1, finished = false;
+      try {
+        for (;;) {
+          const { done, value } = await abortable(reader.read(), signal);
+          if (done) { finished = true; return; } // a carried odd byte is dropped
+          let chunk = value instanceof Uint8Array ? value : ArrayBuffer.isView(value) ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength) : new Uint8Array(value); // any typed view keeps its bytes
+          if (carry >= 0) { const joined = new Uint8Array(chunk.length + 1); joined[0] = carry; joined.set(chunk, 1); chunk = joined; carry = -1; }
+          if (chunk.length % 2) { carry = chunk[chunk.length - 1]; chunk = chunk.subarray(0, chunk.length - 1); }
+          if (chunk.length) yield chunk;
+        }
+      } finally { if (!finished) reader.cancel().catch(() => {}); }
     },
     // Session affinity keeps one interview on the same model instance, so the cached prompt prefix is reused.
     // signal: aborting it cancels a read that is hung. onFinish(reason): the talker's finish_reason, when the stream has one.

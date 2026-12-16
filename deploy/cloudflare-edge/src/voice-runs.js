@@ -39,6 +39,7 @@ const tenantOf = user => String(user.tenant || '').trim().toLowerCase();
 function countersOf(raw) {
   const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}, out = {};
   for (const k of COUNTERS) out[k] = int(src[k], 1e9) ?? 0;
+  out.streamed = src.streamed === 1 ? 1 : 0; // ATL-71: did this run stream its speech (0 or 1)
   out.stalls = {};
   const stalls = src.stalls && typeof src.stalls === 'object' && !Array.isArray(src.stalls) ? src.stalls : {};
   for (const stage of STAGES) { const n = int(stalls[stage], 1e6); if (n) out.stalls[stage] = n; }
