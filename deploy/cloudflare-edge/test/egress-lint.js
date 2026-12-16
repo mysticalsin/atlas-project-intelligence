@@ -66,7 +66,7 @@ export function lintSource(file, text) {
         || ((p?.type === 'ImportSpecifier' || p?.type === 'ExportSpecifier')) || p?.type === 'CatchClause';
       if (!isKey) flag(node, 'bare fetch', stack);
     }
-    if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && GLOBALS.has(node.object.name) && !ref) {
+    if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && GLOBALS.has(node.object.name)) { // a local named fetch never shadows globalThis.fetch
       if ((!node.computed && node.property.name === 'fetch') || (node.computed && isStr(node.property, 'fetch'))) flag(node, node.object.name + '.fetch', stack);
     }
     if (node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && node.init?.type === 'Identifier' && GLOBALS.has(node.init.name)) {

@@ -37,6 +37,10 @@ const PLANTS = [
   ['typeof', 'if (typeof fetch === "function") go();'],
   ['destructured from the global', 'const { fetch: f } = globalThis; f(url);'],
   ['Reflect on the global', 'Reflect.get(globalThis, "fetch")(url);'],
+  ['shadow: destructured param default', 'export function p({ fetch = globalThis.fetch } = {}) {}'],
+  ['shadow: positional param default', 'export function p(u, fetch = globalThis.fetch) {}'],
+  ['shadow: module-level const', 'const fetch = globalThis.fetch;'],
+  ['shadow: local then global call', 'function a(){ const fetch = 1; return globalThis.fetch(u); }'],
   ['inside a class', 'class A { run() { return fetch(this.u); } }'],
 ];
 for (const [name, source] of PLANTS) {
