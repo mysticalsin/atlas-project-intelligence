@@ -11,8 +11,9 @@ import { completeness, contactLead } from './review.js';
 import { recordView, nameMatcher, STOPLIST } from './scrub.js';
 import { NUMERIC_SRC } from './policy.generated.js';
 import { storedNames } from './profile.js';
-import { blocked as breakerBlocked, initialBreaker, transition as breakerTransition } from './breaker.js';
+import { blocked as breakerBlocked, transition as breakerTransition } from './breaker.js';
 import { scoringConfigured, scoringKey, scoringTarget } from './scoring-backend.js';
+import { memoryBreakerStore } from './egress.js';
 
 export const MODEL = 'jev-1.13.0'; // pinned (https://docs.typesafe.ai/models.md); JEV_MODEL is deliberately not read
 export const RUBRIC_VERSION = 'story-quality-v2';
@@ -423,7 +424,8 @@ export async function sha256Hex(text) {
 }
 
 // ---- §6.2-§6.3: the rater. Budgets, one hedged duplicate (interactive), sequential retries (background), a circuit
-// breaker, and an auth block until the key changes. State is in memory, per LibraryStore instance.
+// breaker, and an auth block until the key changes. The breaker state lives in a store (egress.js): over the Durable Object's sync KV
+// (opts.breakers = breakerStore(ctx.storage)) it survives eviction; without one it is in memory for this rater, as before (ATL-15).
 const delay = (ms, signal) => new Promise(resolve => {
   if (signal?.aborted) return resolve(false);
   const t = setTimeout(() => resolve(true), Math.max(0, ms));
@@ -438,17 +440,18 @@ function retryAfterMs(headers) {
 export function storyRater(env, fetcher = fetch, opts = {}) {
   const budgets = { interactive: { ...BUDGETS.interactive, ...(opts.budgets?.interactive || {}) }, background: { ...BUDGETS.background, ...(opts.budgets?.background || {}) } };
   const now = opts.now || (() => Date.now()), random = opts.random || Math.random, sleep = opts.sleep || (ms => delay(ms)), wait = opts.delay || delay;
-  let breaker = initialBreaker();
+  const store = opts.breakers || memoryBreakerStore(), BREAKER_TARGET = 'typesafe';
+  const same = (a, b) => a.phase === b.phase && a.fails === b.fails && a.until === b.until && a.authKey === b.authKey;
   const available = () => scoringConfigured(env);
   const emit = opts.log || (line => { try { console.warn(JSON.stringify(line)); } catch { /* logging never changes the decision */ } });
   const apply = event => {
-    const result = breakerTransition(breaker, event);
+    const before = store.get(BREAKER_TARGET, now()), result = breakerTransition(before, event);
     if (result.rejection) emit(result.rejection);
     else if (result.notice) emit(result.notice);
-    if (result.ok) breaker = result.state;
+    if (result.ok && !same(before, result.state)) store.set(BREAKER_TARGET, result.state, now());
     return result;
   };
-  const blocked = () => breakerBlocked(breaker, scoringKey(env), now());
+  const blocked = () => breakerBlocked(store.get(BREAKER_TARGET, now()), scoringKey(env), now());
   const note = (o, key, trial) => {
     const type = o.ok ? 'succeed' : o.code === 'auth' ? 'auth_fail' : (o.code === 'timeout' || o.code === 'network' || (o.http >= 500 && o.http <= 599)) ? 'fail' : 'ignore';
     apply({ type, key, trial: !!trial, now: now() });
