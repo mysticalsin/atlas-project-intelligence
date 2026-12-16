@@ -100,6 +100,7 @@ A leaver removed in Microsoft Entra is locked out of ATLAS the same day and thei
 - **Switches.** `ATLAS_AI_OFF` stops every `ai` target. `ATLAS_EGRESS_OFF=a,b` (read per request) stops the named targets or a family (`crm`). Neither stops an
   `auth` target (Entra, Teams signing keys): that would lock everyone out. `ATLAS_EXTERNAL_OFF` is the external-confirmer inbound door, not an outbound switch, so
   it does not stop Teams, CRM, Graph or DNA. `ATLAS_EGRESS_OFF` shows in the flag_state line and the admin readiness view by name only.
+  Since ATL-46 both `ATLAS_AI_OFF` and `ATLAS_EGRESS_OFF` can also be set from the admin panel (tab Kill switches) without a deploy: the effective value is the environment OR the stored value, so an environment setting always wins and the panel shows it locked (`handoff/decisions/ATL-46-switches.md`).
 - **Breaker.** `breaker.js` transitions (3 failures, 60 s open, one trial). A 5xx, a timeout or a network failure counts; a 2xx or a 4xx other than 401, 403, 408 and
   429 closes it; the others are ignored. The story-rating breaker lives in the LibraryStore object's sync KV (`ctx.storage.kv`, key `egress:breaker:typesafe`), so it
   survives eviction; a trial that never settled reads back as an elapsed window after 120 s. Every other breaker is per isolate (a Worker or an object without that

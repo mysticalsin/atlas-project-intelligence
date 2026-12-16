@@ -1,5 +1,9 @@
-// Operator kill switches (handoff/SECURITY_RUNBOOK.md §3). Plain environment variables read on every request; a change needs
-// a deploy (`wrangler deploy --var NAME:value` or the dashboard), so a switch is a containment tool, not a feature flag.
+// Operator kill switches (handoff/SECURITY_RUNBOOK.md §3). Each is an environment variable AND, since ATL-46, a value an admin can set from storage in the admin panel
+// (src/switches.js): the effective value is env OR stored, merged by effectiveEnv below, so every synchronous helper in this file works on either unchanged.
+// Storage can only add containment: an environment switch that is on stays on whatever storage says, so a deploy (`wrangler deploy --var NAME:value` or the dashboard) is
+// the break-glass that survives a broken store. A stored change takes effect on the isolate that handled it at once and on the others within 15 s, with no deploy.
+// Entry points hand every reader the effective env: Worker fetch and scheduled (switchedEnv), the Interview and LibraryStore objects (liveEnv as this.env, refreshed on every
+// fetch and alarm), and the ai-live poll. A new reader of these variables must read them through the helpers below from an env that came from one of those.
 //   ATLAS_READ_ONLY=1       every mutating request (anything but GET/HEAD) and every new interview answers 503
 //   ATLAS_AI_OFF=1          no model call anywhere (talker, analyst, STT/TTS, sheet, JEV, rating, review); interviews refused politely. Since ATL-15 every
 //                           outbound HTTP client enforces it in one place: src/egress.js refuses an `ai`-group target (TypeSafe JEV, Hindsight, ElevenLabs, the voice
