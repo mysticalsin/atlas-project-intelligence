@@ -20,6 +20,7 @@ Voice-first project intelligence for Mantu on the Cloudflare edge (`deploy/cloud
 - Cursor PRs #1 to #169 are all triaged and every viable fix is on main. Still open for Tony: the 20 decision PRs listed in #184's body, #183's three questions (#115, #118, #109), and closing the applied, merged-equivalent and obsolete cursor PRs.
 - #186 merged 2026-12-13: ATL-68 Studio Try live runs a sandbox voice interview on a draft config; sandbox on for every verified admin. Provider verified: nothing.
 - ATL-71 (streaming aura-2 speech) in progress on `atl-71/streaming-speech`: a Studio config switch `voice.streaming`, default off, published only through the 3-run sandbox gate. Plan: `/Users/tony/.claude/plans/atl-71-streaming-speech.md`. Progressive arrival of the stream is UNVERIFIED until a live sandbox run.
+- ATL-23 (idempotent inbound docks) built on `atl-23/idempotent-docks`, not pushed: `/api/triggers` and `/api/directory/push` now require an `Idempotency-Key` (a sender must add it before the PM and DNA connections go live). Notes: `handoff/decisions/ATL-23-idempotent-docks.md`.
 - Group 6 (frozen Python gateway: #152, #143, #141, #136, #135) not applied: the gateway is frozen; needs Tony's word.
 - Swarm `swarm/bounds` (8f9a912) and session commit eb21cda still excluded; `swarm/*` branches kept locally.
 - 140 open `cursor/*` PRs (#2 to #169); #132 to #169 triaged in `_relay/CURSOR_PR_TRIAGE.md`.
