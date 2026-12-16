@@ -40,7 +40,7 @@ import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, 
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
 import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows, eraseWait, eraseOutcome } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
-import { switchedEnv, loadSwitches } from './switches.js';
+import { switchedEnv, loadSwitches, switchRoutes, SWITCHES_PATH } from './switches.js';
 import { aiProviderRoutes, providerKey, vaultOperator, useLiveTicket } from './ai-keys.js'; // ATL-130
 import { liveRoutes, isLiveRoute } from './ai-live.js'; // ATL-130
 import { egress } from './egress.js'; // ATL-15
@@ -299,7 +299,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       return authRoutes(request, { env, deps: entra, identityOf: p => entraIdentity(p, env), slog });
     }
     const mutating = (request.method !== 'GET' && request.method !== 'HEAD') || request.headers.get('Upgrade') === 'websocket';
-    if (readOnly(env) && mutating) { slog.log('kill_switch', 'READ_ONLY', 503); return json(env, { error: READ_ONLY_MESSAGE, code: 'READ_ONLY' }, 503, { 'Retry-After': '300' }); }
+    // ATL-46: the one write read-only mode does not refuse is the switch route itself, so an operator can always turn read-only off again. It still needs a verified admin
+    // of the operator tenant and the CSRF check below; every other write stays refused.
+    const switchWrite = request.method === 'PUT' && url.pathname.replace(/\/$/, '') === SWITCHES_PATH;
+    if (readOnly(env) && mutating && !switchWrite) { slog.log('kill_switch', 'READ_ONLY', 503); return json(env, { error: READ_ONLY_MESSAGE, code: 'READ_ONLY' }, 503, { 'Retry-After': '300' }); }
     const inboundPath = (url.pathname === '/api/triggers' && request.method === 'POST') || (url.pathname === '/api/directory/push' && request.method === 'POST') || (url.pathname === '/api/teams/messages' && request.method === 'POST') || (url.pathname === '/teams/tab' && request.method === 'GET');
     if (inboundOff(env) && inboundPath) { slog.log('inbound_off', 'INBOUND_OFF', 503); return json(env, { error: INBOUND_OFF_MESSAGE, code: 'INBOUND_OFF' }, 503); }
     // Before triggers, directory push, voice, memory, or the library. A production flag must not
@@ -805,6 +808,10 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
       return json(env, out.body, out.status, { 'Cache-Control': 'no-store', ...out.headers });
     }
     // ---- ATL-122/123 end ----------------------------------------------------------------------------------------------------------------------------
+    // ATL-46: the stored kill switches (src/switches.js). An admin of the operator tenant only; Origin and CSRF on the PUT.
+    if (url.pathname.replace(/\/$/, '') === SWITCHES_PATH) {
+      return switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, respond: (body, status = 200) => json(env, body, status, { 'Cache-Control': 'no-store' }) });
+    }
     // ATL-130 BEGIN: admin AI provider keys (src/ai-keys.js). An admin of the operator tenant only (the restore rule); Origin and CSRF on PUT, DELETE and
     // the test; those three spend the per-admin `ai-keys` budget (RL_AI_KEYS_HOUR). The key is encrypted here and is never returned, logged or audited.
     if (url.pathname === '/api/admin/ai/providers' || url.pathname.startsWith('/api/admin/ai/providers/')) {

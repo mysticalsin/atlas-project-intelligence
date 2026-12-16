@@ -8,7 +8,10 @@ import { TENANT_ID, tenantEnforced, productionDemoConflict } from './authz.js';
 import { auditKey } from './audit-chain.js';
 import { libraryStub, libraryObjectId } from './library-stub.js';
 import { secEvent } from './security-log.js';
-import { SWITCHES, effectiveValue } from './kill-switches.js';
+import { SWITCHES, effectiveValue, isOn } from './kill-switches.js';
+import { TARGETS } from './egress.js';
+import { vaultOperator } from './ai-keys.js';
+import { boundedText } from './bounded.js';
 import { fail, obj } from './util.js';
 
 const lc = v => String(v ?? '').trim().toLowerCase();
@@ -101,7 +104,7 @@ export function rememberSwitches(env, stored) {
 }
 
 // ---- the effective env ------------------------------------------------------------------------------------------------------
-const LIVE = Symbol.for('atlas.liveSwitchEnv');
+const LIVE = Symbol.for('atlas.liveSwitchEnv'); // on a live env, the env it was made from
 // A copy of env whose six switch variables are read from the isolate cache at the moment they are used. Long-lived holders (a Durable Object's this.env, the clients built from
 // it, a live voice session) therefore see a stored change as soon as any request on this isolate has refreshed the cache. A spread copy of it is a snapshot.
 // An env with no LIBRARY binding has nothing stored and is returned as it is.
@@ -110,10 +113,12 @@ export function liveEnv(env) {
   if (!c) return env;
   const out = { ...env };
   for (const [key, name] of Object.entries(SWITCHES)) Object.defineProperty(out, name, { enumerable: true, get: () => effectiveValue(env, key, c.stored) });
-  Object.defineProperty(out, LIVE, { value: true });
+  Object.defineProperty(out, LIVE, { value: env });
   return Object.freeze(out);
 }
 // The entry point's one call: refresh the cache (bounded, never throws) and return the live env to use for the rest of the request.
+// The environment as the deployment set it, with no stored value merged in (what the admin view calls `env`).
+const rawEnv = env => (env && env[LIVE]) || env;
 export async function switchedEnv(env, opts) {
   await loadSwitches(env, opts);
   return liveEnv(env);
@@ -190,5 +195,90 @@ export async function store({ lib, user, method, parts, body, env }) {
     lib.exec('INSERT OR REPLACE INTO kill_switches (tenant, value, updated_at) VALUES (?, ?, ?)', tenant, JSON.stringify(normalizeSwitches(next)), at);
     lib.log('kill-switches', by, 'kill switch changed', changed.map(k => FLAGS.includes(k) ? `${k} ${onOff(old[k])}->${onOff(next[k])}` : `${k} ${old[k].length}->${next[k].length}`).join('; '));
   });
-  return { body: { stored: true, changed, at } };
+  return { body: { stored: true, changed, at, switches: readRow(lib, tenant)?.switches || EMPTY_SWITCHES } };
+}
+
+// ---- the admin routes (Worker): GET and PUT /api/admin/switches ---------------------------------------------------------------
+// app.js hands over the verified role and tenant, the pseudonymous subject key, its Origin+CSRF guard and a JSON responder (no-store). Order: shape 404, admin 403,
+// operator tenant 403, Origin+CSRF 403 on the write, body 413/400, then the store. The route is the one admin write that READ_ONLY does not refuse (app.js), so an
+// operator can always turn read-only off again; it is not an AI route either. GET reads the store itself (never the cache) so the panel shows what is stored now.
+export const SWITCHES_PATH = '/api/admin/switches';
+const STOPS = Object.freeze({
+  read_only: 'Stops every save and every change for everyone, and every new interview. Reading keeps working.',
+  ai_off: 'Stops every model call and every AI provider request. Interviews are refused politely and running live sessions end. Notes can still be read and edited.',
+  external_off: 'Stops external confirmers and the confirmation pages. Internal work is not affected.',
+  inbound_off: 'Stops the integrations that call ATLAS with a shared secret: triggers, the DNA push and the Teams bot and tab.',
+  egress_off: 'Stops the named outbound connections. Nothing is sent to them. Sign-in is never stopped.',
+  blocked_subs: 'Locks the listed accounts out of ATLAS entirely. Entries are pseudonymous subject keys from the security log.',
+});
+// Every name ATLAS_EGRESS_OFF acts on: each outbound target that a switch can stop (not the sign-in targets) and the family names.
+export const knownEgress = () => [...new Set(Object.entries(TARGETS).filter(([, t]) => t.group !== 'auth').flatMap(([name, t]) => [name, ...(t.family ? [t.family] : [])]))].sort();
+const tokens = v => String(v ?? '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+const HEX_ENTRY = /^[0-9a-f]{12,64}$/;
+// Same prefix rule as kill-switches.js blockedSubject: the 16-character log value, the 32-character key and longer entries all match the same account.
+const overlaps = (entry, key) => { const k = lc(key), n = Math.min(k.length, entry.length); return !!k && n >= 12 && (k.startsWith(entry) || entry.startsWith(k)); };
+
+function view(env, stored, updatedAt) {
+  const base = rawEnv(env), switches = Object.entries(SWITCHES).map(([key, name]) => {
+    if (FLAGS.includes(key)) {
+      const e = isOn(base?.[name]), s = stored[key] === true;
+      return { key, name, kind: 'flag', env: e, stored: s, effective: e || s, source: e && s ? 'both' : e ? 'env' : s ? 'stored' : 'off', locked: e, stops: STOPS[key] };
+    }
+    const e = [...new Set(tokens(base?.[name]))].sort(), s = [...stored[key]], eff = [...new Set([...e, ...s])].sort();
+    return { key, name, kind: 'list', env: e, stored: s, effective: eff, source: e.length && s.length ? 'both' : e.length ? 'env' : s.length ? 'stored' : 'off', locked: false, stops: STOPS[key],
+      ...(key === 'egress_off' ? { known: knownEgress() } : {}) };
+  });
+  return { switches, updatedAt, ttlSeconds: Math.round(tuning.ttlMs / 1000) };
+}
+const reject = (status, code, error, extra) => ({ status, body: { error, code, ...extra } });
+// The body as a strict patch, or a refusal. Nothing is stored for a refused body.
+function checkBody(raw, subjectKey) {
+  let b; try { b = JSON.parse(raw); } catch { b = null; }
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return reject(400, 'bad_request', 'Send the switches to change as a JSON object. Nothing was changed.');
+  const keys = Object.keys(b);
+  if (!keys.length) return reject(400, 'bad_request', 'Name at least one switch to change. Nothing was changed.');
+  const patch = {};
+  for (const k of keys) {
+    if (!Object.hasOwn(SWITCHES, k)) return reject(400, 'bad_request', 'Unknown switch. Nothing was changed.');
+    if (FLAGS.includes(k)) { if (typeof b[k] !== 'boolean') return reject(400, 'bad_request', k + ' must be true or false. Nothing was changed.'); patch[k] = b[k]; continue; }
+    if (!Array.isArray(b[k]) || b[k].length > 200 || b[k].some(x => typeof x !== 'string')) return reject(400, 'bad_request', k + ' must be a list of text entries. Nothing was changed.');
+    const list = [...new Set(b[k].map(lc))].sort();
+    if (k === 'egress_off') {
+      const known = knownEgress(), unknown = list.filter(x => !known.includes(x));
+      if (unknown.length) return reject(400, 'bad_egress', 'Not a known outbound target: ' + unknown.slice(0, 5).join(', ').slice(0, 80) + '. Nothing was changed.', { known });
+    } else {
+      if (list.some(x => !HEX_ENTRY.test(x))) return reject(400, 'bad_blocked', 'A blocked entry is a subject key of 12 to 64 hexadecimal characters. Nothing was changed.');
+      if (list.some(x => overlaps(x, subjectKey))) return reject(400, 'SELF_BLOCK', 'You cannot block your own account. Nothing was changed.');
+    }
+    patch[k] = list;
+  }
+  return { patch };
+}
+export async function switchRoutes(request, { env, url, role, tenant, subjectKey, slog, sessionGuard, respond }) {
+  const method = request.method;
+  if (url.pathname.replace(/\/$/, '') !== SWITCHES_PATH || (method !== 'GET' && method !== 'PUT')) return respond({ error: 'Not found.' }, 404);
+  if (role !== 'admin') { slog.log('access_denied', 'FORBIDDEN', 403); return respond({ error: 'The kill switches are only for a verified admin.' }, 403); }
+  if (!vaultOperator(env, tenant)) { slog.log('access_denied', 'SWITCHES_SCOPE', 403); return respond({ error: 'The kill switches are managed by an admin of the operator tenant only.', code: 'SWITCHES_SCOPE' }, 403); }
+  const down = () => respond({ error: 'The switch store could not be reached. Nothing was changed. Try again shortly.', code: 'SWITCH_STORE' }, 503);
+  if (method === 'GET') {
+    const r = await storeCall(env, 'GET');
+    if (!r.ok) return down();
+    rememberSwitches(env, r.body.switches);
+    return respond(view(env, normalizeSwitches(r.body.switches), Number.isFinite(r.body.updated_at) ? r.body.updated_at : null));
+  }
+  const refused = sessionGuard(); if (refused) return refused;
+  const raw = await boundedText(request, 4096);
+  if (raw == null) return respond({ error: 'Request too large.' }, 413);
+  const checked = checkBody(raw, subjectKey);
+  if (checked.status) return respond(checked.body, checked.status);
+  const r = await storeCall(env, 'POST', '/set', { by: subjectKey, patch: checked.patch });
+  if (!r.ok) return down();
+  const stored = normalizeSwitches(r.body.switches);
+  rememberSwitches(env, stored); // this isolate sees the change at once; the others within the TTL
+  for (const key of Array.isArray(r.body.changed) ? r.body.changed : []) {
+    if (!Object.hasOwn(SWITCHES, key)) continue;
+    const isOnNow = FLAGS.includes(key) ? stored[key] === true : stored[key].length > 0;
+    slog.log('kill_switch', 'STORED_' + SWITCHES[key].replace('ATLAS_', '') + (isOnNow ? '_ON' : '_OFF'), 200); // names and on/off only, never a value
+  }
+  return respond(view(env, stored, Number.isFinite(r.body.at) ? r.body.at : null));
 }

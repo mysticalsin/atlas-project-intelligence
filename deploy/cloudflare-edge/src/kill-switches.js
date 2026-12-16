@@ -11,6 +11,7 @@
 //                           teams, graph, crm (every CRM connector), or one connector (dynamics, salesforce, hubspot, odoo, rest). Auth targets (entra, teams-openid) ignore it
 //   ATLAS_INBOUND_OFF=1     the bearer-secret integrations (triggers, DNA push, Teams bot and tab) answer 503 before any secret is checked
 const on = v => /^(1|true|on|yes)$/i.test(String(v ?? '').trim());
+export const isOn = on; // ATL-46: the admin switch view reads the environment's own flags
 export const readOnly = env => on(env?.ATLAS_READ_ONLY);
 export const aiOff = env => on(env?.ATLAS_AI_OFF);
 // X1 (red M2): the ONE guard every model or third-party client consults before anything leaves the Worker (TypeSafe JEV ranker, rating, classify, ask and bid rankers, Hindsight
