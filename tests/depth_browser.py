@@ -4,7 +4,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 R=Path(__file__).resolve().parents[1];sys.path.insert(0,str(R/'tests'))
 from page_harness import standalone_html
-HTML=(R/'ATLAS_Project_Intelligence.html').read_text();checks=[];errors=[]
+HTML=(R/'ATLAS_Voice.html').read_text();checks=[];errors=[]
 def check(n,v):
  checks.append({'name':n,'passed':bool(v)});print(('PASS ' if v else 'FAIL ')+n,flush=True)
  if not v:raise AssertionError(n)

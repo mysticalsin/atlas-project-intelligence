@@ -15,7 +15,7 @@ def load(context,adapter=False,reduced=False):
  p=context.new_page();p.set_default_timeout(5000);p.set_viewport_size({'width':1440,'height':1000})
  p.on('pageerror',lambda e:ERRORS.append(str(e)))
  if reduced:p.emulate_media(reduced_motion='reduce')
- h=(ROOT/'ATLAS_Voice_Studio.html').read_text()
+ h=(ROOT/'ATLAS_Voice.html').read_text()
  if adapter:
   h=h.replace("new URL('/api/voice',location.href)","new URL('/api/voice','http://localhost:8080')").replace("if(!['http:','https:'].includes(location.protocol))",'if(false)')
   h=re.sub(r'<meta content="[^"]*" http-equiv="Content-Security-Policy"/>','',h,count=1)
@@ -166,7 +166,7 @@ with sync_playwright() as pw:
   reduced=load(context,reduced=True);frames=reduced.evaluate('AtlasOrbUI.inspect().frames');reduced.wait_for_timeout(200)
   check('System reduced-motion avoids continuous drawing',reduced.evaluate('AtlasOrbUI.inspect().frames')==frames)
   reduced.locator('#studioAppearance').click();check('Reduced-motion control is honest',reduced.locator('#orbMotion').is_disabled())
-  h=(ROOT/'ATLAS_Voice_Studio.html').read_text()
+  h=(ROOT/'ATLAS_Voice.html').read_text()
   check('No browser read-aloud or recognition masquerades as NVIDIA','speechSynthesis' not in h and 'SpeechRecognition' not in h)
   check('Self-contained render has no external script/font downloads','<script src=' not in h and 'font/woff' not in h)
   check('No JavaScript runtime errors',not ERRORS)

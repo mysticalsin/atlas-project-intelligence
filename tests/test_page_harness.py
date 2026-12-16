@@ -26,7 +26,7 @@ def script_hash(body):
 
 
 def test_protocol_rewrite_keeps_a_hash_csp_with_no_unsafe_inline():
-    html = standalone_html((ROOT / 'ATLAS_Project_Intelligence.html').read_text())
+    html = standalone_html((ROOT / 'ATLAS_Voice.html').read_text())
     assert PROTOCOL_GUARD not in html
     meta = re.search(r'<meta content="([^"]*)" http-equiv="Content-Security-Policy"/>', html).group(1)
     src = re.search(r'script-src ([^;]*)', meta).group(1)

@@ -68,7 +68,7 @@ def boot(role):
 
 
 def measure(repo: Path) -> list[dict]:
-    html = (repo / 'ATLAS_Project_Intelligence.html').read_text(encoding='utf-8')
+    html = (repo / 'ATLAS_Voice.html').read_text(encoding='utf-8')
     rows = []
 
     def route_for(role):

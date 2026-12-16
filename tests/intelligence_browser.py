@@ -2,7 +2,7 @@
 from pathlib import Path
 import json,os,shutil,tempfile
 from playwright.sync_api import sync_playwright
-ROOT=Path(__file__).resolve().parents[1];HTML=(ROOT/'ATLAS_Intelligence.html').read_text();checks=[];errors=[]
+ROOT=Path(__file__).resolve().parents[1];HTML=(ROOT/'ATLAS_Voice.html').read_text();checks=[];errors=[]
 def check(name,v):
  checks.append({'name':name,'passed':bool(v)});print(('PASS ' if v else 'FAIL ')+name)
  if not v:raise AssertionError(name)

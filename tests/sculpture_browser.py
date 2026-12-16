@@ -3,7 +3,7 @@ from pathlib import Path
 import json,hashlib,os,re,shutil
 from playwright.sync_api import sync_playwright
 ROOT=Path(__file__).resolve().parents[1]
-HTML=(ROOT/'ATLAS_Voice_Studio.html').read_text()
+HTML=(ROOT/'ATLAS_Voice.html').read_text()
 checks=[];errors=[];requests=[]
 def check(n,v):
  checks.append({'name':n,'passed':bool(v)});print(('PASS ' if v else 'FAIL ')+n,flush=True)
