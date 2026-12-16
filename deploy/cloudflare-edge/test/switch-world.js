@@ -1,5 +1,6 @@
 // ATL-46 test world: the real operator store (Library + libraryRoutes) behind a fake Durable Object namespace, so a switch set through the store's own word is what the
 // Worker, the cron and the Durable Objects read back. `setStored(patch)` writes it exactly as the admin route does (system word, hash-chained). No network, no Cloudflare resource.
+import { resetSwitchCache } from '../src/switches.js';
 import { Library } from './hold.js';
 import { memorySql } from './sqlite.js';
 import { libraryRoutes } from '../src/library-routes.js';
@@ -12,6 +13,7 @@ export const BY = 'abcdef0123456789abcdef0123456789';
 export const SYS = (tenant = TID) => ({ 'x-atlas-user': 'kill-switches', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': tenant, 'x-atlas-tenant-enforced': '1', 'content-type': 'application/json' });
 
 export function world(extra = {}) {
+  resetSwitchCache(); // a new world is a new isolate: nothing cached from the last one
   const stores = new Map(), stFor = n => stores.get(n) || stores.set(n, new FakeStorage()).get(n);
   const libs = new Map(), libFor = n => libs.get(n) || libs.set(n, new Library(memorySql(), { auditKey: 'synthetic-log-salt' })).get(n);
   const itv = ns(async (r, name) => (new URL(r.url).pathname === '/api/limit' ? limitRoute(r, stFor(name)) : new Response('{}')));

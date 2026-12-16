@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handle, scheduled } from '../src/app.js';
-import { tuning, SWITCH_TTL_MS } from '../src/switches.js';
+import { tuning, SWITCH_TTL_MS, resetSwitchCache } from '../src/switches.js';
 import { world, as, setupNet, TID, ORIGIN } from './switch-world.js';
 
 const reset = () => { tuning.now = () => Date.now(); tuning.ttlMs = SWITCH_TTL_MS; tuning.timeoutMs = 1000; tuning.retryMs = 5000; };
@@ -141,7 +141,7 @@ const stub = (inner, stored) => ({ requests: inner.requests, idFromName: inner.i
 
 test('SCIM: a stored inbound-off answers 503 before the bearer check, like the env switch; with nothing stored the door works', async () => {
   const SCIM_TOKEN = 'scim-test-token-0123456789-abcdefghijklmnop-not-real', lib = await hexLibrary();
-  const mkEnv = stored => { const env = directEnv({ IDENTITY_SOURCE: 'entra', SCIM_ENABLED: '1', SCIM_TOKEN, SCIM_TENANT: ETID, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
+  const mkEnv = stored => { resetSwitchCache(); const env = directEnv({ IDENTITY_SOURCE: 'entra', SCIM_ENABLED: '1', SCIM_TOKEN, SCIM_TENANT: ETID, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
   const call = (env, token) => run(new Request(EORIGIN + '/scim/v2/ServiceProviderConfig', { headers: token ? { authorization: 'Bearer ' + token } : {} }), env, mkDeps(network({ keys: [APIKEY] })));
   for (const token of [SCIM_TOKEN, 'wrong', null]) { const r = await call(mkEnv({ inbound_off: true }), token); assert.equal(r.status, 503, String(token)); }
   assert.equal((await call(mkEnv({}), SCIM_TOKEN)).status, 200, 'control');
@@ -151,7 +151,7 @@ test('SCIM: a stored inbound-off answers 503 before the bearer check, like the e
 test('bearer read API and MCP: a stored blocked subject is refused 403 on the bearer path; another caller is not', async () => {
   const lib = await hexLibrary(), key = await crypto.subtle.importKey('raw', new TextEncoder().encode('synthetic-log-salt'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   const subj = Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ETID}:${EOID}`))).toString('hex').slice(0, 32);
-  const mkEnv = stored => { const env = directEnv({ IDENTITY_SOURCE: 'entra', ENTRA_CLIENT_SECRET: undefined, SESSION_SECRET: undefined, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
+  const mkEnv = stored => { resetSwitchCache(); const env = directEnv({ IDENTITY_SOURCE: 'entra', ENTRA_CLIENT_SECRET: undefined, SESSION_SECRET: undefined, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
   const api = (token, path = '/api/v1/stories') => run(new Request(EORIGIN + path, { headers: { authorization: 'Bearer ' + token } }), mkEnv({ blocked_subs: [subj.slice(0, 16)] }), mkDeps(network({ keys: [APIKEY] })));
   assert.equal((await api(await delegated())).status, 403);
   assert.equal((await api(await appToken())).status, 200, 'another caller is not affected');

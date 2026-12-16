@@ -55,7 +55,7 @@ export class Interview extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.env = liveEnv(env); this.slot = new SessionSlot(); this.hs = hindsight(this.env); }
 
   async fetch(request) {
-    await loadSwitches(this.env);
+    await loadSwitches(this.env, { waitUntil: p => this.ctx.waitUntil(p) });
     const url = new URL(request.url);
     if (url.pathname === '/api/limit') return limitRoute(request, this.ctx.storage);
     if (url.pathname === '/api/consent' && request.method === 'POST') {
@@ -166,7 +166,7 @@ export class LibraryStore extends DurableObject {
   // ATL-113: every request lands in the in-memory ring (duration, rows read); a sampled one (TELEMETRY_SAMPLE, default 1%) also writes one metric line.
   async fetch(request) {
     const t0 = Date.now(); this.meter.statements = 0; this.meter.rows = 0;
-    await loadSwitches(this.env, { local: this.switchLocal });
+    await loadSwitches(this.env, { local: this.switchLocal, waitUntil: p => this.ctx.waitUntil(p) });
     maybeRegister(this.env, request, this.regMemo, p => this.ctx.waitUntil(p)); // ATL-107: tenant routing only; once a day per object; best effort
     try { return await libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage, abort: () => this.ctx.abort('ATL-112 point-in-time restore') }); }
     finally {

@@ -4,13 +4,14 @@ import { Interview, LibraryStore, world as doWorld, fakeLibrary, settle } from '
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aiOff, readOnly, egressOffNames, blockedSubject } from '../src/kill-switches.js';
-import { tuning, SWITCH_TTL_MS, normalizeSwitches } from '../src/switches.js';
+import { tuning, SWITCH_TTL_MS, normalizeSwitches, resetSwitchCache } from '../src/switches.js';
 import { SWITCH_PATH, isSwitchRead } from './switch-skip.js';
 
 const TID = 'aaaaaaaa-0000-4000-8000-000000000001';
 const reset = () => { tuning.now = () => Date.now(); tuning.ttlMs = SWITCH_TTL_MS; tuning.timeoutMs = 1000; tuning.retryMs = 5000; };
 // A library whose kill-switch GET answers `state.stored`; everything else is the harness library.
 function switchedLibrary(state) {
+  resetSwitchCache();
   const lib = fakeLibrary(), inner = lib.env.get();
   const fetch = async r => (isSwitchRead(r) ? new Response(JSON.stringify({ switches: state.stored }), { headers: { 'content-type': 'application/json' } }) : inner.fetch(r));
   return { ...lib, env: { idFromName: n => n, get: () => ({ fetch }) } };
@@ -42,7 +43,9 @@ test('Interview object: a new connect reads the store first; an env switch that 
     await w.connect(); await w.settle();
     assert.equal(aiOff(w.io.env), true, 'read at the connect, before the session was built'); assert.equal(readOnly(w.io.env), true);
     state.stored = {}; c.t += SWITCH_TTL_MS;
-    await w.io.fetch(new Request('https://atlas.internal/api/limit', { method: 'POST', body: '{}' }));
+    const limit = () => w.io.fetch(new Request('https://atlas.internal/api/limit', { method: 'POST', body: '{}' }));
+    await limit(); assert.equal(aiOff(w.io.env), true, 'a stale value answers at once; the refresh runs in the background');
+    await w.settle(); await limit();
     assert.equal(aiOff(w.io.env), false, 'cleared in storage'); assert.equal(readOnly(w.io.env), true, 'env on is never turned off');
   } finally { console.log = prev; reset(); }
 });
@@ -50,6 +53,7 @@ test('Interview object: a new connect reads the store first; an env switch that 
 // ---- LibraryStore ----
 const hex64 = n => Buffer.from(String(n).padEnd(32, '.')).toString('hex').slice(0, 64);
 async function storeWorld({ self, stored, extraEnv = {} }) {
+  resetSwitchCache();
   const { memorySql } = await import('./sqlite.js'); const sql = memorySql();
   const reads = [];
   const stub = { fetch: async r => { reads.push(new URL(r.url).pathname); return new Response(JSON.stringify({ switches: stored }), { headers: { 'content-type': 'application/json' } }); } };

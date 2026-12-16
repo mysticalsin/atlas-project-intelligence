@@ -268,7 +268,7 @@ async function viaStore(stub, request) {
 }
 // flagsOf: the bootstrap feature flags (tests pass flags with D1 approved to exercise /api/transcribe before it flips).
 export async function handle(request, env, page, opts = {}) {
-  env = await switchedEnv(env); // ATL-46: env OR the stored kill switches, read once per TTL per isolate; every check below sees the effective values
+  env = await switchedEnv(env, { waitUntil: opts.waitUntil }); // ATL-46: env OR the stored kill switches, read once per TTL per isolate (a stale value answers at once, the refresh runs in waitUntil); every check below sees the effective values
   const slog = opts.log ? requestLog(request, env, opts.log) : noopLog;
   if (opts.log) await announceFlags(env, securityFlags(env), opts.log);
   try { return secure(await route(request, env, page, { waitUntil: opts.waitUntil || (p => p), flagsOf: opts.flagsOf || flags, slog, entra: opts.entra || DEFAULT_DEPS, livePair: opts.livePair })); }
@@ -831,7 +831,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
         if (bucket) { const limited = await spend(bucket, max); if (limited) return limited; }
         return { subject: subjectKey, identity: { user: libraryUser, tenant, tenantEnforced: tenantFlag === '1' } };
       };
-      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, refresh: () => loadSwitches(env), consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
+      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, refresh: () => loadSwitches(env, { wait: true }), consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
     }
     // ATL-130 END
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's
@@ -996,7 +996,7 @@ async function storedSpokenAsk(env, { libraryUser, role, mail, tenant, tenantFla
 // Daily cron (worker.js delegates here so Node tests cover it): references not updated for six months get an
 // update invitation for their owner, plus the feature modules' daily housekeeping. Nothing is ever sent.
 export async function scheduled(controller, env, ctx) {
-  env = await switchedEnv(env); // ATL-46: the cron honours stored read-only mode the same way a request does
+  env = await switchedEnv(env, { waitUntil: p => ctx?.waitUntil?.(p) }); // ATL-46: the cron honours stored read-only mode the same way a request does
   if (!env.LIBRARY || productionDemoConflict(env) || rejectUnkeyedAudit(env)) return;
   let routing;
   try { routing = libraryRouting(env); } catch (e) { await secEvent(env, 'internal_error', { reason: 'CONFIG:LIBRARY_ROUTING', status: 503 }); return; } // ATL-107: a bad routing value runs nothing

@@ -6,7 +6,7 @@
 // LibraryStore side (system word `kill-switches`, kept in the operator tenant's store next to the AI key vault and read only by the Worker).
 import { TENANT_ID, tenantEnforced, productionDemoConflict } from './authz.js';
 import { auditKey } from './audit-chain.js';
-import { libraryStub, libraryObjectId } from './library-stub.js';
+import { libraryStub, libraryObjectId, libraryRouting } from './library-stub.js';
 import { secEvent } from './security-log.js';
 import { SWITCHES, effectiveValue, isOn } from './kill-switches.js';
 import { TARGETS } from './egress.js';
@@ -32,14 +32,26 @@ export function normalizeSwitches(raw) {
 }
 
 // ---- the per-isolate cache --------------------------------------------------------------------------------------------------
-// One cache per LIBRARY binding object (the same object for the life of an isolate), so two test environments never share one. stored: the last good value;
-// at: when it was last settled (success or failure); inflight: the read in progress, shared by concurrent callers; failed: a failure was already logged.
-const caches = new WeakMap();
+// One module-level cache per isolate, keyed by a string: the operator tenant that holds the store and the library routing mode. Two env objects with the same configuration
+// (a Durable Object's env, a request's env, a spread copy) share one entry, so one isolate makes one read per TTL however many objects it hosts.
+// Entry: stored: the last good value; has: a value was ever read or written here; at: when it last settled (success or failure); waitMs: how long that settlement holds;
+// inflight: the read in progress, shared by every caller; logged: a failure was already logged; gen: counts local writes, so an older read never overwrites a newer write.
+const root = new Map();
+let active = root;
+// Test seam: a second isolate is a second map. Production never calls these.
+export const createIsolate = () => new Map();
+export async function inIsolate(iso, fn) { const prev = active; active = iso; try { return await fn(); } finally { active = prev; } }
+export function resetSwitchCache() { root.clear(); active.clear(); }
+const keyOf = env => {
+  const tenant = storeTenant(env);
+  if (tenant === null || !env?.LIBRARY) return null;
+  try { return tenant + '|' + libraryRouting(env); } catch { return null; }
+};
 const stateOf = env => {
-  const key = env?.LIBRARY;
-  if (!key || (typeof key !== 'object' && typeof key !== 'function')) return null;
-  let c = caches.get(key);
-  if (!c) caches.set(key, c = { stored: EMPTY_SWITCHES, at: null, inflight: null, logged: false, wait: 0 });
+  const key = keyOf(env);
+  if (key === null) return null;
+  let c = active.get(key);
+  if (!c) active.set(key, c = { stored: EMPTY_SWITCHES, has: false, at: null, inflight: null, logged: false, waitMs: 0, gen: 0 });
   return c;
 };
 // A deployment that refuses every request anyway (production with no LOG_SALT, or production with a demo identity switch) opens no store for this either.
@@ -71,24 +83,20 @@ async function readOnce(env, local) {
   if (typeof local === 'function') return normalizeSwitches(await local());
   const r = await storeCall(env, 'GET');
   if (!r.ok) throw new Error('store ' + r.status);
-  return normalizeSwitches(r.body.switches);
+  const sw = r.body.switches;
+  if (!sw || typeof sw !== 'object' || Array.isArray(sw)) throw new Error('store answered without switches'); // an answer with no switches is a failure, never "all off"
+  return normalizeSwitches(sw);
 }
-
-// The stored switches for this isolate: from the cache inside the TTL, else one bounded read. Never throws and never fails a request: on a failed read the last known value
-// stays (fail-static), or env only when there is none, and one `SWITCH_STORE_UNAVAILABLE` line is written per isolate. `local`: the operator store itself passes a reader of
-// its own table (a store must not call its own stub).
-export async function loadSwitches(env, { local } = {}) {
-  const c = stateOf(env);
-  if (!c || storeTenant(env) === null || misconfigured(env)) return EMPTY_SWITCHES;
-  const t = tuning.now();
-  if (c.at !== null && t - c.at < c.wait) return c.stored;
-  if (c.inflight) return c.inflight;
+// One read, shared by every caller. A failure keeps the last good value (fail-static) and logs one line; a read that began before a local write does not overwrite it.
+function refresh(env, c, local) {
+  const gen = c.gen;
   c.inflight = (async () => {
     try {
-      c.stored = await withTimeout(readOnce(env, local), tuning.timeoutMs);
-      c.wait = tuning.ttlMs; c.logged = false;
+      const v = await withTimeout(readOnce(env, local), tuning.timeoutMs);
+      if (c.gen === gen) { c.stored = v; c.has = true; }
+      c.waitMs = tuning.ttlMs; c.logged = false;
     } catch {
-      c.wait = tuning.retryMs;
+      c.waitMs = tuning.retryMs;
       if (!c.logged) { c.logged = true; try { await secEvent(env, 'internal_error', { reason: 'SWITCH_STORE_UNAVAILABLE', status: 503 }); } catch { /* a log never breaks a request */ } }
     }
     c.at = tuning.now();
@@ -96,17 +104,34 @@ export async function loadSwitches(env, { local } = {}) {
   })().finally(() => { c.inflight = null; });
   return c.inflight;
 }
+
+// The stored switches for this isolate. Inside the TTL: the cache. Past it with a value in hand: that value answers at once and one background read refreshes it (handed to
+// waitUntil when the caller has one), so the hot path never waits for the store. Only an isolate with no value yet (cold) waits, bounded by tuning.timeoutMs. Never throws:
+// on a failed read the last known value stays, or env only when there is none, and one `SWITCH_STORE_UNAVAILABLE` line is written per isolate.
+// `local`: the operator store itself passes a reader of its own table (a store must not call its own stub); that read is in-process, so it waits.
+// `wait`: wait for the refresh even when a value is cached (tests).
+export async function loadSwitches(env, { local, waitUntil, wait } = {}) {
+  const c = stateOf(env);
+  if (!c || misconfigured(env)) return EMPTY_SWITCHES;
+  if (c.at !== null && tuning.now() - c.at < c.waitMs) return c.stored;
+  const blocking = wait === true || !c.has || typeof local === 'function';
+  if (c.inflight) return blocking ? c.inflight : c.stored;
+  const p = refresh(env, c, local);
+  if (blocking) return p;
+  if (typeof waitUntil === 'function') { try { waitUntil(p); } catch { /* no execution context */ } }
+  return c.stored;
+}
 // True when the next loadSwitches would read the store (the cache is older than its TTL and no read is running). A long-lived object with no requests of its own (a running
 // interview) asks this on each browser frame, so it only starts a background refresh when one is due.
 export function switchesStale(env) {
   const c = stateOf(env);
-  return !!c && storeTenant(env) !== null && !misconfigured(env) && !c.inflight && (c.at === null || tuning.now() - c.at >= c.wait);
+  return !!c && !misconfigured(env) && !c.inflight && (c.at === null || tuning.now() - c.at >= c.waitMs);
 }
 // An admin write was accepted by this isolate: it sees the new value at once and the cache restarts its TTL from now.
 export function rememberSwitches(env, stored) {
   const c = stateOf(env);
   if (!c) return;
-  c.stored = normalizeSwitches(stored); c.at = tuning.now(); c.wait = tuning.ttlMs; c.logged = false;
+  c.stored = normalizeSwitches(stored); c.has = true; c.gen += 1; c.at = tuning.now(); c.waitMs = tuning.ttlMs; c.logged = false;
 }
 
 // ---- the effective env ------------------------------------------------------------------------------------------------------
@@ -126,7 +151,7 @@ export function liveEnv(env) {
 // The environment as the deployment set it, with no stored value merged in (what the admin view calls `env`).
 const rawEnv = env => (env && env[LIVE]) || env;
 export async function switchedEnv(env, opts) {
-  await loadSwitches(env, opts);
+  await loadSwitches(env, opts); // opts.waitUntil: the Worker's ctx.waitUntil, for the background refresh
   return liveEnv(env);
 }
 
@@ -143,10 +168,12 @@ export function ensure(lib) {
   ensured.add(lib);
 }
 // null when nothing was ever stored.
-function readRow(lib, tenant) {
+// strict: a corrupt row is a 500 for a read (the loader keeps its last good value), never "all off". The set path passes strict false and merges onto an empty value.
+function readRow(lib, tenant, strict = true) {
   const row = lib.rows('SELECT value, updated_at FROM kill_switches WHERE tenant = ?', tenant)[0];
   if (!row) return null;
   let v = null; try { v = JSON.parse(row.value); } catch { v = null; }
+  if (strict && (!v || typeof v !== 'object' || Array.isArray(v))) throw fail(500, 'The stored kill switches are unreadable.');
   return { switches: normalizeSwitches(v), updated_at: row.updated_at };
 }
 // The operator store reading its own table (loadSwitches `local`): the table may not exist yet, which is all off.
@@ -195,13 +222,13 @@ export async function store({ lib, user, method, parts, body, env }) {
   const patch = validPatch(b.patch), at = Date.parse(lib.now()) || Date.now();
   let changed = [];
   lib.recorded(() => {
-    const old = readRow(lib, tenant)?.switches || EMPTY_SWITCHES, next = { ...old, ...patch };
+    const old = readRow(lib, tenant, false)?.switches || EMPTY_SWITCHES, next = { ...old, ...patch };
     changed = Object.keys(patch).filter(k => (FLAGS.includes(k) ? old[k] !== next[k] : !sameList(old[k], next[k])));
     if (!changed.length) return;
     lib.exec('INSERT OR REPLACE INTO kill_switches (tenant, value, updated_at) VALUES (?, ?, ?)', tenant, JSON.stringify(normalizeSwitches(next)), at);
     lib.log('kill-switches', by, 'kill switch changed', changed.map(k => FLAGS.includes(k) ? `${k} ${onOff(old[k])}->${onOff(next[k])}` : `${k} ${old[k].length}->${next[k].length}`).join('; '));
   });
-  return { body: { stored: true, changed, at, switches: readRow(lib, tenant)?.switches || EMPTY_SWITCHES } };
+  return { body: { stored: true, changed, at, switches: readRow(lib, tenant, false)?.switches || EMPTY_SWITCHES } };
 }
 
 // ---- the admin routes (Worker): GET and PUT /api/admin/switches ---------------------------------------------------------------
