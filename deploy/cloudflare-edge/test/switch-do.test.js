@@ -16,18 +16,19 @@ function switchedLibrary(state) {
   return { ...lib, env: { idFromName: n => n, get: () => ({ fetch }) } };
 }
 
-test('Interview object: a stored switch reaches the session that is already running, with no deploy and no new connection', async () => {
+test('Interview object: a stored switch reaches the session that is already running, with no deploy and no new connection (the next browser frame refreshes the cache)', async () => {
   const c = { t: 9_000_000 }; tuning.now = () => c.t;
   const state = { stored: {} };
   try {
     const w = doWorld({ library: switchedLibrary(state), extraEnv: { ATLAS_SYSTEM_TENANT: TID } });
-    await w.connect(); await w.settle();
+    const res = await w.connect(); await w.settle();
     const s = w.session(); assert.ok(s, 'a session is running');
     assert.equal(aiOff(w.io.env), false);
     await assert.rejects(() => s.ai.embed('x'), e => e.code !== 'AI_OFF', 'control: the adapter is not switched off (it fails for want of a model binding, not for the switch)');
     state.stored = { ai_off: true, read_only: true, egress_off: ['hindsight'], blocked_subs: ['abcdef0123456789'] };
     c.t += SWITCH_TTL_MS;
-    const r = await w.io.fetch(new Request('https://atlas.internal/api/limit', { method: 'POST', body: '{}' })); void r; // any later request of this object refreshes the cache
+    // A running interview makes no HTTP request of its own: the next frame from the browser finds the cache stale and refreshes it (in the background, never blocking the frame).
+    res.webSocket.peer.fire('message', { data: '{"type":"noop"}' }); await w.settle();
     assert.equal(aiOff(w.io.env), true); assert.equal(readOnly(w.io.env), true);
     assert.deepEqual([...egressOffNames(w.io.env)], ['hindsight']); assert.equal(blockedSubject(w.io.env, 'abcdef0123456789'), true);
     await assert.rejects(() => s.ai.embed('x'), e => e.code === 'AI_OFF' && e.status === 503, 'the running session\'s model adapter now refuses');

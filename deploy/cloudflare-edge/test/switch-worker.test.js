@@ -132,3 +132,29 @@ test('scheduled: a stored read-only switch makes the daily cron verify the chain
   const waits = []; await scheduled({}, { ...w.env, LIBRARY: { idFromName: lib.idFromName, get: name => ({ fetch: async r => { const p = new URL(r.url).pathname; if (p !== '/api/library/kill-switches') seen.push(p); return lib.get(name).fetch(r); } }) } }, { waitUntil: p => waits.push(p) });
   await Promise.all(waits); assert.deepEqual(seen, ['/api/library/scan-stale'], 'control: no switch, the normal scan');
 });
+
+// ---- the two Worker doors that do not go through the browser session: SCIM and the bearer read API ----
+import { KEY as APIKEY, delegated, appToken } from './api-helpers.js';
+import { TID as ETID, OID as EOID, ORIGIN as EORIGIN, directEnv, network, mkDeps, run, hexLibrary, libraryNamespace } from './wire-helpers.js';
+import { isSwitchRead } from './switch-skip.js';
+const stub = (inner, stored) => ({ requests: inner.requests, idFromName: inner.idFromName, get: name => ({ fetch: r => (isSwitchRead(r) ? new Response(JSON.stringify({ switches: stored }), { headers: { 'content-type': 'application/json' } }) : inner.get(name).fetch(r)) }) });
+
+test('SCIM: a stored inbound-off answers 503 before the bearer check, like the env switch; with nothing stored the door works', async () => {
+  const SCIM_TOKEN = 'scim-test-token-0123456789-abcdefghijklmnop-not-real', lib = await hexLibrary();
+  const mkEnv = stored => { const env = directEnv({ IDENTITY_SOURCE: 'entra', SCIM_ENABLED: '1', SCIM_TOKEN, SCIM_TENANT: ETID, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
+  const call = (env, token) => run(new Request(EORIGIN + '/scim/v2/ServiceProviderConfig', { headers: token ? { authorization: 'Bearer ' + token } : {} }), env, mkDeps(network({ keys: [APIKEY] })));
+  for (const token of [SCIM_TOKEN, 'wrong', null]) { const r = await call(mkEnv({ inbound_off: true }), token); assert.equal(r.status, 503, String(token)); }
+  assert.equal((await call(mkEnv({}), SCIM_TOKEN)).status, 200, 'control');
+  assert.equal((await call(mkEnv({}), 'wrong')).status, 401, 'control: the bearer check still runs when nothing is stored');
+});
+
+test('bearer read API and MCP: a stored blocked subject is refused 403 on the bearer path; another caller is not', async () => {
+  const lib = await hexLibrary(), key = await crypto.subtle.importKey('raw', new TextEncoder().encode('synthetic-log-salt'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const subj = Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${ETID}:${EOID}`))).toString('hex').slice(0, 32);
+  const mkEnv = stored => { const env = directEnv({ IDENTITY_SOURCE: 'entra', ENTRA_CLIENT_SECRET: undefined, SESSION_SECRET: undefined, ATLAS_SYSTEM_TENANT: ETID }); env.LIBRARY = stub(libraryNamespace(lib, env), stored); return env; };
+  const api = (token, path = '/api/v1/stories') => run(new Request(EORIGIN + path, { headers: { authorization: 'Bearer ' + token } }), mkEnv({ blocked_subs: [subj.slice(0, 16)] }), mkDeps(network({ keys: [APIKEY] })));
+  assert.equal((await api(await delegated())).status, 403);
+  assert.equal((await api(await appToken())).status, 200, 'another caller is not affected');
+  const ctl = await run(new Request(EORIGIN + '/api/v1/stories', { headers: { authorization: 'Bearer ' + await delegated() } }), mkEnv({}), mkDeps(network({ keys: [APIKEY] })));
+  assert.equal(ctl.status, 200, 'control: nothing stored');
+});

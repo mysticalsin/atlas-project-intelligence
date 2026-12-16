@@ -25,7 +25,7 @@ import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.j
 import { routeTemplate } from './security-log.js';
 import { maybeRegister } from './tenant-registry.js';
 import { lockoutWatch } from './scim.js';
-import { liveEnv, loadSwitches, operatorLocal } from './switches.js';
+import { liveEnv, loadSwitches, switchesStale, operatorLocal } from './switches.js';
 import { BLOCKED_MESSAGE } from './kill-switches.js';
 import { secEvent } from './security-log.js';
 export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
@@ -135,6 +135,7 @@ export class Interview extends DurableObject {
       slog: { log: (event, reason, status) => this.ctx.waitUntil(secEvent(this.env, event, { reason, status }).catch(() => {})) } });
     server.addEventListener('message', e => {
       const check = watch.poke(); if (check) this.ctx.waitUntil(check);
+      if (switchesStale(this.env)) this.ctx.waitUntil(loadSwitches(this.env)); // ATL-46: a running interview has no request of its own; a frame refreshes a stale switch cache in the background
       try {
         if (typeof e.data === 'string') session.onText(e.data);
         else session.onBinary(new Uint8Array(e.data));

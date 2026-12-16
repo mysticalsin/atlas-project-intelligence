@@ -96,6 +96,12 @@ export async function loadSwitches(env, { local } = {}) {
   })().finally(() => { c.inflight = null; });
   return c.inflight;
 }
+// True when the next loadSwitches would read the store (the cache is older than its TTL and no read is running). A long-lived object with no requests of its own (a running
+// interview) asks this on each browser frame, so it only starts a background refresh when one is due.
+export function switchesStale(env) {
+  const c = stateOf(env);
+  return !!c && storeTenant(env) !== null && !misconfigured(env) && !c.inflight && (c.at === null || tuning.now() - c.at >= c.wait);
+}
 // An admin write was accepted by this isolate: it sees the new value at once and the cache restarts its TTL from now.
 export function rememberSwitches(env, stored) {
   const c = stateOf(env);
