@@ -44,6 +44,7 @@ export const PLAN = Object.freeze([
   // pseudonyms of this tenant's profiles (migration_subjects, built first).
   { table: 'privacy_flags', cols: ['subject', 'restricted', 'object_scoring', 'object_matching', 'object_memory', 'updated_at'], scope: "lower(subject) LIKE ? || ':%'", kind: 'subject', by: 'subject', page: 200 },
   { table: 'consent_receipts', cols: ['id', 'subject', 'purpose', 'granted', 'notice_version', 'text_sha256', 'at', 'channel'], scope: 'subject IN (SELECT subject_hash FROM migration_subjects WHERE tenant = ?)', kind: 'subject', by: 'subject', page: 200, appendOnly: 'id' },
+  { table: 'outbox', cols: ['id', 'tenant', 'record_id', 'revision', 'target', 'op', 'payload_hash', 'idempotency_key', 'status', 'attempts', 'next_at', 'last_error', 'created_at', 'delivered_at'], scope: T, kind: 'col', by: 'tenant', page: 100 }, // ATL-20: pending rows and history move with the stories; keys are unique, so a receiver dedupes the move
   { table: 'interaction_drafts', cols: ['id', 'base_version', 'data', 'hash', 'author', 'tenant', 'created_at', 'updated_at', 'eval', 'eval_hash', 'status'], scope: T, kind: 'col', by: 'tenant', page: 20 },
   // The studio configuration is platform wide (one active version, versions are immutable and numbered once). The tenant gets the active version and any
   // version one of its drafts is based on; nothing else, so another tenant's authors and notes never travel.
@@ -64,7 +65,6 @@ export const NOT_COPIED = Object.freeze({
   vector_outbox: 'Transient queue. Vectors are keyed by story id in the per-tenant Vectorize namespace, which already exists; nothing to copy.',
   vector_state: 'Transient state of the global drain.',
   vector_backfill: 'Re-run, not copied: the tenant object gets a not-ready backfill row, so every story is queued again (a Vectorize upsert of the same id is idempotent). Safe if the index was incomplete.',
-  outbox: 'ATL-20: the approval delivery queue (ids, revision, op, hash, status, a code; no content). NOT carried: a row still pending in the global object is left there, and its story is copied as published without it. Safe today because the only target (spotlight) is blocked until ATL-21. Before a target goes live, drain the global object first or add this table to the plan (follow-up recorded in handoff/decisions/ATL-20-outbox.md).',
   privacy_gate: 'Internal switch of the consent retention sweep.',
   teams_seen: 'Dedupe cache of Teams activity ids with a short life; not tenant scoped; the bot re-dedupes.',
   erasure_log: 'Log of erasures (subject hash, counts) with no tenant column: stays in the global object; new erasures log in the tenant object.',
