@@ -40,7 +40,7 @@ import { DEFAULT_DEPS, authRoutes, configRefusal, directMissing, loginRedirect, 
 import { bearerRoutes, isBearerRoute } from './api-wiring.js';
 import { deprovisionedSubject, scimRoutes, scimOn, scimNeeds, scimTenant, leaverRequest, leaverState, leaverAudit, exportRows, eraseWait, eraseOutcome } from './scim.js';
 import { libraryStub, libraryRouting, registryStub, globalStub, tenantObjectStub, LibraryRoutingError } from './library-stub.js';
-import { switchedEnv } from './switches.js';
+import { switchedEnv, loadSwitches } from './switches.js';
 import { aiProviderRoutes, providerKey, vaultOperator, useLiveTicket } from './ai-keys.js'; // ATL-130
 import { liveRoutes, isLiveRoute } from './ai-live.js'; // ATL-130
 import { egress } from './egress.js'; // ATL-15
@@ -823,7 +823,7 @@ async function route(request, env, page, { waitUntil, flagsOf, slog, entra, live
         if (bucket) { const limited = await spend(bucket, max); if (limited) return limited; }
         return { subject: subjectKey, identity: { user: libraryUser, tenant, tenantEnforced: tenantFlag === '1' } };
       };
-      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
+      return liveRoutes({ env, slog, providerKey, verifyAdmin, waitUntil, refresh: () => loadSwitches(env), consume: (id, exp) => useLiveTicket(env, id, exp), ...(livePair ? { pair: livePair } : {}) })(request);
     }
     // ATL-130 END
     // ATL-113: the scale panel. Admin only, read only, two bounded reads: the voice gate's status op (in-memory counters) and the library's

@@ -6,7 +6,7 @@
 // LibraryStore side (system word `kill-switches`, kept in the operator tenant's store next to the AI key vault and read only by the Worker).
 import { TENANT_ID, tenantEnforced, productionDemoConflict } from './authz.js';
 import { auditKey } from './audit-chain.js';
-import { libraryStub } from './library-stub.js';
+import { libraryStub, libraryObjectId } from './library-stub.js';
 import { secEvent } from './security-log.js';
 import { SWITCHES, effectiveValue } from './kill-switches.js';
 import { fail, obj } from './util.js';
@@ -137,6 +137,22 @@ function readRow(lib, tenant) {
   if (!row) return null;
   let v = null; try { v = JSON.parse(row.value); } catch { v = null; }
   return { switches: normalizeSwitches(v), updated_at: row.updated_at };
+}
+// The operator store reading its own table (loadSwitches `local`): the table may not exist yet, which is all off.
+function localReader(lib, tenant) {
+  return () => {
+    if (!lib.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kill_switches'").length) return EMPTY_SWITCHES;
+    return readRow(lib, tenant)?.switches || EMPTY_SWITCHES;
+  };
+}
+// For a LibraryStore object: its own reader when this object IS the operator store (a store must not call its own stub), else undefined (it reads the operator store
+// through the stub like everyone else). Object ids compare by their string form; any routing fault means "not the operator store".
+export function operatorLocal(ctx, env, lib) {
+  try {
+    const tenant = storeTenant(env);
+    if (tenant === null || !env?.LIBRARY) return undefined;
+    return String(libraryObjectId(env, tenant)) === String(ctx?.id) ? localReader(lib, tenant) : undefined;
+  } catch { return undefined; }
 }
 // A patch is strict: only the six known keys, flags are booleans, lists are arrays of valid entries. Anything else is a 400 and nothing is written.
 export function validPatch(patch) {

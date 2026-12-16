@@ -39,6 +39,10 @@ export function libraryObjectName(env, tenant) {
   throw new LibraryRoutingError(403, 'TENANT_REQUIRED', 'A verified tenant is required.');
 }
 
+// The id (not the stub) of the object a verified tenant's calls go to, so a store object can tell whether it is that object (ATL-46: the operator store reads its own table).
+export function libraryObjectId(env, tenant) {
+  return env.LIBRARY.idFromName(libraryObjectName(env, tenant));
+}
 export function libraryStub(env, tenant) {
   return env.LIBRARY.get(env.LIBRARY.idFromName(libraryObjectName(env, tenant)));
 }

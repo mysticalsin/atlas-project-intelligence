@@ -415,3 +415,22 @@ test('kill switch: ATLAS_AI_OFF turned on during a session ends it with reason a
   assert.deepEqual(q.browser.json().at(-1), { type: 'end', reason: 'ai_off' }, 'browser audio is not forwarded once the switch is on');
   assert.equal(rig({ extra: { aiCheckMs: 10 ** 9 } }).handle.limits.aiCheckMs <= 5000, true, 'a dependency can shorten the check, never lengthen it');
 });
+
+// ATL-46: a stored ATLAS_AI_OFF ends a running session too. The session holds the live env of its isolate; the poll refreshes the isolate cache (deps.refresh) before it looks.
+test('ATL-46: a STORED ai-off set during a session ends it with reason ai_off within the check interval, without any other request arriving', async () => {
+  const { world, TID } = await import('./switch-world.js');
+  const { liveEnv, loadSwitches } = await import('../src/switches.js');
+  const w = world(), base = { ...w.env, ORIGIN, CSRF_SECRET: 'csrf-secret-for-tests-0123456789abcdef' }, live = liveEnv(base);
+  const r = rig({ capMs: 5000, idleMs: 5000, extra: { env: live, aiCheckMs: 10, refresh: () => loadSwitches(base) } });
+  const s = await liveSession(r);
+  s.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) });
+  await wait(30);
+  assert.equal(sess(r).length, 0, 'still live while nothing is stored');
+  const { tuning } = await import('../src/switches.js'); const t0 = tuning.now; tuning.now = () => t0() + 20_000; // the isolate cache is older than its TTL
+  try {
+    await w.setStored({ ai_off: true });
+    await wait(60);
+    assert.deepEqual(s.browser.json().at(-1), { type: 'end', reason: 'ai_off' });
+    assert.equal(sess(r)[0].reason, 'AI_LIVE:AI_OFF'); assert.equal(s.provider.closes.length, 1);
+  } finally { tuning.now = t0; void TID; }
+});

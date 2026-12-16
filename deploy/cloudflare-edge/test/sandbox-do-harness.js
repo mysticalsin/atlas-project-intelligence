@@ -10,7 +10,7 @@ registerHooks({
     return next(spec, ctx);
   },
 });
-export const { Interview } = await import('../src/worker.js');
+export const { Interview, LibraryStore } = await import('../src/worker.js');
 const RealResponse = globalThis.Response, RealRequest = globalThis.Request;
 globalThis.Response = Object.setPrototypeOf(function Response(body, init = {}) {
   return init.status === 101 ? { status: 101, ok: false, webSocket: init.webSocket } : new RealResponse(body, init);
