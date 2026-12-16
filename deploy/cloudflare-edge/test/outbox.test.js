@@ -115,3 +115,21 @@ test('step 2: a store with no targets writes nothing and approval behaves as bef
   assert.equal(w.lib.row(id).status, 'published');
   assert.equal(rowsOf(w.raw).length, 0);
 });
+
+// ---- step 3: the target registry ----
+import { TARGETS as REGISTERED } from '../src/outbox-targets.js';
+
+test('step 3: only spotlight is registered, and its default delivery is blocked until ATL-21', async () => {
+  assert.deepEqual(REGISTERED.map(t => t.name), ['spotlight']);
+  assert.ok(Object.isFrozen(REGISTERED));
+  const out = await REGISTERED[0].deliver({ idempotency_key: 'spotlight:r:1:publish', op: 'publish' }, {});
+  assert.deepEqual(out, { blocked: 'not_configured' });
+});
+test('step 3: a library without injected targets queues for the registered ones', async () => {
+  const raw = memorySql(), clock = { ms: T0 };
+  const lib = new Library(raw, { now: () => new Date(clock.ms).toISOString(), auditKey: KEY });
+  clock.ms += 10000;
+  const id = (await lib.upsert(OWNER, { localId: 'a', reference: ref('Registry story') })).id;
+  lib.setState(lib.row(id), { ...lib.row(id).state, ...APPROVED }, 'rev@mantu.com', 'validated', '');
+  assert.deepEqual(rowsOf(raw).map(r => [r.target, r.op, r.status]), [['spotlight', 'publish', 'pending']]);
+});

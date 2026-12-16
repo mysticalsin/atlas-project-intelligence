@@ -19,6 +19,7 @@ import { sameTenant, TENANT_ID } from './authz.js';
 import { acknowledgeDamage, appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import * as vx from './vectors.js';
 import * as ob from './outbox.js'; // ATL-20
+import { TARGETS as REGISTERED_TARGETS } from './outbox-targets.js';
 import * as cn from './client-names.js';
 import * as tr from './tenant-registry.js';
 import * as mg from './migration-plan.js';
@@ -814,7 +815,7 @@ export class Library {
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
   constructor(sql, { now = defaultNow, newId = () => crypto.randomUUID().replace(/-/g, ''), complete = null, embed = null, readyScore = READY_SCORE, model = '', services = {},
-    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null, outboxTargets = [] } = {}) {
+    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null, outboxTargets = REGISTERED_TARGETS } = {}) {
     if (auditKey == null) throw Object.assign(fail(503, 'LOG_SALT is not set.'), { code: 'LOG_SALT' });
     this.#sql = sql;
     const atomic = typeof transactionSync === 'function' ? transactionSync : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
