@@ -1,12 +1,81 @@
 // ATL-23: Idempotency-Key storage for the two inbound docks (POST /api/triggers and POST /api/directory/push).
 // One row per (tenant, source, key). The row holds a hash of the key, a hash of the request body, a status and a time. It never holds a body,
 // an address, a name or the key itself, so retention is a matter of size, not of privacy. Pure module: library.js takes STATEMENTS from here.
+//
+// Rules (Stripe style):
+//   same key, same body   the stored status and { replayed: true }; the work does not run again
+//   same key, other body  409 IDEMPOTENCY_KEY_REUSED
+//   only success is remembered: a throw or a status of 400 or more releases the claim, so the sender can retry the same key
+// Two ways to run the work, because the two docks differ:
+//   atomic  (trigger): claim, work and settle are one transaction, so a crash leaves neither a key without its work nor work without its key.
+//   staged  (directory push): importPart commits a restage or a refusal and then answers 409, and one outer transaction would undo that. So the
+//           claim is its own write ('processing'), the work follows, and the settle is a third. A duplicate while processing is 409
+//           IDEMPOTENCY_IN_PROGRESS. A claim a crash left behind is taken over after IN_PROGRESS_MS; the push is idempotent on its batch and part.
+import { fail } from './util.js';
+
+export const SOURCES = Object.freeze(['trigger', 'directory']);
+const KEY = /^[\x21-\x7e]{1,200}$/, HEX64 = /^[0-9a-f]{64}$/;
+export const validKey = v => typeof v === 'string' && KEY.test(v);
+export const IN_PROGRESS_MS = 60000;
 export const RETENTION_MS = 7 * 86400000; // a sender that retries for longer than a week is a new request
 export const PRUNE_BATCH = 500; // rows one sweep may delete; the daily job runs again tomorrow
 
 const PRUNE = 'DELETE FROM inbound_keys WHERE rowid IN (SELECT rowid FROM inbound_keys WHERE created_at < ? ORDER BY created_at LIMIT ?)';
+const CLAIM = "INSERT INTO inbound_keys (tenant, source, key, body_hash, status, response_status, created_at) VALUES (?, ?, ?, ?, 'processing', 0, ?)";
+const TAKEOVER = "UPDATE inbound_keys SET created_at = ? WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
+const SETTLE = "UPDATE inbound_keys SET status = 'done', response_status = ? WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
+const RELEASE = "DELETE FROM inbound_keys WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
 // The statements the 'inbound-keys' housekeeping door allows. Nothing here reads or writes any other table.
-export const STATEMENTS = Object.freeze([PRUNE]);
+export const STATEMENTS = Object.freeze([PRUNE, CLAIM, TAKEOVER, SETTLE, RELEASE]);
+
+// The row id of one call: the key and the body are reduced to hashes. null when the key, the body hash or the source is not acceptable.
+export async function identify({ tenant, source, key, bodyHash }) {
+  if (!validKey(key) || !HEX64.test(String(bodyHash)) || !SOURCES.includes(source)) return null;
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+  return { tenant: String(tenant ?? '').toLowerCase(), source, key: [...new Uint8Array(bytes)].map(b => b.toString(16).padStart(2, '0')).join(''), bodyHash };
+}
+
+const refusal = (message, code) => Object.assign(fail(409, message), { code });
+const REPLAY = status => ({ status, body: { replayed: true } });
+const at = id => [id.tenant, id.source, id.key];
+
+// Look the key up and, if it is new (or an abandoned claim), claim it. `write(fn)` opens the door the claim is written through.
+// Returns the stored answer for a replay, otherwise null.
+function claim(lib, id, write) {
+  const now = lib.now();
+  const row = lib.rows('SELECT body_hash, status, response_status, created_at FROM inbound_keys WHERE tenant = ? AND source = ? AND key = ?', ...at(id))[0];
+  if (!row) { write(() => lib.exec(CLAIM, ...at(id), id.bodyHash, now)); return null; }
+  if (row.body_hash !== id.bodyHash) throw refusal('This Idempotency-Key was already used with a different request body.', 'IDEMPOTENCY_KEY_REUSED');
+  if (row.status === 'done') return REPLAY(Number(row.response_status));
+  if (Date.parse(now) - Date.parse(row.created_at) < IN_PROGRESS_MS) throw refusal('A request with this Idempotency-Key is still being processed. Try again shortly.', 'IDEMPOTENCY_IN_PROGRESS');
+  write(() => lib.exec(TAKEOVER, now, ...at(id))); // a crash left it processing: the work starts again
+  return null;
+}
+const keep = out => Number(out?.status) < 400 || out?.status == null; // an error answer is not remembered
+const inDoor = lib => fn => lib.housekeeping('inbound-keys', fn);
+
+// Trigger: one transaction around claim, work and settle. `work` is synchronous and returns { status, body }.
+export function atomic(lib, id, work) {
+  return lib.recorded(() => {
+    const replay = claim(lib, id, fn => fn());
+    if (replay) return replay;
+    const out = work();
+    if (keep(out)) lib.exec(SETTLE, out.status, ...at(id));
+    else lib.exec(RELEASE, ...at(id));
+    return out;
+  });
+}
+
+// Directory push: claim, work, settle as separate writes. `work` may be async and returns { status, body }.
+export async function staged(lib, id, work) {
+  const replay = claim(lib, id, inDoor(lib));
+  if (replay) return replay;
+  let out;
+  try { out = await work(); }
+  catch (e) { try { inDoor(lib)(() => lib.exec(RELEASE, ...at(id))); } catch { /* the original error is the one to report */ } throw e; }
+  inDoor(lib)(() => lib.exec(keep(out) ? SETTLE : RELEASE, ...(keep(out) ? [out?.status ?? 200] : []), ...at(id)));
+  return out;
+}
 
 // Delete up to `limit` keys older than the retention. Returns how many went. Oldest first, so a backlog is worked off in order.
 export function prune(lib, now = lib.now(), limit = PRUNE_BATCH) {
