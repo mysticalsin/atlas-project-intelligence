@@ -1,6 +1,11 @@
 # Build status — continue here
 **Received state:** handoff 12.1 / application v12. The application is not deployed and live providers remain unvalidated.
 
+## 2026-12-15: ATL-20 approval outbox (on `atl-20/outbox`, from c56b5ab3)
+- Built the delivery mechanics only: `outbox` table, rows written in the `setState` transaction, target registry (spotlight blocked), drain on the maintenance alarm, admin counts and replay. Decision note and deviations: `handoff/decisions/ATL-20-outbox.md`. Files: `deploy/cloudflare-edge/src/{outbox,outbox-targets,library,library-routes,maintenance,app,ratelimit,migration-plan}.js`, tests `test/outbox.test.js` and `test/outbox-worker.test.js`, docs `handoff/CODE_MAP.md`, `docs/INTEGRATIONS.md`, `_relay/HANDOFF.md`. No page source touched.
+- Provider verified: nothing. Fakes only, no network. Not claimed: delivery into Spotlight (ATL-21, D6). Blocked: `BLOCKED_EXTERNAL` for the Spotlight contract.
+- Review fixes the same day: sync from edit, merge, erasure hold, tombstone and scrub; unique keys; outbox copied by the tenant migration; tenant-scoped admin views; replay wakes the drain; unknown target dead-lettered; bounded counts. Open: delivered rows are not pruned (see the decision note).
+
 ## 2026-12-09 — merge of ATL-112 and ATL-106 follow-up; restore of the shared object limited to the operator tenant
 - Review finding on ATL-112: in global routing the one object holds every tenant, and any verified admin of any tenant could arm its restore (the dry run only warned). Now `restoreAllowed` in `src/restore.js` refuses the real restore with 403 `RESTORE_SCOPE` (logged `RESTORE_REFUSED`) unless the admin's tenant is `ATLAS_SYSTEM_TENANT`; unset means nobody. The no-Entra local sandbox and tenant routing are unchanged. The dry run returns `allowed`.
 - Fail-first: two new tests in `test/restore-pitr.test.js` failed (2 of 2) before the check, 16 of 16 pass after; `node dev/restore-drill.mjs` 15 of 15.

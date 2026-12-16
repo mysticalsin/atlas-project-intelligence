@@ -67,8 +67,20 @@ async function failed(e, request, url, env, log) {
 export async function libraryRoutes(request, lib, options = {}) {
   const response = await routeLibrary(request, lib, options);
   // ATL-104: a write that succeeded may have queued a vector; push it after the response (one drain at a time, handed to waitUntil).
-  if (request.method !== 'GET' && response.status < 400) lib.wakeVectors?.();
+  if (request.method !== 'GET' && response.status < 400) { lib.wakeVectors?.(); await wakeOutbox(lib, request, options); }
   return response;
+}
+// ATL-20: a committed write that queued an outbox row makes the drain job due now and sets the alarm, so delivery does not wait for the daily cron.
+// Without alarms (Node tests, dev/local-edge.mjs) the full maintenance pass drains it instead. Never fails the request.
+async function wakeOutbox(lib, request, { storage = null, env = {} } = {}) {
+  if (!lib.outboxDirty) return;
+  lib.outboxDirty = false;
+  if (!maintenance.alarmCapable(storage)) return;
+  try {
+    const user = { tenant: request.headers.get('x-atlas-tenant') || '', tenantEnforced: resolveTenantEnforcement(env, request.headers.get('x-atlas-tenant-enforced')) };
+    maintenance.kick(lib, 'outbox-drain', user);
+    await maintenance.ensureAlarm(storage, { at: maintenance.nextDue(lib, env) ?? 0 });
+  } catch { /* the cron and the next alarm still run the job */ }
 }
 async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storage = null, log = line => console.log(line), chat = null, abort = null } = {}) {
   const demoConflict = productionDemoConflict(env);
@@ -188,6 +200,8 @@ async function routeLibrary(request, lib, { waitUntil = p => p, env = {}, storag
     }
     if (id === 'admin' && action === 'chain' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.chainStatus()); } // ATL-101: checkpoint, verified_through, and where a damaged chain broke
     if (id === 'admin' && action === 'vectors' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.vectorStatus()); } // ATL-104: backfill, outbox and dead-letter counts per tenant hash
+    if (id === 'admin' && action === 'outbox' && method === 'GET' && parts.length === 2) { deny(user); return json(lib.outboxStatus(user)); } // ATL-20: counts by target and status, dead letters (ids and codes)
+    if (id === 'outbox' && method === 'POST' && arg === 'replay' && parts.length === 3) { deny(user); return json(lib.outboxReplay(user, action)); } // ATL-20: admin only; origin, CSRF and the hourly budget are spent at the Worker
     if (id === 'admin' && action === 'restore') { const r = await restoreRoutes(ctx, { storage, abort, log }); return json(r.body, r.status || 200); } // ATL-112: point-in-time restore of this one object, dry run first
     if (id === 'admin' && action === 'migration') { const r = await migrationAdminRoutes(ctx, { storage }); return json(r.body, r.status || 200); } // ATL-108: start, inspect, restart, lift read-only
     if (id === 'admin') { const r = await adminRoutes(ctx); return json(r.body, r.status || 200); }
