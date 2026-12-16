@@ -119,3 +119,23 @@ test('staged: a claim left processing by a crash is taken over after a minute, a
   assert.deepEqual(await inbound.staged(lib, id, work), { status: 200, body: { accepted: 1 } });
   assert.equal(runs, 1); assert.deepEqual(rowsOf(lib).map(r => r.status), ['done']);
 });
+
+// ---- review fix L3: a stale owner cannot settle or release a newer claim ----
+const clocked = () => { const c = { t: Date.parse('2026-12-15T06:00:00.000Z') }; const lib = new Library(memorySql(), { auditKey: 'synthetic-log-salt', now: () => new Date(c.t).toISOString() }); return { c, lib }; };
+test('staged: after a takeover, the first owner finishing late neither settles nor releases the new claim', async () => {
+  for (const lateOutcome of ['settle', 'throw']) {
+    const { c, lib } = clocked(); const id = await ID('k', B1, T, 'directory');
+    let freeA, freeB; const gateA = new Promise(r => { freeA = r; }), gateB = new Promise(r => { freeB = r; });
+    const a = inbound.staged(lib, id, async () => { await gateA; if (lateOutcome === 'throw') throw boom(); return { status: 200, body: { who: 'a' } }; });
+    c.t += inbound.IN_PROGRESS_MS + 1000; // A is slow: its claim is now stale
+    const b = inbound.staged(lib, id, async () => { await gateB; return { status: 200, body: { who: 'b' } }; });
+    const claimedAt = rowsOf(lib)[0].created_at;
+    assert.equal(claimedAt, new Date(c.t).toISOString(), 'B took the claim over');
+    freeA();
+    if (lateOutcome === 'throw') await assert.rejects(a, /boom/); else await a;
+    assert.deepEqual(rowsOf(lib).map(r => [r.status, r.created_at]), [['processing', claimedAt]], `A (${lateOutcome}) left B's claim alone`);
+    await assert.rejects(inbound.staged(lib, id, async () => ({ status: 200, body: {} })), coded('IDEMPOTENCY_IN_PROGRESS'), 'B is still in progress');
+    freeB(); await b;
+    assert.deepEqual(rowsOf(lib).map(r => [r.status, r.response_status]), [['done', 200]]);
+  }
+});

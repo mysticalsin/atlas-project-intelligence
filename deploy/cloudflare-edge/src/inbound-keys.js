@@ -23,8 +23,9 @@ export const PRUNE_BATCH = 500; // rows one slice may delete; the 'inbound-keys-
 const PRUNE = 'DELETE FROM inbound_keys WHERE rowid IN (SELECT rowid FROM inbound_keys WHERE created_at < ? ORDER BY created_at LIMIT ?)';
 const CLAIM = "INSERT INTO inbound_keys (tenant, source, key, body_hash, status, response_status, created_at) VALUES (?, ?, ?, ?, 'processing', 0, ?)";
 const TAKEOVER = "UPDATE inbound_keys SET created_at = ? WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
-const SETTLE = "UPDATE inbound_keys SET status = 'done', response_status = ? WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
-const RELEASE = "DELETE FROM inbound_keys WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing'";
+// SETTLE and RELEASE name the claim by its created_at (the owner's stamp): a call that was slow enough to be taken over cannot settle or release the new owner's claim.
+const SETTLE = "UPDATE inbound_keys SET status = 'done', response_status = ? WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing' AND created_at = ?";
+const RELEASE = "DELETE FROM inbound_keys WHERE tenant = ? AND source = ? AND key = ? AND status = 'processing' AND created_at = ?";
 // The statements the 'inbound-keys' housekeeping door allows. Nothing here reads or writes any other table.
 export const STATEMENTS = Object.freeze([PRUNE, CLAIM, TAKEOVER, SETTLE, RELEASE]);
 
@@ -52,16 +53,16 @@ const REPLAY = status => ({ status, body: { replayed: true } });
 const at = id => [id.tenant, id.source, id.key];
 
 // Look the key up and, if it is new (or an abandoned claim), claim it. `write(fn)` opens the door the claim is written through.
-// Returns the stored answer for a replay, otherwise null.
+// Returns { replay } with the stored answer for a replay, otherwise { stamp }: the created_at this call now owns.
 function claim(lib, id, write) {
   const now = lib.now();
   const row = lib.rows('SELECT body_hash, status, response_status, created_at FROM inbound_keys WHERE tenant = ? AND source = ? AND key = ?', ...at(id))[0];
-  if (!row) { write(() => lib.exec(CLAIM, ...at(id), id.bodyHash, now)); return null; }
+  if (!row) { write(() => lib.exec(CLAIM, ...at(id), id.bodyHash, now)); return { stamp: now }; }
   if (row.body_hash !== id.bodyHash) throw refusal('This Idempotency-Key was already used with a different request body.', 'IDEMPOTENCY_KEY_REUSED');
-  if (row.status === 'done') return REPLAY(Number(row.response_status));
+  if (row.status === 'done') return { replay: REPLAY(Number(row.response_status)) };
   if (Date.parse(now) - Date.parse(row.created_at) < IN_PROGRESS_MS) throw refusal('A request with this Idempotency-Key is still being processed. Try again shortly.', 'IDEMPOTENCY_IN_PROGRESS');
   write(() => lib.exec(TAKEOVER, now, ...at(id))); // a crash left it processing: the work starts again
-  return null;
+  return { stamp: now };
 }
 const keep = out => Number(out?.status) < 400 || out?.status == null; // an error answer is not remembered
 const inDoor = lib => fn => lib.housekeeping('inbound-keys', fn);
@@ -69,23 +70,23 @@ const inDoor = lib => fn => lib.housekeeping('inbound-keys', fn);
 // Trigger: one transaction around claim, work and settle. `work` is synchronous and returns { status, body }.
 export function atomic(lib, id, work) {
   return lib.recorded(() => {
-    const replay = claim(lib, id, fn => fn());
+    const { replay, stamp } = claim(lib, id, fn => fn());
     if (replay) return replay;
     const out = work();
-    if (keep(out)) lib.exec(SETTLE, out.status, ...at(id));
-    else lib.exec(RELEASE, ...at(id));
+    if (keep(out)) lib.exec(SETTLE, out.status, ...at(id), stamp);
+    else lib.exec(RELEASE, ...at(id), stamp);
     return out;
   });
 }
 
 // Directory push: claim, work, settle as separate writes. `work` may be async and returns { status, body }.
 export async function staged(lib, id, work) {
-  const replay = claim(lib, id, inDoor(lib));
+  const { replay, stamp } = claim(lib, id, inDoor(lib));
   if (replay) return replay;
   let out;
   try { out = await work(); }
-  catch (e) { try { inDoor(lib)(() => lib.exec(RELEASE, ...at(id))); } catch { /* the original error is the one to report */ } throw e; }
-  inDoor(lib)(() => lib.exec(keep(out) ? SETTLE : RELEASE, ...(keep(out) ? [out?.status ?? 200] : []), ...at(id)));
+  catch (e) { try { inDoor(lib)(() => lib.exec(RELEASE, ...at(id), stamp)); } catch { /* the original error is the one to report */ } throw e; }
+  inDoor(lib)(() => lib.exec(keep(out) ? SETTLE : RELEASE, ...(keep(out) ? [out?.status ?? 200] : []), ...at(id), stamp));
   return out;
 }
 
