@@ -163,3 +163,10 @@ test('the metric line is numbers and enums only: version, hash8, source, ms', as
   assert.match(JSON.stringify(m), /^\{"version":1,"hash8":"[0-9a-f]{8}","source":"published","ms":\d+\}$/);
   assert.ok(!JSON.stringify(m).includes(A));
 });
+
+test('review 4 (ATL-73): a stored published version carrying turnEngine flux-en still resolves for a consultant (not v0); the engine is ignored by the session, not refused here', async () => {
+  const v3 = await published(3, c => { c.turnEngine = 'flux-en'; c.persona.challenge = 'Push gently, once.'; });
+  const r = await resolveInteraction({ env: env({ global: ok(v3) }), identity: who(A), storage: store() });
+  assert.deepEqual([r.version, r.hash, r.source], [3, v3.hash, 'published']);
+  assert.equal(r.data.persona.challenge, 'Push gently, once.');
+});

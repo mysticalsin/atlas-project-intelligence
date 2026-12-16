@@ -157,7 +157,7 @@ What a Session now takes from the config it was handed (`session.js applyConfig`
 Deviations and decisions:
 
 - The Session re-validates the config it is handed (`validate(data, {forPublish: true})`; a sandbox session uses `forPublish: false`, which ATL-68 now enables). A config that fails is refused: metric `interaction_rejected{version}`, and the compiled v0 runs, recorded as version 0, source `v0`, with the hash of the compiled v0. This is the session-level check for reserved markers and the other locked-guardrail rules.
-- `turnEngine` is stored and validated but not consumed: it belongs to ATL-73 (`flux-en`).
+- `turnEngine` was stored and validated but not consumed until ATL-73 (`flux-en`, sandbox only; see the ATL-73 build notes).
 - A talker with status `candidate` (Gemma) is accepted by the Session if a stored row names it; the publish gate (`assertTalkerCanCarry`) is what keeps it from being published until it has a documented limit.
 - When a config is handed in, its interview length replaces the constructor's `maxSeconds` and `speakingLimit` (gap mode still uses its own limits).
 
@@ -201,6 +201,25 @@ Limits, stated plainly:
 - ElevenLabs (French and other languages) is not streamed; such a piece still goes through the streaming path as one chunk and is marked `streamed: 1`.
 - The Voice health aggregate does not split by `counters.streamed` yet; the value is stored for queries.
 - The Studio toggle's browser test (`tests/interaction_studio_browser.py`) was added but could not be run in the build environment (no Playwright).
+
+### ATL-73 build notes (2026-12-15)
+
+Plan: `/Users/tony/.claude/plans/atl-73-flux-turn-engine.md`. Branch `atl-73/flux-turn-engine`, stacked on `atl-71/streaming-speech` (both rewrite `session.js`; retarget to main after #187 merges). Nothing is deployed and no provider was called.
+
+What was built:
+
+- Adapter (`app.js` `workersAI(env).openFlux`): `env.AI.run('@cf/deepgram/flux', {encoding:'linear16', sample_rate:'16000', eot_timeout_ms}, {websocket:true})`, returns `{send, close, onEvent, onClose}`. A malformed frame is dropped; no transcript is logged.
+- Config: `validate(forPublish:true)` refuses `turnEngine: 'flux-en'` ("sandbox only until the ATL-61 numbers decide production"); a draft still validates with the English-only warning. The Session also ignores it outside the sandbox (a consultant's config is refused whole, as for any sandbox-only value).
+- Session (hybrid): the energy detector keeps onset, echo gating, barge-in, held onset and blips. In Flux mode every accepted frame is resampled with `to16k` and sent to Flux, the smart-turn check and the silence timers are off, and Flux `EndOfTurn` ends the open turn (detector active) and supplies its transcript, which goes through the same `transcribe` tail as a nova-3 transcript (echo check, language rules, `finishTurn`). `EagerEndOfTurn` and `TurnResumed` are not used.
+- Fallbacks (one `turn_engine_switch {from, to, reason}` per session): `language` (not English), `unavailable` (no adapter), `open_failed`, `open_timeout`, `socket_error`, `socket_closed`, `stalls`. A turn quiet for `eot_timeout_ms` (5000) plus 1.5 s with no EndOfTurn is transcribed by nova-3 from the buffered audio (`flux_stall`); two stalls switch the session to classic. A turn in flight at a switch finishes through the classic rules. The session end closes the socket.
+- Metrics: `turn_engine {engine}` (sandbox sessions), `flux_turn {ms_since_quiet, eot_conf, words}`, `flux_ignored {reason}`, `flux_stall`, `turn_engine_switch`. The run summary gains `turn_engine` (`classic` | `flux-en` | `flux-en>classic`) and `counters.flux_turns`; `voice-runs.js` stores both inside the counters JSON (no new column). `stt_model` stays the environment value.
+
+Deviations and limits, stated plainly:
+
+- An echoable onset still consumes the turn (the shared `isEcho` check drops its words) rather than being skipped, otherwise the detector would stay open with its silence timer off.
+- UNVERIFIED until a live sandbox run: Flux latency, echo behaviour while the agent speaks, accuracy, cost, the real event shapes against the live socket, and the effect of resampling each 20 ms frame on its own (`to16k` per frame).
+- Review fixes: (1) Flux hears her echo too, so each energy onset is placed on a Flux audio clock (seconds of microphone audio sent) and an EndOfTurn keeps only words timed at or after the onset less 0.25 s; with no word times the window must start at the onset, else the event is dropped to the stall net (`flux_ignored` reason `unaligned`). (2) An event whose window ended before the onset is `stale`. (3) One `makeDownsampler()` per socket, so no click at frame joins. (4) The flux-en refusal is in `validate(..., {publishing: true})` only (the publish and validate-for-publish routes); the runtime still accepts a stored version carrying it and the Session ignores it outside the sandbox. (5) An empty EndOfTurn closes the turn as a blip (no stall). (6) The run summary says `flux-en>classic` whenever Flux was wanted but did not run; `voice-runs.js` stores `turn_engine` and `flux_turns` only for such runs, so plain classic rows are unchanged. UNVERIFIED live: the `words[]` field names and that `audio_window_*` are seconds from the stream start.
+- `eot_threshold` and `eager_eot_threshold` are not sent (Flux defaults); a Studio control for them is a later decision.
 
 ## Data model (LibraryStore; every name goes in KNOWN_TABLES and KNOWN_INDEXES)
 
@@ -263,7 +282,7 @@ Worker changes:
 | ATL-70 | Voice and talker allowlists in the UI, and audition |
 | ATL-71 | Streaming aura-2 synthesis. **Built** as a Studio switch, default off (see the ATL-71 build notes above; no provider-verified run yet) |
 | ATL-72 | Talker adapter for DeepSeek V4.1 Flash (effort none) with a reasoning-delta filter; the default was reversed to Llama by ATL-110 (rate limit) |
-| ATL-73 | `flux-en` turn engine, sandbox first |
+| ATL-73 | `flux-en` turn engine. **Built**, sandbox only, publish refused (see the ATL-73 build notes; no provider-verified run yet) |
 
 The first milestone Tony can use comes after ATL-69.
 

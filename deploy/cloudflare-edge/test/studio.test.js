@@ -192,11 +192,17 @@ test('voice, pacing timing and turn-engine changes also need three sandbox runs 
     assert.equal((await publish(lib, v)).status, 409);
     studio.hooks.sandboxRunsFor = async () => 3;
     assert.equal((await publish(lib, v)).status, 200);
-    for (const [name, fn] of [['pacing', c => { c.pacing.thinkingPause = 3; }], ['engine', c => { c.turnEngine = 'flux-en'; }], ['spanish voice', c => { c.voice.es = 'diana'; }]]) {
+    for (const [name, fn] of [['pacing', c => { c.pacing.thinkingPause = 3; }], ['spanish voice', c => { c.voice.es = 'diana'; }]]) {
       studio.hooks.sandboxRunsFor = async () => 0;
       const d = await draft(lib, who(), fn); passEval(lib, d);
       assert.equal((await publish(lib, d)).status, 409, name);
     }
+    // ATL-73: flux-en is sandbox only, refused outright (not merely gated on sandbox runs)
+    studio.hooks.sandboxRunsFor = async () => 3;
+    const fluxDraft = await draft(lib, who(), c => { c.turnEngine = 'flux-en'; }); passEval(lib, fluxDraft);
+    const fluxPub = await publish(lib, fluxDraft);
+    assert.equal(fluxPub.status, 400);
+    assert.ok(fluxPub.body.errors.some(e => e.path === 'turnEngine' && /sandbox only/.test(e.msg)));
     // wording, opening, questions, time plan and talker settings are not on the audio path
     const wording = await draft(lib, who(), c => { c.voice.en = 'thalia'; c.questions.problem.primary = 'What was going wrong before you came in?'; c.phases.depthFraction = 0.5; c.talker.maxTokens = 250; c.greetings.en = 'Hello, I am ATLAS.'; });
     passEval(lib, wording);
