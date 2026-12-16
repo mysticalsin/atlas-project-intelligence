@@ -697,8 +697,8 @@
     },
     {
       "path": "_relay/HANDOFF.md",
-      "bytes": 6711,
-      "sha256": "1eb18c6e4f146ce35cee7b195d0a88d8b53a7c0be4cda84cb725a8d65d04f5f7"
+      "bytes": 6586,
+      "sha256": "bfcc6a240aa5cc61b84a34cbcec5b43c6b5e4e07f319e79541f630d58933f227"
     },
     {
       "path": "_relay/PLAN.md",
