@@ -1,5 +1,6 @@
 // ATL-107: one helper picks the LibraryStore object. These tests fail on 13bbedc (no src/library-stub.js, eight call sites name 'global').
 // Truth table (handoff/decisions/ATL-107-108-tenant-stores.md, section 2): every row is a test below.
+import { isSwitchRead, answerSwitchRead } from './switch-skip.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -17,7 +18,7 @@ import { ENV, ORIGIN, ns, session } from './security-harness.js';
 const A = 'abcdefab-cdef-4abc-8def-0123456789ab', B = 'bbbbbbbb-cccc-4ddd-8eee-ffff00001111', OID = '66666666-7777-4888-8999-000000000000';
 const ent = { ...ENV, IDENTITY_SOURCE: 'entra', ENTRA_TENANTS: A + ',' + B, ATLAS_ADMIN_ROLES: 'ATLAS.Admin', ATLAS_PRESALES_ROLES: 'ATLAS.Presales', ATLAS_REVIEWER_ROLES: 'ATLAS.Reviewer' };
 const tenantEnv = extra => ({ ...ent, LIBRARY_ROUTING: 'tenant', ...extra });
-const names = box => box.calls.map(c => c.name);
+const names = box => box.calls.filter(c => !isSwitchRead(c.request)).map(c => c.name);
 
 // ---- the truth table ----
 const refused = (env, tenant) => { try { libraryObjectName(env, tenant); return null; } catch (e) { return e; } };

@@ -392,6 +392,8 @@ const KNOWN_TABLES = Object.freeze([
   'ai_keys',
   // ATL-130: used live showcase ticket nonces until they expire (src/ai-keys.js ticket-use)
   'ai_live_tickets',
+  // ATL-46: the stored kill switches of the operator tenant (src/switches.js)
+  'kill_switches',
   // swarm/once: the send lock of an approved CRM note (src/bids.js)
   'bid_crm_claims',
   // swarm/once: the answer of each part of a staged directory import (src/profile.js), so a redelivered part counts once

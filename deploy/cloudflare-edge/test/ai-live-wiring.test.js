@@ -200,3 +200,28 @@ test('data rights: the admin export lists the ai_keys rows they set (provider, s
   assert.deepEqual(lib(w).exec("SELECT seq, actor, action, detail, hash FROM audit WHERE id = 'ai-keys' ORDER BY seq").toArray(), before, 'the hash-chained audit rows are untouched');
   assert.deepEqual((await exportOf(me)).aiProviderKeys, []);
 });
+
+// ATL-46 review L1: the poll of a running session refreshes the stored switches through the Worker's own wiring (app.js passes `refresh` to liveRoutes). Removing that
+// wiring leaves a session that never sees a stored ai-off while no other request arrives on the isolate.
+test('ATL-46 L1: through handle, a STORED ai-off flipped during a live session ends it at the next poll, with no other request', async () => {
+  const { resetSwitchCache, tuning, SWITCH_TTL_MS } = await import('../src/switches.js');
+  resetSwitchCache();
+  const w = world(), me = await as(w.env, 'ATLAS.Admin'), polls = [], realInterval = globalThis.setInterval, t0 = tuning.now;
+  assert.equal((await me.go(`${P}/openai/key`, { method: 'PUT', body: JSON.stringify({ key: KEY }) })).status, 200);
+  const { ticket } = await (await askTicket(me, { engine: 'openai-live' })).json();
+  globalThis.setInterval = (fn, ms, ...rest) => { if (ms === 5000) { polls.push(fn); return { unref() {} }; } return realInterval(fn, ms, ...rest); }; // the ai-off poll, run by hand
+  try {
+    const s = await open(w, me, 'atlas-live, ticket.' + ticket);
+    assert.equal(s.res.status, 101); assert.equal(polls.length, 1, 'the session started its ai-off poll');
+    s.provider.emit('message', { data: JSON.stringify({ type: 'session.started' }) }); await tick();
+    for (const fn of polls) fn(); for (let i = 0; i < 20; i++) await tick();
+    assert.equal(s.browser.json().some(f => f.type === 'end'), false, 'still live while nothing is stored');
+    // an admin of another isolate stores ai-off; this isolate's cache is older than its TTL
+    const res = await libraryRoutes(new Request('https://atlas.internal/api/library/kill-switches/set', { method: 'POST', headers: { 'x-atlas-user': 'kill-switches', 'x-atlas-role': 'system', 'x-atlas-email': '', 'x-atlas-tenant': TID, 'x-atlas-tenant-enforced': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ by: 'abcdef0123456789abcdef0123456789', patch: { ai_off: true } }) }), w.libFor('global'), { env: w.env });
+    assert.equal(res.status, 200);
+    tuning.now = () => t0() + SWITCH_TTL_MS + 1;
+    for (const fn of polls) fn(); for (let i = 0; i < 20; i++) await tick();
+    assert.deepEqual(s.browser.json().at(-1), { type: 'end', reason: 'ai_off' }, 'the poll refreshed the stored switches and ended the session');
+  } finally { globalThis.setInterval = realInterval; tuning.now = t0; resetSwitchCache(); }
+});

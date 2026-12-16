@@ -206,7 +206,8 @@ export function liveRoutes(deps) {
     if (!key) { frame({ type: 'error', code: 'not_configured' }); end('not_configured'); return; }
     if (switchedOff()) return;
     capTimer = timer(() => end('session_cap'), limits.capMs);
-    aiTimer = setInterval(switchedOff, limits.aiCheckMs); aiTimer?.unref?.();
+    // ATL-46: a stored switch lives in the isolate cache, so the poll refreshes it (bounded, never throws) before it looks. env is the live env.
+    aiTimer = setInterval(() => { Promise.resolve(typeof deps.refresh === 'function' ? deps.refresh() : null).catch(() => {}).then(switchedOff); }, limits.aiCheckMs); aiTimer?.unref?.();
     idle();
     const ENDS = { server_closed: 'provider_closed', session_limit: 'session_cap', error: 'error', client: 'client_stop' };
     try {

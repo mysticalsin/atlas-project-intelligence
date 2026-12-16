@@ -183,3 +183,13 @@ option.muted{color:var(--g5)}
 .ai-partial{opacity:.75}
 @media(max-width:800px){.ai-live-controls{grid-template-columns:1fr}.ai-key-form .btn,.ai-row .btn{width:100%}.ai-key{width:100%}}
 @media(prefers-reduced-motion:reduce){.ai-orb{transform:none!important;box-shadow:none!important;transition:none!important}}
+/* ATL-46: the Kill switches tab */
+.switch-grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));margin:0 0 12px}
+.switch-card{border:1px solid var(--line, #2a2a36);border-radius:12px;padding:12px;display:grid;gap:8px;align-content:start;min-width:0}
+.switch-card[data-effective=on]{border-color:var(--p)}
+.switch-word{font-weight:600;white-space:nowrap}
+.switch-list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.switch-entry{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;overflow-wrap:anywhere}
+.switch-confirm{border-left:3px solid var(--p);padding-left:8px;display:grid;gap:8px}
+.switch-warn,.switch-locked{margin:0;overflow-wrap:anywhere}
+.switch-add{min-width:0;flex:1 1 200px}

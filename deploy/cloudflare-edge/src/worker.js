@@ -25,6 +25,7 @@ import { REQUEST_RING, newMeter, metricLine, sampled } from './scale-telemetry.j
 import { routeTemplate } from './security-log.js';
 import { maybeRegister } from './tenant-registry.js';
 import { lockoutWatch } from './scim.js';
+import { liveEnv, loadSwitches, switchesStale, operatorLocal } from './switches.js';
 import { BLOCKED_MESSAGE } from './kill-switches.js';
 import { secEvent } from './security-log.js';
 export { VoiceGate } from './voice-gate.js'; // ATL-109: the global admission gate (one instance, idFromName('gate'))
@@ -49,9 +50,12 @@ export default {
 };
 
 export class Interview extends DurableObject {
-  constructor(ctx, env) { super(ctx, env); this.env = env; this.slot = new SessionSlot(); this.hs = hindsight(env); }
+  // ATL-46: this.env is the live env: its six switch variables follow the isolate's cache of the stored kill switches, so the session, its model adapter and the clients built from
+  // it see a stored change as soon as the cache is refreshed. Every request of this object refreshes it first (one bounded read per TTL, never a failure).
+  constructor(ctx, env) { super(ctx, env); this.env = liveEnv(env); this.slot = new SessionSlot(); this.hs = hindsight(this.env); }
 
   async fetch(request) {
+    await loadSwitches(this.env, { waitUntil: p => this.ctx.waitUntil(p) });
     const url = new URL(request.url);
     if (url.pathname === '/api/limit') return limitRoute(request, this.ctx.storage);
     if (url.pathname === '/api/consent' && request.method === 'POST') {
@@ -131,6 +135,7 @@ export class Interview extends DurableObject {
       slog: { log: (event, reason, status) => this.ctx.waitUntil(secEvent(this.env, event, { reason, status }).catch(() => {})) } });
     server.addEventListener('message', e => {
       const check = watch.poke(); if (check) this.ctx.waitUntil(check);
+      if (switchesStale(this.env)) this.ctx.waitUntil(loadSwitches(this.env)); // ATL-46: a running interview has no request of its own; a frame refreshes a stale switch cache in the background
       try {
         if (typeof e.data === 'string') session.onText(e.data);
         else session.onBinary(new Uint8Array(e.data));
@@ -147,6 +152,7 @@ export class Interview extends DurableObject {
 export class LibraryStore extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    env = liveEnv(env); // ATL-46: the live env (see Interview); every client built below follows the stored switches
     this.env = env;
     const ai = workersAI(env);
     this.meter = newMeter(); // ATL-113: statements and rows read by the current request
@@ -155,10 +161,12 @@ export class LibraryStore extends DurableObject {
       readyScore: Number(env.READY_SCORE) || undefined, model: env.ANALYST_MODEL, services: { teams: teamsClient(env) }, rater: storyRater(env, undefined, { breakers: breakerStore(ctx.storage) }), auditKey: auditKey(env),
       vectors: env.VECTORS || null, vectorDimensions: Number(env.EMBED_DIMENSIONS) || 1024, vectorWake: p => ctx.waitUntil(p) }); // JEV only with TYPESAFE_API_KEY; ATL-104 Vectorize binding (absent: scan path)
     this.lib.observe(this.meter);
+    this.switchLocal = operatorLocal(ctx, env, this.lib); // ATL-46: the operator store reads its own table; the others call it
   }
   // ATL-113: every request lands in the in-memory ring (duration, rows read); a sampled one (TELEMETRY_SAMPLE, default 1%) also writes one metric line.
   async fetch(request) {
     const t0 = Date.now(); this.meter.statements = 0; this.meter.rows = 0;
+    await loadSwitches(this.env, { local: this.switchLocal, waitUntil: p => this.ctx.waitUntil(p) });
     maybeRegister(this.env, request, this.regMemo, p => this.ctx.waitUntil(p)); // ATL-107: tenant routing only; once a day per object; best effort
     try { return await libraryRoutes(request, this.lib, { waitUntil: p => this.ctx.waitUntil(p), env: this.env, storage: this.ctx.storage, abort: () => this.ctx.abort('ATL-112 point-in-time restore') }); }
     finally {
@@ -170,5 +178,5 @@ export class LibraryStore extends DurableObject {
     }
   }
   // ATL-105: the periodic jobs run here in small resumable slices (maintenance.js). The daily cron only makes sure the alarm is set.
-  async alarm() { await maintenanceAlarm({ lib: this.lib, storage: this.ctx.storage, env: this.env }); }
+  async alarm() { await loadSwitches(this.env, { local: this.switchLocal }); await maintenanceAlarm({ lib: this.lib, storage: this.ctx.storage, env: this.env }); }
 }

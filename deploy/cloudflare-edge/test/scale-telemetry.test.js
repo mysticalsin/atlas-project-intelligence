@@ -1,5 +1,6 @@
 // ATL-113: scale telemetry. Thresholds, aggregation from synthetic voice_runs rows, the gate status op, the admin route (authz, bounded
 // cost), the sampled metric line (no personal data), and the wiring. Fakes only: no paid provider, no Cloudflare resource.
+import { isSwitchRead, answerSwitchRead } from './switch-skip.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -213,7 +214,7 @@ test('library admin/scale: admin only (user and reviewer get 403), tenant verifi
 
 // ---- the Worker route -------------------------------------------------------------------------------------------------------
 const gateStub = (status, calls = []) => ({ calls, idFromName: n => n, get: n => ({ fetch: async r => { calls.push({ n, url: r.url, method: r.method }); return new Response(JSON.stringify(status), { headers: { 'content-type': 'application/json' } }); } }) });
-const libStub = (body, calls = []) => ({ calls, idFromName: n => n, get: n => ({ fetch: async r => { calls.push({ n, url: r.url, role: r.headers.get('x-atlas-role') }); return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }); } }) });
+const libStub = (body, calls = []) => ({ calls, idFromName: n => n, get: n => ({ fetch: async r => { if (isSwitchRead(r)) return answerSwitchRead(); calls.push({ n, url: r.url, role: r.headers.get('x-atlas-role') }); return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }); } }) });
 const base = { ...ENV, DATA_MODE: undefined, ATLAS_TENANT_ISOLATION: 'local-synthetic', ATLAS_ADMIN_SUBJECTS: 'user-abc', VOICE_GATE_CAP: '57', TALKER_MODEL: LLAMA };
 
 test('Worker GET /api/admin/scale: a non-admin gets 403 and neither the gate nor the library is touched; no sign-in gets 401', async () => {
