@@ -34,6 +34,8 @@ async function draft(w, title = 'Claims routing') {
 }
 // What the approval does: the same setState call validate() and adminPublish() make.
 const approve = (w, id) => w.lib.setState(w.lib.row(id), { ...w.lib.row(id).state, ...APPROVED }, 'rev@mantu.com', 'validated', '');
+// A key is `target:record:revision:op:<random>`: the random tail keeps it unique even when local rows are gone. `base` drops the tail.
+const base = key => String(key).replace(/:[0-9a-f]{32}$/, '');
 const rowsOf = (raw, where = '1 = 1') => raw.exec(`SELECT * FROM outbox WHERE ${where} ORDER BY id`).toArray();
 const columns = raw => raw.exec("SELECT name FROM pragma_table_info('outbox') ORDER BY cid").toArray().map(r => r.name);
 
@@ -67,7 +69,8 @@ test('step 2: approving writes one publish row per target, with ids, revision an
   approve(w, id);
   const rows = rowsOf(w.raw);
   assert.deepEqual(rows.map(r => [r.target, r.op, r.status, r.attempts, r.record_id, r.revision]), [['fake', 'publish', 'pending', 0, id, 1], ['fake2', 'publish', 'pending', 0, id, 1]]);
-  assert.deepEqual(rows.map(r => r.idempotency_key), [`fake:${id}:1:publish`, `fake2:${id}:1:publish`]);
+  assert.deepEqual(rows.map(r => base(r.idempotency_key)), [`fake:${id}:1:publish`, `fake2:${id}:1:publish`]);
+  assert.match(rows[0].idempotency_key, /^fake:[0-9a-f]+:1:publish:[0-9a-f]{32}$/);
   assert.match(rows[0].payload_hash, /^[0-9a-f]{64}$/);
   assert.equal(rows[0].tenant, T1);
   assert.equal(rows[0].last_error, '');
@@ -85,7 +88,7 @@ test('step 2: withdrawing a published story writes one withdraw row per target; 
   assert.equal(rowsOf(w.raw).length, 0, 'never published: nothing to withdraw');
   approve(w, id);
   w.tick(); w.lib.withdraw(OWNER, id, { note: 'client asked' });
-  assert.deepEqual(rowsOf(w.raw, "op = 'withdraw'").map(r => [r.target, r.status, r.idempotency_key]), [['fake', 'pending', `fake:${id}:1:withdraw`], ['fake2', 'pending', `fake2:${id}:1:withdraw`]]);
+  assert.deepEqual(rowsOf(w.raw, "op = 'withdraw'").map(r => [r.target, r.status, base(r.idempotency_key)]), [['fake', 'pending', `fake:${id}:1:withdraw`], ['fake2', 'pending', `fake2:${id}:1:withdraw`]]);
   assert.ok(!JSON.stringify(rowsOf(w.raw)).includes('client asked'), 'the withdrawal note is not copied');
 });
 test('step 2: withdraw, reinstate and publish again at the same revision gets its own keys', async () => {
@@ -94,7 +97,9 @@ test('step 2: withdraw, reinstate and publish again at the same revision gets it
   w.lib.withdraw(OWNER, id, {});
   w.lib.reinstate({ email: 'rev@mantu.com', role: 'reviewer', tenant: T1, tenantEnforced: true }, id);
   assert.equal(w.lib.row(id).status, 'published', 'reinstating restores the approvals, so the story is published again');
-  assert.deepEqual(rowsOf(w.raw).map(r => r.idempotency_key), [`fake:${id}:1:publish`, `fake:${id}:1:withdraw`, `fake:${id}:1:publish:1`]);
+  const keys = rowsOf(w.raw).map(r => r.idempotency_key);
+  assert.deepEqual(keys.map(base), [`fake:${id}:1:publish`, `fake:${id}:1:withdraw`, `fake:${id}:1:publish`]);
+  assert.equal(new Set(keys).size, 3, 'the second publish has its own key');
   approve(w, id);
   assert.equal(rowsOf(w.raw).length, 3, 'a repeat of the approval adds nothing');
 });
@@ -156,7 +161,7 @@ test('step 4: a due row is delivered once with its idempotency key, then left al
   const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
   const out = await w.lib.outboxDrain(fixed);
   assert.equal(out.delivered, 1);
-  assert.deepEqual(r.calls, [`fake:${id}:1:publish`]);
+  assert.deepEqual(r.calls.map(base), [`fake:${id}:1:publish`]);
   const row = rowsOf(w.raw)[0];
   assert.equal(row.status, 'delivered');
   assert.equal(row.delivered_at, new Date(w.clock.ms).toISOString());
@@ -223,7 +228,7 @@ test('step 4: a publish row whose story was withdrawn meanwhile is closed as sup
   const [pub, wd] = rowsOf(w.raw);
   assert.deepEqual([pub.op, pub.status, pub.last_error], ['publish', 'delivered', 'superseded']);
   assert.deepEqual([wd.op, wd.status, wd.last_error], ['withdraw', 'delivered', '']);
-  assert.deepEqual(r.calls, [`fake:${id}:1:withdraw`], 'a withdrawn story is never shipped from a stale copy');
+  assert.deepEqual(r.calls.map(base), [`fake:${id}:1:withdraw`], 'a withdrawn story is never shipped from a stale copy');
 });
 test('step 4: older rows of the same story and target are superseded by the newest one', async () => {
   const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
@@ -231,7 +236,7 @@ test('step 4: older rows of the same story and target are superseded by the newe
   w.lib.reinstate({ email: 'rev@mantu.com', role: 'reviewer', tenant: T1, tenantEnforced: true }, id);
   await w.lib.outboxDrain(fixed);
   assert.deepEqual(rowsOf(w.raw).map(x => [x.op, x.status, x.last_error]), [['publish', 'delivered', 'superseded'], ['withdraw', 'delivered', 'superseded'], ['publish', 'delivered', '']]);
-  assert.deepEqual(r.calls, [`fake:${id}:1:publish:1`], 'only the newest state reaches the target');
+  assert.deepEqual(r.calls.map(base), [`fake:${id}:1:publish`], 'only the newest state reaches the target');
 });
 test('step 4: a story edited after publication (new revision) does not ship the old revision', async () => {
   const r = receiver(), w = world({ targets: [r.target] }), id = await draft(w, 'Claims routing');
@@ -396,4 +401,19 @@ test('step 5: a forced failure lands in dead letter after the limit and replays 
   w.lib.outboxReplay(ADMIN, dead.id);
   await w.lib.outboxDrain(fixed);
   assert.deepEqual(rowsOf(w.raw).map(x => x.status), ['delivered']);
+});
+
+// ---- review fix H2: a key never repeats, even when local rows are gone ----
+test('review H2: after the earlier rows are gone (migration, restore, pruning) a new withdraw gets a new key', async () => {
+  const w = world({ targets: [{ name: 'fake' }] }), id = await draft(w);
+  approve(w, id);
+  w.lib.withdraw(OWNER, id, {});
+  const first = rowsOf(w.raw, "op = 'withdraw'")[0].idempotency_key;
+  w.raw.exec('DELETE FROM outbox');
+  w.lib.reinstate({ email: 'rev@mantu.com', role: 'reviewer', tenant: T1, tenantEnforced: true }, id);
+  w.lib.withdraw(OWNER, id, {});
+  const keys = rowsOf(w.raw).map(r => r.idempotency_key);
+  assert.equal(keys.length, 2);
+  assert.ok(!keys.includes(first), 'a deduping receiver that saw the first withdraw would drop a repeat of its key');
+  assert.equal(new Set(keys).size, 2);
 });

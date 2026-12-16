@@ -55,8 +55,8 @@ export function queue(lib, row, status) {
   for (const t of targets) {
     const latest = lib.rows('SELECT op FROM outbox WHERE record_id = ? AND target = ? AND revision = ? ORDER BY id DESC LIMIT 1', id, t.name, revision)[0];
     if (latest?.op === op) continue;
-    const n = Number(lib.rows('SELECT COUNT(*) AS n FROM outbox WHERE record_id = ? AND target = ? AND revision = ? AND op = ?', id, t.name, revision, op)[0].n);
-    lib.exec(SQL.put, tenant, id, revision, t.name, op, hash, `${t.name}:${id}:${revision}:${op}${n ? ':' + n : ''}`, at, at);
+    // The tail is random, not a count of local rows: a count repeats after a migration, a restore or pruning, and a receiver that dedupes by key would drop the repeat.
+    lib.exec(SQL.put, tenant, id, revision, t.name, op, hash, `${t.name}:${id}:${revision}:${op}:${lib.newId()}`, at, at);
     added++;
   }
   if (added) lib.outboxDirty = true; // the route wrapper wakes the drain job once the write has committed (a rolled-back write wakes it for nothing: harmless)
