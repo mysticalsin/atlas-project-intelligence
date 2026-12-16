@@ -244,7 +244,7 @@ test('step 4: a story edited after publication (new revision) does not ship the 
   w.tick(); await w.lib.upsert(OWNER, { localId: 'Claims routing', reference: { ...ref('Claims routing'), answers: ['Edited text of the story about payouts.', '', '', '', '', ''] } });
   assert.equal(w.lib.row(id).revision, 2);
   await w.lib.outboxDrain(fixed);
-  assert.deepEqual(r.calls, []);
+  assert.deepEqual(r.calls.map(base), [`fake:${id}:1:withdraw`], 'the old revision is never sent; the edit queued a withdraw of it');
   assert.equal(rowsOf(w.raw)[0].last_error, 'superseded');
 });
 test('step 4: a drain handles at most the batch size, and a limit lowers it', async () => {
@@ -416,4 +416,66 @@ test('review H2: after the earlier rows are gone (migration, restore, pruning) a
   assert.equal(keys.length, 2);
   assert.ok(!keys.includes(first), 'a deduping receiver that saw the first withdraw would drop a repeat of its key');
   assert.equal(new Set(keys).size, 2);
+});
+
+// ---- review fix H1: a story that leaves (or changes while in) `published` outside setState still reaches the outbox ----
+import { eraseMine, eraseRefContent } from '../src/subject-rights.js';
+const ASK = 'ab'.repeat(16);
+const asUser = (email, role = 'user') => ({ email, mail: email, role, tenant: T1, tenantEnforced: true });
+const kinds = raw => rowsOf(raw).map(r => `${r.op}@${r.revision}:${r.record_id.slice(0, 4)}`);
+const edit = (w, title, text) => { w.tick(); return w.lib.upsert(OWNER, { localId: title, reference: { ...ref(title), answers: [text, '', '', '', '', ''] } }); };
+
+test('review H1a: delivered, then edited, then withdrawn: the target is told once that it left', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await draft(w, 'Claims routing');
+  approve(w, id);
+  await w.lib.outboxDrain(fixed);
+  await edit(w, 'Claims routing', 'Edited text about payouts and triage.');
+  assert.equal(w.lib.row(id).revision, 2);
+  await w.lib.outboxDrain(fixed);
+  w.tick(); w.lib.withdraw(OWNER, id, {});
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(r.calls.map(base).map(k => k.split(':').slice(2).join(':')), ['1:publish', '1:withdraw'], 'publish of rev 1, then one withdraw of what the target holds');
+  assert.equal(rowsOf(w.raw, "op = 'withdraw'").length, 1, 'the later withdraw adds nothing: the target was already told');
+});
+test('review H1b: an erasure hold on a delivered published story queues a withdraw; so does the DPO tombstone', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await draft(w, 'Held story');
+  approve(w, id);
+  await w.lib.outboxDrain(fixed);
+  eraseMine(w.lib, asUser(OWNER.email), ASK);
+  assert.equal(w.lib.row(id).status, 'withdrawn');
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(r.calls.map(base).map(k => k.split(':')[3]), ['publish', 'withdraw']);
+  const w2 = world({ targets: [receiver().target] }), id2 = await draft(w2, 'Tombstoned story');
+  approve(w2, id2);
+  await w2.lib.outboxDrain(fixed);
+  eraseRefContent(w2.lib, id2, 'tok', new Date(w2.clock.ms).toISOString());
+  assert.deepEqual(rowsOf(w2.raw).map(x => x.op), ['publish', 'withdraw']);
+});
+test('review H1c: scrubbing an erased person out of another person\'s published story re-publishes that same revision', async () => {
+  const r = receiver(), w = world({ targets: [r.target] });
+  w.tick();
+  const s = await w.lib.upsert({ ...OWNER, email: 'kim@mantu.com' }, { localId: 'listed', reference: { ...ref('Listed story'), details: { ...ref('x').details, consultants: [{ name: 'Ada Example', email: 'ada@example.test', role: 'Lead' }] } } });
+  approve(w, s.id);
+  await w.lib.outboxDrain(fixed);
+  eraseMine(w.lib, asUser('ada@example.test'), ASK);
+  assert.ok(!JSON.stringify(w.lib.row(s.id).data).includes('ada@example.test'), 'the story was scrubbed in place');
+  assert.equal(w.lib.row(s.id).revision, 1, 'same revision');
+  await w.lib.outboxDrain(fixed);
+  assert.deepEqual(r.calls.map(base).map(k => k.split(':')[3]), ['publish', 'publish'], 'the target is sent the scrubbed copy');
+  assert.equal(new Set(r.calls).size, 2);
+});
+test('review H1d: a merge withdraws the retired story and the changed keeper', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), a = await published(w), b = await published(w);
+  await w.lib.outboxDrain(fixed);
+  w.tick(); await w.lib.merge(asUser('admin@mantu.com', 'admin'), { keep: a, merge: b });
+  await w.lib.outboxDrain(fixed);
+  const gone = rowsOf(w.raw, `record_id = '${b}'`).map(x => x.op), kept = rowsOf(w.raw, `record_id = '${a}'`).map(x => x.op);
+  assert.deepEqual(gone, ['publish', 'withdraw'], 'the retired story is withdrawn');
+  assert.deepEqual(kept, ['publish', 'withdraw'], 'the keeper has a new unapproved revision, so what the target holds is withdrawn');
+});
+test('review H1: a published story that never changed queues nothing extra on a later touch', async () => {
+  const r = receiver(), w = world({ targets: [r.target] }), id = await published(w);
+  await w.lib.outboxDrain(fixed);
+  w.lib.setState(w.lib.row(id), { ...w.lib.row(id).state, ratingGen: 5 }, 'atlas', 'rated', '');
+  assert.equal(rowsOf(w.raw).length, 1);
 });

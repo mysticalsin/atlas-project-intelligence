@@ -195,6 +195,7 @@ export function eraseRefContent(lib, id, token, at) {
       quality_score = NULL, updated_by = ?, data = ?, state = ?, embedding = NULL, merged_into = 'erased', updated_at = ? WHERE id = ?`,
     token, token, JSON.stringify(tombstoneRef(at)), JSON.stringify({ erased: true, erasedAt: at, withdrawn: true, quality: null, validation: { status: 'pending' } }), at, id);
     lib.exec('DELETE FROM revisions WHERE id = ?', id);
+    lib.outboxSync(id); // ATL-20: a delivered story is withdrawn from its targets in this transaction
     lib.reindex(id);
     lib.touchVector(id, 'delete'); // ATL-104: the vector is deleted from Vectorize by the drain (same transaction as this erasure)
     if (tableExists(lib, 'duplicate_pairs')) lib.exec('DELETE FROM duplicate_pairs WHERE a = ? OR b = ?', id, id);
@@ -397,6 +398,7 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
     } else if (reason) {
       lib.exec('UPDATE refs SET state = ? WHERE id = ?', JSON.stringify({ ...s, withdrawn: true, erasure_pending_review: { reason, at: now } }), r.id);
       lib.exec("UPDATE refs SET status = 'withdrawn' WHERE id = ?", r.id);
+      lib.outboxSync(r.id, { was: r.status === 'published' }); // ATL-20
       lib.reindex(r.id);
       lib.touchVector(r.id, 'delete'); // ATL-104: a withdrawn story held for the DPO leaves the index too
       hold('reference', r.id, reason); bump('referencesPendingReview'); touched.push(r.id);
@@ -430,6 +432,7 @@ function eraseWithin(lib, user, subj, tenant, { now = lib.now(), auditInlineRows
       const next = scrubStored(v.data, addresses, token);
       if (next !== String(v.data ?? '')) lib.exec('UPDATE revisions SET data = ? WHERE id = ? AND revision = ?', next, r.id, v.revision);
     }
+    lib.outboxSync(r.id, { force: true }); // ATL-20: the text changed in place, so a delivered published copy is sent again
     lib.reindex(r.id);
     lib.touchVector(r.id); // ATL-104
     touched.push(r.id);

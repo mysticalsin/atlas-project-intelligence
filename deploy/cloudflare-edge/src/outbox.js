@@ -36,27 +36,35 @@ export const DDL = Object.freeze([
 export const TABLES = Object.freeze(['outbox']);
 export const INDEXES = Object.freeze(['outbox_due', 'outbox_record']);
 
-const verifiedTenant = row => String(row?.tenant || row?.state?.tenant || '').trim().toLowerCase();
+const parseState = text => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
 
 // ---- write path ----
-// Call inside `recorded`, after the status column changed (Library.setState). `row` is the story as read BEFORE the change (row.storedStatus is
-// the old status), `status` the new one. A story that becomes published queues `publish`; a published story that stops being published (withdrawn,
-// or any other leave) queues `withdraw`. Nothing else queues. One row per (target, record, revision, op) in a row of events: a repeat of the same
-// op is no event, and the same op again after the opposite one (withdraw, reinstate) gets the key suffix `:n` so the receiver treats it as new.
-export function queue(lib, row, status) {
+// Call inside `recorded` (or the erasure transaction), AFTER the refs row changed. It compares what the outbox last told each target about this story
+// (the newest row for the story and target, across revisions) with the live row, and queues what is missing:
+//   live (published, not merged) and the target was never told, or was last told a withdraw, or was told an older revision: `publish`
+//   live and `force` (the text changed in place at the same revision, an erasure scrub) and the last publish was delivered: `publish` again
+//   not live and the last row says publish: `withdraw` (an edit that reset the approvals, a withdrawal, a merge, an erasure all land here)
+// `was` is a hint for a story published before the outbox existed (no row at all): it was published a moment ago, so a withdraw is queued.
+// A repeat of the same fact adds nothing. Each row has its own random key tail, so a receiver that dedupes by key never drops a legitimate repeat.
+export function sync(lib, id, { force = false, was = false } = {}) {
   const targets = lib.outboxTargets;
-  if (!targets?.length || !row) return 0;
-  const was = row.storedStatus === 'published', now = status === 'published';
-  const op = now && !was ? 'publish' : was && !now ? 'withdraw' : null;
-  if (!op) return 0;
-  const id = String(row.id), revision = Number(row.revision), tenant = verifiedTenant(row), at = lib.now();
-  const hash = sha256Hex(['atlas-outbox', id, revision, op, row.content_hash || ''].join('|'));
+  if (!targets?.length) return 0;
+  const story = lib.rows('SELECT id, status, revision, merged_into, content_hash, tenant, state FROM refs WHERE id = ?', String(id))[0];
+  if (!story) return 0;
+  const live = story.status === 'published' && !story.merged_into, current = Number(story.revision);
+  const tenant = String(story.tenant || parseState(story.state).tenant || '').trim().toLowerCase(), at = lib.now();
   let added = 0;
   for (const t of targets) {
-    const latest = lib.rows('SELECT op FROM outbox WHERE record_id = ? AND target = ? AND revision = ? ORDER BY id DESC LIMIT 1', id, t.name, revision)[0];
-    if (latest?.op === op) continue;
+    const latest = lib.rows('SELECT op, revision, status FROM outbox WHERE record_id = ? AND target = ? ORDER BY id DESC LIMIT 1', story.id, t.name)[0];
+    let op = null, revision = current;
+    if (live) {
+      if (!latest || latest.op === 'withdraw' || Number(latest.revision) !== current || (force && latest.status === 'delivered')) op = 'publish';
+    } else if (latest?.op === 'publish') { op = 'withdraw'; revision = Number(latest.revision); }
+    else if (!latest && was) op = 'withdraw';
+    if (!op) continue;
+    const hash = sha256Hex(['atlas-outbox', story.id, revision, op, story.content_hash || ''].join('|'));
     // The tail is random, not a count of local rows: a count repeats after a migration, a restore or pruning, and a receiver that dedupes by key would drop the repeat.
-    lib.exec(SQL.put, tenant, id, revision, t.name, op, hash, `${t.name}:${id}:${revision}:${op}:${lib.newId()}`, at, at);
+    lib.exec(SQL.put, tenant, story.id, revision, t.name, op, hash, `${t.name}:${story.id}:${revision}:${op}:${lib.newId()}`, at, at);
     added++;
   }
   if (added) lib.outboxDirty = true; // the route wrapper wakes the drain job once the write has committed (a rolled-back write wakes it for nothing: harmless)

@@ -1395,6 +1395,7 @@ export class Library {
       this.log(id, plan.user.email, row ? 'revised' : 'created', 'revision ' + revision + linkNote + (row ? (state.withdrawn ? '; stays withdrawn until a reviewer reinstates' : '; manager and pre-sales approval reopened') : ''));
       this.reindex(id);
       this.touchVector(id);
+      ob.sync(this, id); // ATL-20: an edit resets the approvals, so what a target holds of the old revision is withdrawn
       return { id, unchanged: false };
     });
   }
@@ -1480,6 +1481,7 @@ export class Library {
   // ---- ATL-104: Vectorize candidates (src/vectors.js, handoff/decisions/ATL-104-vectorize.md) ----
   // Vectorize proposes story ids. Every id is read again from SQLite, must be in the reader's tenant, and must pass access().
   outboxDrain(options = {}) { return ob.drain(this, options); } // ATL-20
+  outboxSync(id, options = {}) { return ob.sync(this, id, options); } // ATL-20: the erasure paths (subject-rights.js)
   outboxStatus() { return ob.status(this); }
   outboxReplay(user, id) { return ob.replay(this, user, id); }
   touchVector(id, op = 'upsert') { return vx.touch(this, id, op); }
@@ -1902,7 +1904,7 @@ export class Library {
         JSON.stringify(state), status, state.quality?.score ?? null, row.id, row.revision, row.storedStatus);
       this.reindex(row.id);
       this.touchVector(row.id);
-      ob.queue(this, row, status); // ATL-20: in this transaction, so a rolled-back change leaves no row
+      ob.sync(this, row.id, { was: row.storedStatus === 'published' }); // ATL-20: in this transaction, so a rolled-back change leaves no row
       this.log(row.id, actor, action, detail);
     });
     return status;
@@ -2190,6 +2192,7 @@ export class Library {
       const keptState = this.columnState(keep.id) || {};
       const sharedWith = [...new Set([...(keptState.sharedWith || []), gone.owner].filter(Boolean))];
       this.exec('UPDATE refs SET state = ?, members = ? WHERE id = ?', JSON.stringify({ ...keptState, sharedWith }), (keepNow.members || ',') + sharedWith.join(',') + ',', keep.id);
+      ob.sync(this, gone.id); // ATL-20: the retired story leaves its targets
       this.reindex(gone.id);
       this.reindex(keep.id);
       this.touchVector(gone.id, 'delete');
