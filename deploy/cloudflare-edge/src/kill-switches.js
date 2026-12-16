@@ -34,6 +34,28 @@ export const blockedSubject = (env, subjectKey) => {
     return n >= 12 && (k.startsWith(b) || b.startsWith(k));
   });
 };
+// ATL-46: the switches an admin can also set from storage (src/switches.js). The stored key on the left, the variable on the right. Effective = env OR stored: storage can only
+// add containment, so a switch that is on in the environment stays on whatever storage says (the environment is the break-glass that survives a broken store).
+export const SWITCHES = Object.freeze({ read_only: 'ATLAS_READ_ONLY', ai_off: 'ATLAS_AI_OFF', external_off: 'ATLAS_EXTERNAL_OFF', inbound_off: 'ATLAS_INBOUND_OFF',
+  egress_off: 'ATLAS_EGRESS_OFF', blocked_subs: 'ATLAS_BLOCKED_SUBS' });
+export const SWITCH_LISTS = Object.freeze(['egress_off', 'blocked_subs']);
+const tokens = v => String(v ?? '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+// The value one switch variable has once storage is merged in. A flag: the environment's own spelling when it is on, else '1' when stored on, else untouched.
+// A list: the union (environment entries first), or the environment's value untouched when storage adds nothing.
+export function effectiveValue(env, key, stored) {
+  const base = env?.[SWITCHES[key]], s = stored?.[key];
+  if (SWITCH_LISTS.includes(key)) {
+    const add = Array.isArray(s) ? tokens(s.join(',')) : [];
+    return add.length ? [...new Set([...tokens(base), ...add])].join(',') : base;
+  }
+  return on(base) || s !== true ? base : '1';
+}
+// A frozen copy of env with the six switch variables merged, so every synchronous helper above works on it unchanged.
+export function effectiveEnv(env, stored) {
+  const out = { ...env };
+  for (const key of Object.keys(SWITCHES)) { const v = effectiveValue(env, key, stored); if (v !== undefined) out[SWITCHES[key]] = v; }
+  return Object.freeze(out);
+}
 // Names of the switches that are on (no values), for the once-per-isolate flag_state log line.
 export const activeSwitches = env => [['ATLAS_READ_ONLY', readOnly], ['ATLAS_AI_OFF', aiOff], ['ATLAS_EXTERNAL_OFF', externalOff], ['ATLAS_INBOUND_OFF', inboundOff], ['ATLAS_EGRESS_OFF', e => egressOffNames(e).size > 0]]
   .filter(([, f]) => f(env)).map(([n]) => n).concat(blockedList(env).length ? ['ATLAS_BLOCKED_SUBS'] : []);
