@@ -117,7 +117,7 @@ export const METRIC_CODES = Object.freeze({
   engine: Object.freeze({ jev: 1, 'review-agent': 2, rules: 3 }),
   status: Object.freeze({ ready: 1, needs_work: 2, insufficient: 3 }),
   fallback: Object.freeze({ none: 0, no_key: 1, no_consent: 2, timeout: 3, rate_limited: 4, server_error: 5, auth: 6, rejected: 7, invalid_answer: 8, too_long: 9, guard: 10,
-    network: 11, no_story: 12, escalated: 13, circuit_open: 14 }),
+    network: 11, no_story: 12, escalated: 13, circuit_open: 14, switched_off: 15 }),
   language: Object.freeze(Object.fromEntries(Object.keys(LANGUAGE.options).map((k, i) => [k, i + 1]))),
 });
 

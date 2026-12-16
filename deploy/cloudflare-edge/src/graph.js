@@ -33,8 +33,8 @@ export function graphRefreshMs(env = {}) {
   return (Number.isFinite(h) && h >= 1 && h <= 24 * 30 ? h : GRAPH_REFRESH_HOURS_DEFAULT) * 36e5;
 }
 
-// Only four outward codes. A ConnectorError of another kind (forbidden, timeout, bad_response, host_refused) is folded in.
-const CODE = { auth: 'auth', forbidden: 'auth', not_found: 'not_found', rate_limited: 'rate_limited', not_configured: 'not_configured' };
+// Only these outward codes (switched_off and circuit_open: a refusal before any request). A ConnectorError of another kind (forbidden, timeout, bad_response, host_refused) is folded in.
+const CODE = { auth: 'auth', forbidden: 'auth', not_found: 'not_found', rate_limited: 'rate_limited', not_configured: 'not_configured', switched_off: 'switched_off', circuit_open: 'circuit_open' };
 const outward = e => {
   if (e instanceof ConnectorError && e.code === 'not_configured') return e;
   const code = e instanceof ConnectorError ? CODE[e.code] || 'upstream' : 'upstream';

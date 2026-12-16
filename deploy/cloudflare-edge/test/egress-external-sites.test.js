@@ -56,14 +56,14 @@ test('teams signing keys (OpenID, JWKS) are auth: no switch stops them; they sti
 test('CRM connectors and Graph: ATLAS_EGRESS_OFF=crm or the provider stops the call before any request; the other switches do not', async () => {
   const f = fakeFetch(() => ({ value: [] })), d = makeDeps(f, { env: { ATLAS_EGRESS_OFF: 'crm' } });
   const call = deps => connectorFetch(deps, { provider: 'hubspot', op: 'search', url: 'https://api.hubapi.com/crm/objects/2026-09/companies/search', init: { method: 'GET' } });
-  await assert.rejects(call(d), e => e instanceof ConnectorError && e.code === 'upstream'); assert.equal(f.calls.length, 0);
+  await assert.rejects(call(d), e => e instanceof ConnectorError && e.code === 'switched_off'); assert.equal(f.calls.length, 0);
   const g = fakeFetch(() => ({ ok: 1 })), ok = makeDeps(g, { env: { ATLAS_AI_OFF: '1', ATLAS_EXTERNAL_OFF: '1' } });
   assert.deepEqual(await call(ok), { ok: 1 });
   const h = fakeFetch(() => ({})), named = makeDeps(h, { env: { ATLAS_EGRESS_OFF: 'graph' } });
   const graph = graphClient({ ...GRAPH, ATLAS_EGRESS_OFF: 'graph' }, { ...named });
-  await assert.rejects(graph.getUser('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), e => e.code === 'upstream'); assert.equal(h.calls.length, 0);
+  await assert.rejects(graph.getUser('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'), e => e.code === 'switched_off'); assert.equal(h.calls.length, 0);
   const via = fakeFetch(() => ({})), env = { CRM_PROVIDER: 'hubspot', HUBSPOT_SERVICE_KEY: 'HS-KEY-SECRET', ATLAS_EGRESS_OFF: 'hubspot' };
-  await assert.rejects(crmClient(env, makeDeps(via)).searchAccounts('x', { limit: 1 }), e => e.code === 'upstream'); assert.equal(via.calls.length, 0, 'crmClient hands its env to the connector fetch');
+  await assert.rejects(crmClient(env, makeDeps(via)).searchAccounts('x', { limit: 1 }), e => e.code === 'switched_off'); assert.equal(via.calls.length, 0, 'crmClient hands its env to the connector fetch');
 });
 
 test('CRM connectors keep their retry behaviour through egress: 429 then 503, Retry-After, writes never retried', async () => {

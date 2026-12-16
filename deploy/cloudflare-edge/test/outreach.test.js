@@ -261,6 +261,12 @@ test('Teams connected (fake client): not installed, sent with the invitee bindin
   const inv2 = (await trigger(s, { projectId: 'PRJ-12' })).body, t2 = (await items()).items.find(i => i.subjectId === inv2.id && i.channel === 'teams');
   const f = await s.call(REV, 'POST', 'outreach/' + t2.id, { action: 'approve' });
   assert.deepEqual([f.body.item.status, f.body.item.reason], ['failed', 'Teams did not accept the message (HTTP 500).']);
+  // ATL-15 review fix L2: a send refused by an operator switch sent nothing, so it is not "Teams did not accept the message (HTTP 503)".
+  for (const code of ['EGRESS_OFF', 'EGRESS_OPEN', 'AI_OFF']) {
+    s.l.services = { teams: fakeTeams(Object.assign(new Error('refused'), { status: 503, code })) };
+    const off = await s.call(REV, 'POST', 'outreach/' + t2.id, { action: 'approve' });
+    assert.equal(off.body.item.status, 'failed'); assert.match(off.body.item.reason, /Nothing was sent/); assert.doesNotMatch(off.body.item.reason, /HTTP 503|did not accept/);
+  }
   s.l.services = { teams: fakeTeams(Object.assign(new Error('Teams send: HTTP 403'), { status: 403, code: 'MessageWritesBlocked' })) };
   const blocked = await s.call(REV, 'POST', 'outreach/' + t2.id, { action: 'approve' });
   assert.deepEqual([blocked.body.item.status, blocked.body.item.reason], ['failed', 'This person blocked messages from ATLAS in Teams (MessageWritesBlocked).']);

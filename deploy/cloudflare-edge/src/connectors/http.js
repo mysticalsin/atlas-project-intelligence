@@ -90,7 +90,9 @@ export async function connectorFetch(deps, { provider, op, url, init = {}, timeo
     } catch (e) {
       if (e instanceof ConnectorError) throw e;
       // The original error is dropped on purpose: it can quote the URL. A timeout, whether in the headers or in the body, is `timeout`.
-      throw new ConnectorError(e?.code === 'EGRESS_TIMEOUT' || e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'upstream', where);
+      // A refusal by an operator switch or a breaker sent nothing: its own code, so a caller never reads it as an upstream failure.
+      const refused = e?.code === 'AI_OFF' || e?.code === 'EGRESS_OFF' ? 'switched_off' : e?.code === 'EGRESS_OPEN' ? 'circuit_open' : '';
+      throw new ConnectorError(refused || (e?.code === 'EGRESS_TIMEOUT' || e?.name === 'TimeoutError' || e?.name === 'AbortError' ? 'timeout' : 'upstream'), where);
     }
     const status = trace.status;
     // A 400 from a token endpoint is a rejected credential (invalid_client, invalid_grant): an admin fixes it as an auth problem.
