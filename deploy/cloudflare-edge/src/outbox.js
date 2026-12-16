@@ -32,9 +32,10 @@ export const DDL = Object.freeze([
     attempts INTEGER NOT NULL DEFAULT 0, next_at TEXT NOT NULL, last_error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, delivered_at TEXT)`,
   'CREATE INDEX IF NOT EXISTS outbox_due ON outbox(status, next_at, id)',
   'CREATE INDEX IF NOT EXISTS outbox_record ON outbox(record_id, target, revision, id)',
+  'CREATE INDEX IF NOT EXISTS outbox_admin ON outbox(status, tenant, target)', // the admin counts: a bounded read of this index
 ]);
 export const TABLES = Object.freeze(['outbox']);
-export const INDEXES = Object.freeze(['outbox_due', 'outbox_record']);
+export const INDEXES = Object.freeze(['outbox_due', 'outbox_record', 'outbox_admin']);
 
 const parseState = text => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
 
@@ -136,16 +137,30 @@ export async function drain(lib, { limit = DRAIN_DEFAULT, random = Math.random }
 // Under tenant enforcement an admin sees only the rows of their own tenant (a global object holds every tenant); a row with no tenant is never shown.
 // Without enforcement (the local sandbox) and without a user (internal callers) nothing is filtered.
 const scopeOf = user => (user?.tenantEnforced === true ? { sql: ' AND tenant = ?', args: [String(user.tenant || '').trim().toLowerCase() || '\u0000'] } : { sql: '', args: [] });
+// The admin counts read at most COUNT_CAP + 1 rows per status from the covering index outbox_admin (status, tenant, target): delivered rows grow with the
+// approvals of a tenant and are not pruned, so the count must not scan them all. A status that hit the cap is listed in `capped` and shows COUNT_CAP.
+export const COUNT_CAP = 10000;
+export const countSql = scoped => `SELECT target, COUNT(*) AS n FROM (SELECT target FROM outbox WHERE status = ?${scoped ? ' AND tenant = ?' : ''} LIMIT ?) GROUP BY target ORDER BY target`;
 export function status(lib, user) {
-  const scope = scopeOf(user), targets = [];
-  for (const r of lib.rows('SELECT target, status, COUNT(*) AS n FROM outbox WHERE 1 = 1' + scope.sql + ' GROUP BY target, status ORDER BY target', ...scope.args)) {
-    let t = targets.find(x => x.target === r.target);
-    if (!t) targets.push(t = { target: r.target, pending: 0, delivered: 0, dead_letter: 0 });
-    t[r.status] = Number(r.n);
+  const scope = scopeOf(user), targets = [], capped = [];
+  for (const st of STATUSES) {
+    const rows = lib.rows(countSql(!!scope.args.length), st, ...scope.args, COUNT_CAP + 1);
+    let seen = 0;
+    for (const r of rows) {
+      let t = targets.find(x => x.target === r.target);
+      if (!t) targets.push(t = { target: r.target, pending: 0, delivered: 0, dead_letter: 0 });
+      t[st] = Number(r.n); seen += Number(r.n);
+    }
+    if (seen > COUNT_CAP) {
+      capped.push(st);
+      const top = rows.reduce((a, r) => (Number(r.n) > Number(a.n) ? r : a), rows[0]);
+      targets.find(x => x.target === top.target)[st] -= seen - COUNT_CAP; // the read stopped at COUNT_CAP + 1 rows: show the cap, not a figure that looks exact
+    }
   }
+  targets.sort((a, b) => (a.target < b.target ? -1 : 1));
   const deadLetters = lib.rows("SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter'" + scope.sql + ' ORDER BY id LIMIT 50', ...scope.args)
     .map(r => ({ ...r, revision: Number(r.revision), attempts: Number(r.attempts) }));
-  return { targets, deadLetters };
+  return { targets, deadLetters, ...(capped.length ? { capped } : {}) };
 }
 // A dead letter goes back to pending with attempts 0. A row that is delivered (or still pending) is refused: replaying a delivered row would
 // send it twice. Runs in `recorded`, so the audit line (an outbox id, no content) and the change are one transaction.

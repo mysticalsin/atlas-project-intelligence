@@ -519,3 +519,20 @@ test('review L1: replaying a dead letter through the route kicks outbox-drain an
   assert.ok(job(w.lib), 'the job row exists');
   assert.ok(storage.alarm != null, 'an alarm is set, so the replayed row is not left for the daily cron');
 });
+
+// ---- review fix L3: the admin counts are bounded ----
+import { COUNT_CAP, countSql } from '../src/outbox.js';
+test('review L3: the counts read at most COUNT_CAP + 1 rows per status through an index, and say when they were capped', () => {
+  const w = world();
+  w.raw.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i <= ${COUNT_CAP + 50}) INSERT INTO outbox (tenant, record_id, revision, target, op, payload_hash, idempotency_key, status, attempts, next_at, last_error, created_at, delivered_at)
+    SELECT '${T1}', 'r' || i, 1, 'fake', 'publish', 'h', 'k' || i, 'delivered', 0, 'x', '', 'x', 'x' FROM n`);
+  seedRow(w.raw, T1, 'dead_letter', 900001);
+  const out = w.lib.outboxStatus(ADMIN);
+  assert.deepEqual(out.targets, [{ target: 'fake', pending: 0, delivered: COUNT_CAP, dead_letter: 1 }]);
+  assert.deepEqual(out.capped, ['delivered']);
+  for (const scoped of [true, false]) {
+    const plan = w.raw.exec('EXPLAIN QUERY PLAN ' + countSql(scoped), ...(scoped ? ['delivered', T1, 10] : ['delivered', 10])).toArray().map(r => r.detail).join(' | ');
+    assert.match(plan, /outbox_admin/, 'the count is a covering index read, not a table scan: ' + plan);
+  }
+  assert.equal(w.lib.outboxStatus(ADMIN).deadLetters.length, 1);
+});
