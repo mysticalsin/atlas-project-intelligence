@@ -141,6 +141,8 @@ const scopeOf = user => (user?.tenantEnforced === true ? { sql: ' AND tenant = ?
 // approvals of a tenant and are not pruned, so the count must not scan them all. A status that hit the cap is listed in `capped` and shows COUNT_CAP.
 export const COUNT_CAP = 10000;
 export const countSql = scoped => `SELECT target, COUNT(*) AS n FROM (SELECT target FROM outbox WHERE status = ?${scoped ? ' AND tenant = ?' : ''} LIMIT ?) GROUP BY target ORDER BY target`;
+const DEAD_ALL = "SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter' ORDER BY id LIMIT 50";
+const DEAD_SCOPED = "SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter' AND tenant = ? ORDER BY id LIMIT 50";
 export function status(lib, user) {
   const scope = scopeOf(user), targets = [], capped = [];
   for (const st of STATUSES) {
@@ -158,7 +160,7 @@ export function status(lib, user) {
     }
   }
   targets.sort((a, b) => (a.target < b.target ? -1 : 1));
-  const deadLetters = lib.rows("SELECT id, target, op, revision, record_id AS recordId, attempts, last_error AS lastError, created_at AS createdAt FROM outbox WHERE status = 'dead_letter'" + scope.sql + ' ORDER BY id LIMIT 50', ...scope.args)
+  const deadLetters = (scope.args.length ? lib.rows(DEAD_SCOPED, ...scope.args) : lib.rows(DEAD_ALL))
     .map(r => ({ ...r, revision: Number(r.revision), attempts: Number(r.attempts) }));
   return { targets, deadLetters, ...(capped.length ? { capped } : {}) };
 }
