@@ -814,7 +814,7 @@ export class Library {
   // services: outbound adapters for feature modules ({ teams } in production; empty in tests and local runs).
   // rater: rating.storyRater(env) (null: no JEV); metric(name, values): numbers only (default: one console.log line).
   constructor(sql, { now = defaultNow, newId = () => crypto.randomUUID().replace(/-/g, ''), complete = null, embed = null, readyScore = READY_SCORE, model = '', services = {},
-    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null } = {}) {
+    rater = null, metric = defaultMetric, transactionSync = null, auditKey = '', dbId = '', vectors = null, vectorDimensions = 1024, vectorWake = null, outboxTargets = [] } = {}) {
     if (auditKey == null) throw Object.assign(fail(503, 'LOG_SALT is not set.'), { code: 'LOG_SALT' });
     this.#sql = sql;
     const atomic = typeof transactionSync === 'function' ? transactionSync : (typeof sql?.transactionSync === 'function' ? sql.transactionSync.bind(sql) : null);
@@ -875,6 +875,7 @@ export class Library {
       finally { state.auditTx = 0; state.chain = null; state.bad = null; }
     };
     // ATL-104: vectors is the Vectorize binding (env.VECTORS) or null; dimensions are those of EMBED_MODEL (bge-m3: 1024).
+    this.outboxTargets = Object.freeze((Array.isArray(outboxTargets) ? outboxTargets : []).filter(t => t && /^[a-z][a-z0-9-]{0,31}$/.test(String(t.name))).map(t => ({ name: String(t.name), deliver: t.deliver }))); // ATL-20
     Object.assign(this, { vectors: vectors || null, vectorDimensions: Number(vectorDimensions) || 1024, vectorWake: typeof vectorWake === 'function' ? vectorWake : null });
     Object.assign(this, { newId, complete, embed, readyScore, model, services, rater, metric, _atomic: atomic, recorded, transactionSync: typeof atomic === 'function' ? recorded : null, auditKey, dbId: String(dbId ?? '') });
     Object.defineProperty(this, 'now', { value: now, writable: false, enumerable: true, configurable: false });
@@ -1897,6 +1898,7 @@ export class Library {
         JSON.stringify(state), status, state.quality?.score ?? null, row.id, row.revision, row.storedStatus);
       this.reindex(row.id);
       this.touchVector(row.id);
+      ob.queue(this, row, status); // ATL-20: in this transaction, so a rolled-back change leaves no row
       this.log(row.id, actor, action, detail);
     });
     return status;

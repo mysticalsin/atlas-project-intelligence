@@ -4,6 +4,7 @@
 // Delivery is at-least-once with an idempotency key; the receiver dedupes by that key. Together: exactly-once in effect.
 // A row holds ids, a revision, an op, a hash and a code. No story text, no name, no address: the target builds its payload at delivery time.
 // Same shape as the Vectorize outbox (src/vectors.js): fixed statements, bounded batches, backoff, dead letter.
+import { sha256Hex } from './audit-chain.js';
 
 
 const MAX_ATTEMPTS = 8;               // failed deliveries before a row is dead-lettered (kept, visible, replayable by an admin)
@@ -34,3 +35,29 @@ export const DDL = Object.freeze([
 ]);
 export const TABLES = Object.freeze(['outbox']);
 export const INDEXES = Object.freeze(['outbox_due', 'outbox_record']);
+
+const verifiedTenant = row => String(row?.tenant || row?.state?.tenant || '').trim().toLowerCase();
+
+// ---- write path ----
+// Call inside `recorded`, after the status column changed (Library.setState). `row` is the story as read BEFORE the change (row.storedStatus is
+// the old status), `status` the new one. A story that becomes published queues `publish`; a published story that stops being published (withdrawn,
+// or any other leave) queues `withdraw`. Nothing else queues. One row per (target, record, revision, op) in a row of events: a repeat of the same
+// op is no event, and the same op again after the opposite one (withdraw, reinstate) gets the key suffix `:n` so the receiver treats it as new.
+export function queue(lib, row, status) {
+  const targets = lib.outboxTargets;
+  if (!targets?.length || !row) return 0;
+  const was = row.storedStatus === 'published', now = status === 'published';
+  const op = now && !was ? 'publish' : was && !now ? 'withdraw' : null;
+  if (!op) return 0;
+  const id = String(row.id), revision = Number(row.revision), tenant = verifiedTenant(row), at = lib.now();
+  const hash = sha256Hex(['atlas-outbox', id, revision, op, row.content_hash || ''].join('|'));
+  let added = 0;
+  for (const t of targets) {
+    const latest = lib.rows('SELECT op FROM outbox WHERE record_id = ? AND target = ? AND revision = ? ORDER BY id DESC LIMIT 1', id, t.name, revision)[0];
+    if (latest?.op === op) continue;
+    const n = Number(lib.rows('SELECT COUNT(*) AS n FROM outbox WHERE record_id = ? AND target = ? AND revision = ? AND op = ?', id, t.name, revision, op)[0].n);
+    lib.exec(SQL.put, tenant, id, revision, t.name, op, hash, `${t.name}:${id}:${revision}:${op}${n ? ':' + n : ''}`, at, at);
+    added++;
+  }
+  return added;
+}
