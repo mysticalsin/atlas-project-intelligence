@@ -697,8 +697,8 @@
     },
     {
       "path": "_relay/HANDOFF.md",
-      "bytes": 6238,
-      "sha256": "a279e559c7ae45dddcc1bfabeed2d2a236f58f7321fcb9ca2d7c59fb44bf13f7"
+      "bytes": 6518,
+      "sha256": "fede75ba44e605fa22335adbcaea3d63f72ec20fb32d9ea1c79ae1a2be8c2318"
     },
     {
       "path": "_relay/PLAN.md",
@@ -1162,8 +1162,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/app.js",
-      "bytes": 106614,
-      "sha256": "dec12c7cfd4f17aa17a5af30fbbbf1082f5d3390c2392b2090ab59629e7e5300"
+      "bytes": 107899,
+      "sha256": "cf208851d70aed534a21b60f9dc9fa7d171f6f27d0edc80ae757e38eae51b662"
     },
     {
       "path": "deploy/cloudflare-edge/src/ask.js",
@@ -1336,6 +1336,11 @@
       "sha256": "b9f4cf42062db59a94ebb78253bc27000a8517082a3dc4e4b17785332497d935"
     },
     {
+      "path": "deploy/cloudflare-edge/src/inbound-keys.js",
+      "bytes": 7404,
+      "sha256": "86595d2b4459992a42b5d5fba717fede9bb1539b607d4d0f6f7045d9db5fc13d"
+    },
+    {
       "path": "deploy/cloudflare-edge/src/interaction-runtime.js",
       "bytes": 8552,
       "sha256": "d4b957d48357ac6ed54279674d0af9a820d7780efe9400cb80cd8dd65a427457"
@@ -1387,8 +1392,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library-routes.js",
-      "bytes": 18707,
-      "sha256": "a5e7ba8785dc0c126f4aa73c977e76741d7be6a511f2f44d7e2419611aedd7c8"
+      "bytes": 20641,
+      "sha256": "1cce8098b7ec621036df3bf9b061a5382beba682782271e2befce8296520a2b4"
     },
     {
       "path": "deploy/cloudflare-edge/src/library-store.js",
@@ -1402,13 +1407,13 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/library.js",
-      "bytes": 173473,
-      "sha256": "0fdac716bd9684fb6718c7fdbe1602b218c8399bd96243e5d8f557fe1d8b5343"
+      "bytes": 174414,
+      "sha256": "97caa74a5d5d40851b5da3171b34a4b2681211e869feee15262ba6277eb8fa4f"
     },
     {
       "path": "deploy/cloudflare-edge/src/maintenance.js",
-      "bytes": 18408,
-      "sha256": "aea710d4915dc4b0ea4f9bee148732e06280ce5cde3721335b91c75d837b3562"
+      "bytes": 18876,
+      "sha256": "c158c9d6aef606faa050b0d9134f35eaa67cdbfc0aebf761102da32fc9681ed9"
     },
     {
       "path": "deploy/cloudflare-edge/src/mcp.js",
@@ -1427,8 +1432,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-plan.js",
-      "bytes": 14103,
-      "sha256": "2b337759a7095d80a120f9825ed634a7b25000e43396e3b47cc2b30463142443"
+      "bytes": 14436,
+      "sha256": "aac2fe6e4f0ba32f2477e6d47e7dd59c550140cc77792c97597685a8f626748c"
     },
     {
       "path": "deploy/cloudflare-edge/src/migration-routes.js",
@@ -1572,8 +1577,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/src/security-log.js",
-      "bytes": 11667,
-      "sha256": "f7cd421a53dc6cb13020bd82e4f22b3d1f8cc880eb8594c1ee4d8d437dee4207"
+      "bytes": 11685,
+      "sha256": "b9f32084366a0f13a81815189b64fdd08bb16036c67901e4cd9af9ea11486885"
     },
     {
       "path": "deploy/cloudflare-edge/src/session-phase.js",
@@ -1807,8 +1812,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/app.test.js",
-      "bytes": 75584,
-      "sha256": "2fa26ecd0df55c42c72064e99c97e29d3ee00b61a297cc951251180cca947186"
+      "bytes": 75716,
+      "sha256": "f567bbbf1d69b760e6d54b8a17e35802629c6a3ac2b9e4f0b17ab936c07b52cb"
     },
     {
       "path": "deploy/cloudflare-edge/test/ask-result-limit.test.js",
@@ -2541,6 +2546,26 @@
       "sha256": "04878e47551203ce498ddda9d10a6ea6c8c94d2e40ce5b8b87b44d6ce1dcc03f"
     },
     {
+      "path": "deploy/cloudflare-edge/test/inbound-keys-prune-job.test.js",
+      "bytes": 2754,
+      "sha256": "771d8084efc0a43de42bea980caf9abfb4d62acdecc863da47928694e575750e"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/inbound-keys-semantics.test.js",
+      "bytes": 10356,
+      "sha256": "63df3c0e98c7fc3f542b832b3fe4c9841b524228f36f268a78a24e837ed279bc"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/inbound-keys.test.js",
+      "bytes": 3197,
+      "sha256": "d5362747966acbb90c67294bc9d57f650b7ce50397fc69d91703a23ab29f78ab"
+    },
+    {
+      "path": "deploy/cloudflare-edge/test/inbound-replay.test.js",
+      "bytes": 13239,
+      "sha256": "9b2363c1c7bbffc8f8c7ecb353dcff0c4b1ebccb1252cc66c044bfffad55f42e"
+    },
+    {
       "path": "deploy/cloudflare-edge/test/industry-word.test.js",
       "bytes": 3949,
       "sha256": "13a419b2c7266ae89335217ea9f02913ae7b9b8ce1eec9032f24575ff06e620b"
@@ -2617,8 +2642,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/kill-switches.test.js",
-      "bytes": 10556,
-      "sha256": "514df762d733902fa7b74938ac62780e72dee2a432a04665d8ce6936edcb467f"
+      "bytes": 10589,
+      "sha256": "de3dd872a2e3c4eb71ba62af39844ff603faac2230a09a9df2bbc5069b97eece"
     },
     {
       "path": "deploy/cloudflare-edge/test/language.test.js",
@@ -2662,8 +2687,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/library-stub.test.js",
-      "bytes": 11987,
-      "sha256": "886f1a3abd3ea31bb627797dc1958c3797226e0ea221b0ea6e60bf1b9f331239"
+      "bytes": 12053,
+      "sha256": "551df9a2f9fa349b30fb3b9e8ec11adf18e9129ffbdf8f89f9d5afc2620d4a19"
     },
     {
       "path": "deploy/cloudflare-edge/test/library.test.js",
@@ -2802,8 +2827,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/policy.test.js",
-      "bytes": 138544,
-      "sha256": "18103612486673a972d0d22fafc33173fa6eb829a9bb95a4193b80530f7614f4"
+      "bytes": 138676,
+      "sha256": "cd3f4820a742c3d1a286d1b53161c64195085861cd6d33e7fe200ecc13391d41"
     },
     {
       "path": "deploy/cloudflare-edge/test/pragma-bound.test.js",
@@ -3357,8 +3382,8 @@
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-ingress.test.js",
-      "bytes": 16501,
-      "sha256": "5e1343fe7455053ad1fad8b5181db7df8dbe35f889603f6524f115e82f61308a"
+      "bytes": 16803,
+      "sha256": "23c3e25d0a2ed6239bb0bc52c6a46f21a4e6ee1a86e4d0f9291dfe18b336c3b5"
     },
     {
       "path": "deploy/cloudflare-edge/test/swarm-once-maintenance.test.js",
@@ -4037,8 +4062,8 @@
     },
     {
       "path": "docs/INTEGRATIONS.md",
-      "bytes": 38138,
-      "sha256": "72409934863feb6fbf201665161f697fc21151fe7e435f4aeb3e069e14a275b1"
+      "bytes": 41039,
+      "sha256": "cffc22b863dc8591b4d38a5139c5d0e76de92227e5e7072aceb5f73f2a49a60e"
     },
     {
       "path": "docs/JEV_RATING.md",
@@ -4247,8 +4272,8 @@
     },
     {
       "path": "handoff/BUILD_STATUS.md",
-      "bytes": 485965,
-      "sha256": "fec599150222db2a5c9df1a9a6aa6e335840ff7ee3cdf0476df46bd02afc44a5"
+      "bytes": 487887,
+      "sha256": "03b0e6445a01c1335d476d3d89febb3d55f20c5482165080f0812f0378f8005a"
     },
     {
       "path": "handoff/CHANGELOG.md",
@@ -4257,8 +4282,8 @@
     },
     {
       "path": "handoff/CODE_MAP.md",
-      "bytes": 11562,
-      "sha256": "01c088ff93c43be6db75fd5f37273c61e1e35f6d5cc2c8e648607d2ec830bbf0"
+      "bytes": 12467,
+      "sha256": "e44b47b3280c2fdb38c9884389f76f25215a8debefb6654bcb3fcecaeb7593c7"
     },
     {
       "path": "handoff/COMMIT_MSG.txt",
@@ -4364,6 +4389,11 @@
       "path": "handoff/decisions/ATL-130-admin-ai-providers.md",
       "bytes": 10042,
       "sha256": "8325266b2119ca3c06e00f0d6a56ef63ceeec8c6dd4818b39a3f8fb1d6da493e"
+    },
+    {
+      "path": "handoff/decisions/ATL-23-idempotent-docks.md",
+      "bytes": 5744,
+      "sha256": "e9972a72e6a04df9f3d7ec4e70589ef4daa56b3bb1b021ad97b5f51fa53b6f84"
     },
     {
       "path": "handoff/decisions/ATL-60-interaction-studio.md",
@@ -5427,8 +5457,8 @@
     },
     {
       "path": "tests/reuse_browser.py",
-      "bytes": 13354,
-      "sha256": "d85f74529c6b96d82512aac9134982adac781126951f4f187388c69fd088ddfd"
+      "bytes": 13398,
+      "sha256": "e4776bb213eed3e1f6b85560c22ccecac03ded2fbdffce3c12af7e37e8644816"
     },
     {
       "path": "tests/run-v12/depth.txt",
