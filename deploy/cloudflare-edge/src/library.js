@@ -18,6 +18,7 @@ import { placeholders, readChunks } from './sql-bound.js';
 import { sameTenant, TENANT_ID } from './authz.js';
 import { acknowledgeDamage, appendAudit, beginAudit, checkpointHead, checkpointStatus, ensureChain, moveCheckpoint, verifyChain, verifyNightly, verifyTail, anchoredVerdict, rewriteRows, isTombstoneActor } from './audit-chain.js';
 import * as vx from './vectors.js';
+import * as ob from './outbox.js'; // ATL-20
 import * as cn from './client-names.js';
 import * as tr from './tenant-registry.js';
 import * as mg from './migration-plan.js';
@@ -123,6 +124,8 @@ const HOUSEKEEPING = freezeMap({
   ],
   // ATL-104: the Vectorize outbox drain and the backfill (src/vectors.js). Story writes use `recorded`, not this door.
   'vector-outbox': vx.HOUSEKEEPING,
+  // ATL-20: the approval outbox drain and replay (src/outbox.js). The write that queues a row runs inside `recorded` (setState).
+  outbox: ob.HOUSEKEEPING,
   'tenant-registry': tr.HOUSEKEEPING, // ATL-107
   migration: mg.HOUSEKEEPING, // ATL-108: the migration's state rows and the fixed per-table import statements (migration-plan.js)
   // ATL-105: the job table. Rows hold names, cursors (row positions), times and error codes: never story or person content.
@@ -371,6 +374,7 @@ const KNOWN_TABLES = Object.freeze([
   'ref_terms', 'ref_tags', 'ref_index', 'ref_index_state',
   // ATL-104: Vectorize outbox, id map, backfill cursor (derived from refs; never a source of truth)
   ...vx.TABLES,
+  ...ob.TABLES, // ATL-20: the approval outbox (ids, revision, op, hash, status; never content)
   ...tr.TABLES, // ATL-107: the tenant registry (only the registry object fills it)
   ...mg.TABLES, // ATL-108: the migration tool's own state
   'maintenance_jobs',
@@ -414,6 +418,7 @@ const KNOWN_INDEXES = Object.freeze([
   'manager_trust_email_lc',
   // ATL-104
   ...vx.INDEXES,
+  ...ob.INDEXES, // ATL-20
   'profiles_email_lc',
   'profiles_subject_lc',
   // ATL-105: the stale scan pages the live stories by next_review
@@ -909,6 +914,7 @@ export class Library {
       this.exec('CREATE TABLE IF NOT EXISTS ref_index (id TEXT PRIMARY KEY, terms TEXT NOT NULL)');
       this.exec('CREATE TABLE IF NOT EXISTS ref_index_state (name TEXT PRIMARY KEY, value TEXT)');
       for (const q of vx.DDL) this.exec(q); // ATL-104
+      for (const q of ob.DDL) this.exec(q); // ATL-20
       for (const q of tr.DDL) this.exec(q); // ATL-107
       for (const q of mg.DDL) this.exec(q); // ATL-108
       // ATL-106: derived, rebuilt from refs like the other ref_ tables. Erasure and the export read it; retention pages refs by updated_at.
